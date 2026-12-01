@@ -7,13 +7,18 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
  * Uses URL.createObjectURL to avoid memory exhaustion on high-resolution camera photos (e.g. 20-50MB).
  * Resizes ultra high-res images to max 2048px and compresses to high-quality JPEG (< 1.8MB).
  */
-export const compressImage = async (file, maxSizeBytes = 2 * 1024 * 1024) => {
+export const compressImage = async (file, maxSizeBytes = 850 * 1024) => {
   if (!file || typeof window === 'undefined') return file;
 
   // Verify image type or image file extension
   const isImage = (file.type && file.type.startsWith('image/')) ||
                   /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(file.name || '');
   if (!isImage) return file; // Skip PDFs or non-images
+
+  // Keep small GIFs/SVGs/PNGs intact if already under limit
+  if (file.size <= maxSizeBytes && /\.(gif|svg)$/i.test(file.name || '')) {
+    return file;
+  }
 
   return new Promise((resolve) => {
     let objectUrl = null;
@@ -34,39 +39,45 @@ export const compressImage = async (file, maxSizeBytes = 2 * 1024 * 1024) => {
 
     img.onload = () => {
       try {
-        let { width, height } = img;
-        const maxDim = 2048; // Max 2K dimension - crystal clear for venue listings
-
-        if (width > maxDim || height > maxDim) {
-          if (width > height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
+        const renderAtMaxDim = (maxDim, initialQuality) => {
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width > height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
           }
-        }
 
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+
+          // Fill white background so transparent PNGs don't turn black when saved as JPEG
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+
+          let quality = initialQuality;
+          let dataUrl = canvas.toDataURL('image/jpeg', quality);
+          while (dataUrl.length * 0.75 > maxSizeBytes && quality > 0.35) {
+            quality -= 0.12;
+            dataUrl = canvas.toDataURL('image/jpeg', quality);
+          }
+          return dataUrl;
+        };
+
+        let dataUrl = renderAtMaxDim(1920, 0.84);
+        if (dataUrl && dataUrl.length * 0.75 > maxSizeBytes) {
+          dataUrl = renderAtMaxDim(1280, 0.72);
+        }
+        if (!dataUrl) {
           cleanup();
           return resolve(file);
-        }
-
-        // Draw image onto canvas
-        ctx.drawImage(img, 0, 0, width, height);
-
-        // Convert to high-quality JPEG
-        let quality = 0.82;
-        let dataUrl = canvas.toDataURL('image/jpeg', quality);
-
-        // Iteratively reduce quality if still over maxSizeBytes
-        while (dataUrl.length * 0.75 > maxSizeBytes && quality > 0.4) {
-          quality -= 0.12;
-          dataUrl = canvas.toDataURL('image/jpeg', quality);
         }
 
         // Convert dataURL to File Blob
@@ -104,10 +115,28 @@ export const compressImage = async (file, maxSizeBytes = 2 * 1024 * 1024) => {
   });
 };
 
+const parseUploadError = async (response) => {
+  if (response.status === 413) {
+    return 'Image is too large for the server (413 Entity Too Large). Increase Nginx client_max_body_size or upload a smaller image.';
+  }
+  try {
+    const text = await response.text();
+    try {
+      const json = JSON.parse(text);
+      return json.message || `Upload failed (${response.status})`;
+    } catch {
+      return text?.includes('413')
+        ? 'Image is too large for the server (413). Increase Nginx client_max_body_size or use a smaller image.'
+        : `Upload failed (${response.status})`;
+    }
+  } catch {
+    return `Upload failed (${response.status})`;
+  }
+};
+
 export const uploadToStorage = async (file, folder = 'venues') => {
   try {
     const fileToUpload = await compressImage(file);
-    const base64 = await fileToBase64(fileToUpload);
 
     let token = null;
     if (typeof window !== 'undefined') {
@@ -115,9 +144,11 @@ export const uploadToStorage = async (file, folder = 'venues') => {
       token = authData ? JSON.parse(authData).state?.token : null;
     }
 
-    const headers = {
-      'Content-Type': 'application/json'
-    };
+    const formData = new FormData();
+    formData.append('folder', folder);
+    formData.append('image', fileToUpload);
+
+    const headers = {};
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -125,15 +156,11 @@ export const uploadToStorage = async (file, folder = 'venues') => {
     const response = await fetch(`${API_URL}/upload/image`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        file: base64,
-        folder
-      })
+      body: formData
     });
 
     if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.message || 'Upload failed');
+      throw new Error(await parseUploadError(response));
     }
 
     const data = await response.json();
@@ -187,7 +214,6 @@ export const deleteFromStorage = async (publicId) => {
 export const uploadDocument = async (file, folder = 'documents') => {
   try {
     const fileToUpload = await compressImage(file);
-    const base64 = await fileToBase64(fileToUpload);
 
     let token = null;
     if (typeof window !== 'undefined') {
@@ -195,9 +221,11 @@ export const uploadDocument = async (file, folder = 'documents') => {
       token = authData ? JSON.parse(authData).state?.token : null;
     }
 
-    const headers = {
-      'Content-Type': 'application/json'
-    };
+    const formData = new FormData();
+    formData.append('folder', folder);
+    formData.append('document', fileToUpload);
+
+    const headers = {};
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -205,15 +233,11 @@ export const uploadDocument = async (file, folder = 'documents') => {
     const response = await fetch(`${API_URL}/upload/document`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        file: base64,
-        folder
-      })
+      body: formData
     });
 
     if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.message || 'Upload failed');
+      throw new Error(await parseUploadError(response));
     }
 
     const data = await response.json();

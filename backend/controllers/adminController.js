@@ -2403,6 +2403,7 @@ exports.createHeroSlide = async (req, res) => {
       isActive: req.body.isActive === 'false' || req.body.isActive === false ? false : true
     });
 
+    memoryCache.del('public:hero-slides');
     res.status(201).json({
       success: true,
       data: slide
@@ -2478,6 +2479,7 @@ exports.updateHeroSlide = async (req, res) => {
     }
 
     await slide.save();
+    memoryCache.del('public:hero-slides');
 
     res.json({
       success: true,
@@ -2504,6 +2506,7 @@ exports.deleteHeroSlide = async (req, res) => {
     }
 
     await slide.deleteOne();
+    memoryCache.del('public:hero-slides');
 
     res.json({
       success: true,
@@ -2521,11 +2524,18 @@ exports.deleteHeroSlide = async (req, res) => {
 // @route   GET /api/hero-slides
 exports.getActiveHeroSlides = async (req, res) => {
   try {
-    const slides = await HeroSlide.find({ isActive: true }).sort({ order: 1 });
-    res.json({
-      success: true,
-      data: slides
-    });
+    const cached = memoryCache.get('public:hero-slides');
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+      return res.json(cached);
+    }
+    const slides = await HeroSlide.find({ isActive: true }).sort({ order: 1 }).lean();
+    const payload = { success: true, data: slides };
+    memoryCache.set('public:hero-slides', payload, 120);
+    res.set('X-Cache', 'MISS');
+    res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+    res.json(payload);
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -2597,6 +2607,7 @@ exports.updateContactSettings = async (req, res) => {
       await settings.save();
     }
     
+    memoryCache.del('public:contact-settings');
     res.json({
       success: true,
       data: settings,
@@ -2614,7 +2625,13 @@ exports.updateContactSettings = async (req, res) => {
 // @route   GET /api/contact-settings
 exports.getPublicContactSettings = async (req, res) => {
   try {
-    let settings = await ContactSettings.findOne();
+    const cached = memoryCache.get('public:contact-settings');
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+      return res.json(cached);
+    }
+    let settings = await ContactSettings.findOne().lean();
     
     if (!settings) {
       settings = {
@@ -2632,10 +2649,11 @@ exports.getPublicContactSettings = async (req, res) => {
       };
     }
     
-    res.json({
-      success: true,
-      data: settings
-    });
+    const payload = { success: true, data: settings };
+    memoryCache.set('public:contact-settings', payload, 300);
+    res.set('X-Cache', 'MISS');
+    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    res.json(payload);
   } catch (error) {
     res.status(500).json({
       success: false,

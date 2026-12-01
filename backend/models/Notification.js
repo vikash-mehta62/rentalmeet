@@ -52,4 +52,7 @@ notificationSchema.virtual("link").get(function () {
   return this.data?.link || "";
 });
 
+notificationSchema.index({ userId: 1, isRead: 1, createdAt: -1 }, { name: 'idx_notifications_user_read_created' });
+notificationSchema.index({ role: 1, createdAt: -1 }, { name: 'idx_notifications_role_created' });
+
 module.exports = mongoose.model("Notification", notificationSchema);

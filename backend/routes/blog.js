@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const Blog = require('../models/Blog');
 const { protect, authorize, checkPermission } = require('../middleware/auth');
+const memoryCache = require('../utils/cache');
 
 // Simple HTML sanitizer — strips script/iframe/event handlers
 function sanitizeHTML(html) {
@@ -173,6 +174,7 @@ router.post('/', protect, authorize('admin'), checkPermission('blogs'), async (r
       content: sanitizeHTML(content),
       createdBy: req.user.id,
     });
+    memoryCache.delByPrefix('blogs:');
     res.status(201).json({ success: true, blog });
   } catch (e) {
     if (e.code === 11000) return res.status(400).json({ success: false, message: 'Slug already exists — choose a different one' });
@@ -200,6 +202,7 @@ router.put('/:id', protect, authorize('admin'), checkPermission('blogs'), async 
     });
 
     await blog.save(); // triggers pre('save') for readTime + publishedAt
+    memoryCache.delByPrefix('blogs:');
     res.json({ success: true, blog });
   } catch (e) {
     if (e.code === 11000) return res.status(400).json({ success: false, message: 'Slug already exists' });
@@ -215,6 +218,7 @@ router.delete('/:id', protect, authorize('admin'), checkPermission('blogs'), asy
   try {
     const blog = await Blog.findByIdAndDelete(req.params.id);
     if (!blog) return res.status(404).json({ success: false, message: 'Blog not found' });
+    memoryCache.delByPrefix('blogs:');
     res.json({ success: true, message: 'Blog deleted' });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
@@ -224,8 +228,17 @@ router.delete('/:id', protect, authorize('admin'), checkPermission('blogs'), asy
 // GET all published blogs (with pagination + filters)
 router.get('/', async (req, res) => {
   try {
+    const cacheKey = `blogs:list:${JSON.stringify(req.query)}`;
+    const cached = memoryCache.get(cacheKey);
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+      return res.json(cached);
+    }
+
     const { category, tag, search, page = 1, limit = 10 } = req.query;
     const limitNum = Math.min(parseInt(limit) || 10, 500); // allow up to 500
+    const pageNum = Math.max(1, parseInt(page) || 1);
     const query = { status: 'published' };
     if (category) query.category = category;
     if (tag) query.tags = tag;
@@ -234,45 +247,75 @@ router.get('/', async (req, res) => {
       { shortDescription: { $regex: search, $options: 'i' } },
       { tags: { $in: [new RegExp(search, 'i')] } },
     ];
-    const skip = (parseInt(page) - 1) * limitNum;
+    const skip = (pageNum - 1) * limitNum;
     const [blogs, total] = await Promise.all([
       Blog.find(query)
         .select('title slug category tags shortDescription featuredImage featuredImageAlt author readTime publishedAt createdAt')
         .sort('-publishedAt')
         .skip(skip)
-        .limit(limitNum),
+        .limit(limitNum)
+        .lean(),
       Blog.countDocuments(query),
     ]);
-    res.json({ success: true, blogs, total, page: parseInt(page), pages: Math.ceil(total / limitNum) });
+    const payload = { success: true, blogs, total, page: pageNum, pages: Math.ceil(total / limitNum) };
+    memoryCache.set(cacheKey, payload, 60);
+    res.set('X-Cache', 'MISS');
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+    res.json(payload);
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
 // GET categories list (only from published blogs)
 router.get('/categories', async (req, res) => {
   try {
+    const cached = memoryCache.get('blogs:categories');
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+      return res.json(cached);
+    }
     const cats = await Blog.distinct('category', { status: 'published' });
-    res.json({ success: true, categories: cats.sort() });
+    const payload = { success: true, categories: cats.sort() };
+    memoryCache.set('blogs:categories', payload, 120);
+    res.set('X-Cache', 'MISS');
+    res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+    res.json(payload);
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
 // GET sitemap data for blogs (for SEO)
 router.get('/sitemap', async (req, res) => {
   try {
+    const cached = memoryCache.get('blogs:sitemap');
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+      return res.json(cached);
+    }
     const blogs = await Blog.find({ status: 'published' })
       .select('slug publishedAt updatedAt')
       .sort('-publishedAt')
-      .limit(500);
-    res.json({ success: true, blogs });
+      .limit(500)
+      .lean();
+    const payload = { success: true, blogs };
+    memoryCache.set('blogs:sitemap', payload, 300);
+    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    res.json(payload);
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
 // GET RSS 2.0 Feed for Pinterest auto-publishing & RSS readers (all published blogs)
 const handleRssFeed = async (req, res) => {
   try {
-    const blogs = await Blog.find({ status: 'published' })
-      .select('title slug category author shortDescription featuredImage seo publishedAt createdAt')
-      .sort('-publishedAt');
-    const xml = buildBlogRssXml(blogs);
+    let xml = memoryCache.get('blogs:rss');
+    if (!xml) {
+      const blogs = await Blog.find({ status: 'published' })
+        .select('title slug category author shortDescription featuredImage seo publishedAt createdAt')
+        .sort('-publishedAt')
+        .lean();
+      xml = buildBlogRssXml(blogs);
+      memoryCache.set('blogs:rss', xml, 300);
+    }
     res.set('Content-Type', 'application/rss+xml; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=86400');
     res.send(xml);
@@ -292,10 +335,19 @@ router.get('/:slug', async (req, res) => {
     if (reserved.includes(req.params.slug)) {
       return res.status(404).json({ success: false, message: 'Blog not found' });
     }
-    const blog = await Blog.findOne({ slug: req.params.slug, status: 'published' });
-    if (!blog) return res.status(404).json({ success: false, message: 'Blog not found' });
+    const cacheKey = `blogs:slug:${req.params.slug}`;
+    let blog = memoryCache.get(cacheKey);
+    if (!blog) {
+      blog = await Blog.findOne({ slug: req.params.slug, status: 'published' }).lean();
+      if (!blog) return res.status(404).json({ success: false, message: 'Blog not found' });
+      memoryCache.set(cacheKey, blog, 60);
+      res.set('X-Cache', 'MISS');
+    } else {
+      res.set('X-Cache', 'HIT');
+    }
     // Increment views (non-blocking)
     Blog.findByIdAndUpdate(blog._id, { $inc: { views: 1 } }).exec();
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     res.json({ success: true, blog });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });

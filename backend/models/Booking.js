@@ -347,8 +347,10 @@ bookingSchema.pre('save', function(next) {
 });
 
 bookingSchema.index({ venue: 1, bookingDate: 1 });
-bookingSchema.index({ customer: 1 });
-bookingSchema.index({ status: 1 });
+bookingSchema.index({ venue: 1, status: 1, bookingDate: 1 }, { name: 'idx_bookings_venue_status_date' });
+bookingSchema.index({ customer: 1, createdAt: -1 }, { name: 'idx_bookings_customer_created' });
+bookingSchema.index({ status: 1, createdAt: -1 }, { name: 'idx_bookings_status_created' });
+bookingSchema.index({ paymentStatus: 1, createdAt: -1 }, { name: 'idx_bookings_payment_created' });
 
 // Helper method to generate invoice numbers
 bookingSchema.methods.generateInvoiceNumbers = function() {

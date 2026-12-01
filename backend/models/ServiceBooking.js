@@ -132,4 +132,10 @@ serviceBookingSchema.pre('save', async function(next) {
   next();
 });
 
+// Performance Indexes
+serviceBookingSchema.index({ vendor: 1, createdAt: -1 }, { name: 'idx_svc_bookings_vendor_created' });
+serviceBookingSchema.index({ customer: 1, createdAt: -1 }, { name: 'idx_svc_bookings_customer_created' });
+serviceBookingSchema.index({ service: 1, status: 1, bookingDate: 1 }, { name: 'idx_svc_bookings_service_status_date' });
+serviceBookingSchema.index({ status: 1, createdAt: -1 }, { name: 'idx_svc_bookings_status_created' });
+
 module.exports = mongoose.model('ServiceBooking', serviceBookingSchema);

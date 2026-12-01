@@ -1,16 +1,27 @@
 const VenueType = require('../models/VenueType');
+const memoryCache = require('../utils/cache');
 
 // @desc    Get all venue types
 // @route   GET /api/venue-types
 exports.getVenueTypes = async (req, res) => {
   try {
-    const venueTypes = await VenueType.find({ isActive: true }).sort('order name');
-    
-    res.json({
+    const cached = memoryCache.get('public:venue-types');
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+      return res.json(cached);
+    }
+
+    const venueTypes = await VenueType.find({ isActive: true }).sort('order name').lean();
+    const payload = {
       success: true,
       count: venueTypes.length,
       venueTypes
-    });
+    };
+    memoryCache.set('public:venue-types', payload, 300);
+    res.set('X-Cache', 'MISS');
+    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    res.json(payload);
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -76,6 +87,7 @@ exports.createVenueType = async (req, res) => {
       icon: icon || '🏢',
       order: order || 0
     });
+    memoryCache.del('public:venue-types');
     
     res.status(201).json({
       success: true,
@@ -121,6 +133,7 @@ exports.updateVenueType = async (req, res) => {
         message: 'Venue type not found'
       });
     }
+    memoryCache.del('public:venue-types');
     
     res.json({
       success: true,
@@ -140,13 +153,14 @@ exports.updateVenueType = async (req, res) => {
 exports.deleteVenueType = async (req, res) => {
   try {
     const venueType = await VenueType.findByIdAndDelete(req.params.id);
-    
     if (!venueType) {
       return res.status(404).json({
         success: false,
         message: 'Venue type not found'
       });
     }
+    memoryCache.del('public:venue-types');
+    memoryCache.del('public:venue-types');
     
     res.json({
       success: true,

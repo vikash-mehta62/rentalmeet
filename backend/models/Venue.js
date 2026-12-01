@@ -885,4 +885,14 @@ venueSchema.index(
   { weights: { businessName: 10, 'location.city': 5, 'location.area': 3 }, name: 'idx_venues_text_search' }
 );
 
+// 8. Rating & Newest Sort Indexes (avoids blocking in-memory SORT)
+venueSchema.index(
+  { status: 1, isActive: 1, isVerified: -1, averageRating: -1, createdAt: -1 },
+  { name: 'idx_venues_browse_rating' }
+);
+venueSchema.index(
+  { status: 1, isActive: 1, isVerified: -1, createdAt: -1 },
+  { name: 'idx_venues_browse_newest' }
+);
+
 module.exports = mongoose.model('Venue', venueSchema);

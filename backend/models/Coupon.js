@@ -114,5 +114,6 @@ const couponSchema = new mongoose.Schema({
 
 // Global coupons: unique by code. Venue-specific: unique by code+venue
 couponSchema.index({ code: 1 }, { unique: true, sparse: false });
+couponSchema.index({ venue: 1, isActive: 1, expiryDate: 1 }, { name: 'idx_coupons_venue_active_expiry' });
 
 module.exports = mongoose.model('Coupon', couponSchema);

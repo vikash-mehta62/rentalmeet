@@ -12,4 +12,6 @@ const faqSchema = new mongoose.Schema({
   isActive: { type: Boolean, default: true }
 }, { timestamps: true });
 
+faqSchema.index({ isActive: 1, category: 1, order: 1 }, { name: 'idx_faqs_active_cat_order' });
+
 module.exports = mongoose.model('FAQ', faqSchema);

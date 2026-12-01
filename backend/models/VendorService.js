@@ -245,4 +245,10 @@ vendorServiceSchema.pre('findOneAndUpdate', async function (next) {
   next();
 });
 
+// Performance Indexes
+vendorServiceSchema.index({ status: 1, isActive: 1, createdAt: -1 }, { name: 'idx_services_public_browse' });
+vendorServiceSchema.index({ category: 1, status: 1, isActive: 1, createdAt: -1 }, { name: 'idx_services_category_browse' });
+vendorServiceSchema.index({ city: 1, status: 1, isActive: 1 }, { name: 'idx_services_city_browse' });
+vendorServiceSchema.index({ vendor: 1, status: 1, createdAt: -1 }, { name: 'idx_services_vendor_status' });
+
 module.exports = mongoose.model('VendorService', vendorServiceSchema);

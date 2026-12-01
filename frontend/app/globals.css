@@ -757,6 +757,118 @@ body, * {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08) !important;
 }
 
+/* Blog & Editor Table Styles */
+.blog-content .tableWrapper,
+.ProseMirror .tableWrapper {
+  overflow-x: auto;
+  margin: 1.5rem 0;
+}
+
+.blog-content table,
+.ProseMirror table,
+.prose table {
+  border-collapse: collapse !important;
+  width: 100% !important;
+  margin: 1.5rem 0 !important;
+  table-layout: auto;
+  overflow: hidden;
+  border-radius: 0.5rem;
+  border: 1px solid #cbd5e1 !important;
+}
+
+.dark .blog-content table,
+.dark .ProseMirror table,
+.dark .prose table {
+  border-color: #334155 !important;
+}
+
+.blog-content table td,
+.blog-content table th,
+.ProseMirror table td,
+.ProseMirror table th,
+.prose table td,
+.prose table th {
+  border: 1px solid #cbd5e1 !important;
+  padding: 0.65rem 0.85rem !important;
+  vertical-align: top !important;
+  text-align: left;
+  min-width: 80px;
+  position: relative;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.dark .blog-content table td,
+.dark .blog-content table th,
+.dark .ProseMirror table td,
+.dark .ProseMirror table th,
+.dark .prose table td,
+.dark .prose table th {
+  border-color: #334155 !important;
+}
+
+.blog-content table th,
+.ProseMirror table th,
+.prose table th {
+  background-color: #f8fafc !important;
+  font-weight: 700 !important;
+  color: #0f172a !important;
+}
+
+.dark .blog-content table th,
+.dark .ProseMirror table th,
+.dark .prose table th {
+  background-color: #1e293b !important;
+  color: #f8fafc !important;
+}
+
+.blog-content table tr:nth-child(even) td,
+.prose table tr:nth-child(even) td {
+  background-color: rgba(248, 250, 252, 0.6);
+}
+
+.dark .blog-content table tr:nth-child(even) td,
+.dark .prose table tr:nth-child(even) td {
+  background-color: rgba(30, 41, 59, 0.4);
+}
+
+.blog-content table td p,
+.blog-content table th p,
+.ProseMirror table td p,
+.ProseMirror table th p {
+  margin-bottom: 0.25rem !important;
+  font-size: 0.9375rem !important;
+}
+
+.blog-content table td p:last-child,
+.blog-content table th p:last-child,
+.ProseMirror table td p:last-child,
+.ProseMirror table th p:last-child {
+  margin-bottom: 0 !important;
+}
+
+.ProseMirror .selectedCell:after {
+  background: rgba(245, 159, 10, 0.16);
+  content: "";
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  position: absolute;
+  z-index: 2;
+}
+
+.ProseMirror .column-resize-handle {
+  background-color: #f59f0a;
+  bottom: -2px;
+  pointer-events: none;
+  position: absolute;
+  right: -2px;
+  top: 0;
+  width: 4px;
+}
+
 /* Tiptap editor specific helper */
 .ProseMirror {
   min-height: 380px;

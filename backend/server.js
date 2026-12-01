@@ -1,13 +1,17 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const compression = require('compression');
 const rateLimit = require('express-rate-limit');
 const swaggerUi = require('swagger-ui-express');
 require('dotenv').config();
 
 const connectDB = require('./config/database');
+const memoryCache = require('./utils/cache');
 
 const app = express();
+app.disable('x-powered-by');
+app.set('etag', 'strong');
 
 const parseTrustProxy = (value) => {
   if (value === undefined || value === null || value === '') return 1;
@@ -74,6 +78,9 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
+
+// Gzip / deflate response compression for all JSON & text payloads >= 1KB
+app.use(compression({ threshold: 1024 }));
 
 // Request timing logger — logs method, path, status, and response time
 app.use((req, res, next) => {
@@ -170,9 +177,16 @@ app.use('/api/media-profile', require('./routes/mediaProfile'));
 // Public: get service platform settings (for quotation calculation)
 app.get('/api/service-platform-settings', async (req, res) => {
   try {
+    const cached = memoryCache.get('public:service-platform-settings');
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+      return res.json(cached);
+    }
+
     const PlatformSettings = require('./models/PlatformSettings');
     const settings = await PlatformSettings.getSettings();
-    res.json({
+    const payload = {
       success: true,
       settings: {
         serviceCGST: settings.serviceCGST,
@@ -186,16 +200,27 @@ app.get('/api/service-platform-settings', async (req, res) => {
         platformCGST: settings.platformCGST,
         platformSGST: settings.platformSGST,
       }
-    });
+    };
+    memoryCache.set('public:service-platform-settings', payload, 120);
+    res.set('X-Cache', 'MISS');
+    res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+    res.json(payload);
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
 // Public — service categories with vendor count & min price
 app.get('/api/vendor-services/categories', async (req, res) => {
   try {
+    const cached = memoryCache.get('services:categories');
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+      return res.json(cached);
+    }
+
     const VendorService = require('./models/VendorService');
     const filter = { status: 'approved', isActive: true };
-    const services = await VendorService.find(filter, 'category startingPrice featuredImage');
+    const services = await VendorService.find(filter, 'category startingPrice featuredImage').lean();
     const map = {};
     services.forEach(svc => {
       const cat = svc.category || 'Other';
@@ -209,13 +234,25 @@ app.get('/api/vendor-services/categories', async (req, res) => {
       }
     });
     const categories = Object.values(map).sort((a, b) => b.vendors - a.vendors);
-    res.json({ success: true, categories });
+    const payload = { success: true, categories };
+    memoryCache.set('services:categories', payload, 120);
+    res.set('X-Cache', 'MISS');
+    res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+    res.json(payload);
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
 // Public vendor services (no auth required)
 app.get('/api/vendor-services', async (req, res) => {
   try {
+    const cacheKey = `services:list:${JSON.stringify(req.query)}`;
+    const cached = memoryCache.get(cacheKey);
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      return res.json(cached);
+    }
+
     const VendorService = require('./models/VendorService');
     const { category, city, search, limit = 20, page = 1, maxPrice, ids } = req.query;
     const filter = { status: 'approved', isActive: true };
@@ -236,15 +273,24 @@ app.get('/api/vendor-services', async (req, res) => {
       { tags: { $in: [new RegExp(search, 'i')] } },
       { companyName: { $regex: search, $options: 'i' } }
     ];
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const pageNum = Math.max(1, parseInt(page) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 20));
+    const skip = (pageNum - 1) * limitNum;
     const [services, total] = await Promise.all([
       VendorService.find(filter)
         .select('-bankDetails -ownerDocs -businessDocs')
         .populate('vendor', 'name companyName vendorCategory city state gstNumber')
-        .sort('-createdAt').skip(skip).limit(parseInt(limit)),
+        .sort('-createdAt')
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
       VendorService.countDocuments(filter)
     ]);
-    res.json({ success: true, services, total, page: parseInt(page), pages: Math.ceil(total / parseInt(limit)) });
+    const payload = { success: true, services, total, page: pageNum, pages: Math.ceil(total / limitNum) };
+    memoryCache.set(cacheKey, payload, 30);
+    res.set('X-Cache', 'MISS');
+    res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    res.json(payload);
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 

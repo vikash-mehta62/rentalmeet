@@ -719,29 +719,23 @@ exports.getVenues = async (req, res) => {
       if (maxPrice) query['pricing.perHour.weekday'].$lte = Number(maxPrice);
     }
     
-    // Status filter — public API always shows only approved venues
-    // Admin can pass status=all to see all venues (handled in admin routes)
+    // Status filter — public API always shows only approved & active venues
     query.status = 'approved';
-
-    // Always hide inactive venues from public (regardless of status param)
-    query.isActive = { $ne: false };
+    query.isActive = true;
     
     // Check memory cache for hot public listing queries
     const cacheKey = `venues:public:${JSON.stringify(req.query)}`;
     const cachedResponse = memoryCache.get(cacheKey);
     if (cachedResponse) {
       res.set('X-Cache', 'HIT');
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
       return res.json(cachedResponse);
     }
 
     // Pagination
-    const pageNum = parseInt(page);
-    const limitNum = parseInt(limit);
+    const pageNum = Math.max(1, parseInt(page) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 12));
     const skip = (pageNum - 1) * limitNum;
-    
-    // Get total count for pagination
-    const totalVenues = await Venue.countDocuments(query);
     
     // Sorting: Verified venues strictly first, then by profile score, then by newest
     let sortOption = { isVerified: -1, profileCompletion: -1, createdAt: -1 };
@@ -751,44 +745,45 @@ exports.getVenues = async (req, res) => {
       sortOption = { isVerified: -1, createdAt: -1 };
     }
 
-    // High performance lean fetch (no mongoose document overhead, no unneeded owner population)
-    const venues = await Venue.find(query)
-      .select(PUBLIC_VENUE_EXCLUDE)
-      .sort(sortOption)
-      .skip(skip)
-      .limit(limitNum)
-      .lean();
-
-    // Attach booking stats per venue
-    const Booking = require('../models/Booking');
-    const venueIds = venues.map(v => v._id);
-    const bookingStats = await Booking.aggregate([
-      { $match: { venue: { $in: venueIds } } },
-      { $group: {
-        _id: '$venue',
-        totalBookings: { $sum: 1 },
-        totalRevenue: { $sum: '$amount' }
-      }}
+    // Run count and lean page fetch in parallel
+    const [totalVenues, venues] = await Promise.all([
+      Venue.countDocuments(query),
+      Venue.find(query)
+        .select(PUBLIC_VENUE_EXCLUDE)
+        .sort(sortOption)
+        .skip(skip)
+        .limit(limitNum)
+        .lean()
     ]);
+
+    // Attach booking stats + active coupons in parallel (skipped if page empty)
+    const Booking = require('../models/Booking');
+    const Coupon = require('../models/Coupon');
+    const venueIds = venues.map(v => v._id);
+    const now = new Date();
+
+    const [bookingStats, venueCoupons] = venueIds.length > 0
+      ? await Promise.all([
+          Booking.aggregate([
+            { $match: { venue: { $in: venueIds } } },
+            { $group: {
+              _id: '$venue',
+              totalBookings: { $sum: 1 },
+              totalRevenue: { $sum: '$amount' }
+            }}
+          ]),
+          Coupon.find({
+            venue: { $in: venueIds },
+            isActive: true,
+            $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
+          })
+            .select('venue code discountType discountValue maxDiscount maxUses usedCount')
+            .lean()
+        ])
+      : [[], []];
+
     const statsMap = {};
     bookingStats.forEach(s => { statsMap[s._id.toString()] = s; });
-
-    const venuesWithStats = venues.map(v => {
-      const obj = { ...v };
-      const s = statsMap[v._id.toString()];
-      obj.totalBookings = s ? s.totalBookings : 0;
-      obj.totalRevenue = s ? s.totalRevenue : 0;
-      return obj;
-    });
-
-    // Attach active coupon count + codes per venue
-    const Coupon = require('../models/Coupon');
-    const now = new Date();
-    const venueCoupons = await Coupon.find({
-      venue: { $in: venueIds },
-      isActive: true,
-      $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
-    }).select('venue code discountType discountValue maxDiscount maxUses usedCount');
 
     const couponMap = {};
     venueCoupons.forEach(c => {
@@ -802,20 +797,27 @@ exports.getVenues = async (req, res) => {
         maxDiscount: c.maxDiscount
       });
     });
-    venuesWithStats.forEach(v => {
-      v.activeCoupons = couponMap[v._id.toString()] || [];
-      v.activeCouponCount = v.activeCoupons.length;
-      // Retain stored isVerified and profileCompletion from full DB doc, calculate only if missing
-      if (typeof v.profileCompletion !== 'number' || v.isVerified === undefined) {
-        const comp = Venue.calculateProfileCompletion ? Venue.calculateProfileCompletion(v) : null;
+
+    const venuesWithStats = venues.map(v => {
+      const idStr = v._id.toString();
+      const s = statsMap[idStr];
+      const coupons = couponMap[idStr] || [];
+      const obj = {
+        ...v,
+        totalBookings: s ? s.totalBookings : 0,
+        totalRevenue: s ? s.totalRevenue : 0,
+        activeCoupons: coupons,
+        activeCouponCount: coupons.length
+      };
+      if (typeof obj.profileCompletion !== 'number' || obj.isVerified === undefined) {
+        const comp = Venue.calculateProfileCompletion ? Venue.calculateProfileCompletion(obj) : null;
         if (comp) {
-          v.profileCompletion = comp.profileCompletion;
-          v.isVerified = comp.isVerified;
+          obj.profileCompletion = comp.profileCompletion;
+          obj.isVerified = comp.isVerified;
         }
       }
+      return obj;
     });
-    
-    console.log(`Found ${venues.length} venues (page ${pageNum}) with query:`, query);
     
     const responsePayload = {
       success: true,
@@ -828,7 +830,7 @@ exports.getVenues = async (req, res) => {
 
     memoryCache.set(cacheKey, responsePayload, 30);
     res.set('X-Cache', 'MISS');
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     res.json(responsePayload);
   } catch (error) {
     console.error('Get venues error:', error);
@@ -843,17 +845,24 @@ exports.getVenues = async (req, res) => {
 // @route   GET /api/venues/locations
 exports.getLocations = async (req, res) => {
   try {
-    // Get unique cities
-    const cities = await Venue.distinct('location.city', { status: 'approved' });
+    const cached = memoryCache.get('venues:locations');
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+      return res.json(cached);
+    }
+
+    const venues = await Venue.find(
+      { status: 'approved', isActive: true },
+      'location.city location.area'
+    ).lean();
     
-    // Get unique areas grouped by city
-    const venues = await Venue.find({ status: 'approved' }, 'location.city location.area');
-    
+    const citySet = new Set();
     const locationsByCity = {};
     venues.forEach(venue => {
       const city = venue.location?.city;
       const area = venue.location?.area;
-      
+      if (city) citySet.add(city);
       if (city && area) {
         if (!locationsByCity[city]) {
           locationsByCity[city] = new Set();
@@ -867,13 +876,17 @@ exports.getLocations = async (req, res) => {
       city,
       areas: Array.from(locationsByCity[city]).sort()
     }));
-    
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.json({
+
+    const payload = {
       success: true,
-      cities: cities.sort(),
+      cities: Array.from(citySet).sort(),
       locations: locationsArray
-    });
+    };
+
+    memoryCache.set('venues:locations', payload, 300);
+    res.set('X-Cache', 'MISS');
+    res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+    res.json(payload);
   } catch (error) {
     console.error('Get locations error:', error);
     res.status(500).json({
@@ -887,18 +900,26 @@ exports.getLocations = async (req, res) => {
 // @route   GET /api/venues/sku/:sku
 exports.getVenueBySKU = async (req, res) => {
   try {
-    const venue = await Venue.findOne({ sku: req.params.sku })
+    const cacheKey = `venues:sku:${req.params.sku}`;
+    const cached = memoryCache.get(cacheKey);
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      return res.json(cached);
+    }
+
+    const venueObj = await Venue.findOne({ sku: req.params.sku })
       .select(PUBLIC_VENUE_EXCLUDE)
-      .populate('owner', 'name email phone');
+      .populate('owner', 'name email phone')
+      .lean();
     
-    if (!venue) {
+    if (!venueObj) {
       return res.status(404).json({
         success: false,
         message: 'Venue not found'
       });
     }
 
-    const venueObj = venue.toObject ? venue.toObject() : venue;
     if (typeof venueObj.profileCompletion !== 'number' || venueObj.isVerified === undefined) {
       const comp = Venue.calculateProfileCompletion ? Venue.calculateProfileCompletion(venueObj) : null;
       if (comp) {
@@ -907,11 +928,11 @@ exports.getVenueBySKU = async (req, res) => {
       }
     }
     
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.json({
-      success: true,
-      venue: venueObj
-    });
+    const payload = { success: true, venue: venueObj };
+    memoryCache.set(cacheKey, payload, 30);
+    res.set('X-Cache', 'MISS');
+    res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    res.json(payload);
   } catch (error) {
     res.status(500).json({
       success: false,

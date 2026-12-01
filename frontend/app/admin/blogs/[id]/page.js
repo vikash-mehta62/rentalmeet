@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import dynamic from 'next/dynamic';
+import { uploadToStorage } from '@/lib/storage';
 
 const TiptapEditor = dynamic(() => import('@/components/admin/TiptapEditor'), { ssr: false });
 
@@ -159,20 +160,23 @@ export default function BlogEditorPage() {
     finally { setSaving(false); }
   };
 
+  const [uploadingFeatured, setUploadingFeatured] = useState(false);
+
   const handleImageUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('folder', 'blogs');
+    setUploadingFeatured(true);
+    const toastId = toast.loading('Uploading image...');
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/upload`, {
-        method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd
-      });
-      const data = await res.json();
-      if (data.success) { setBlog(p => ({ ...p, featuredImage: data.url })); toast.success('Image uploaded'); }
-      else toast.error('Upload failed');
-    } catch { toast.error('Upload failed'); }
+      const result = await uploadToStorage(file, 'blogs');
+      setBlog(p => ({ ...p, featuredImage: result.url }));
+      toast.success('Image uploaded', { id: toastId });
+    } catch (err) {
+      toast.error(err?.message || 'Upload failed', { id: toastId });
+    } finally {
+      setUploadingFeatured(false);
+      e.target.value = '';
+    }
   };
 
   const addTag = () => {
@@ -403,9 +407,15 @@ export default function BlogEditorPage() {
               </div>
             ) : (
               <label className="flex flex-col items-center justify-center h-32 border-2 border-dashed border-gray-300 rounded-xl cursor-pointer hover:border-primary-400 transition-colors">
-                <ImageIcon className="w-8 h-8 text-gray-300 mb-2" />
-                <span className="text-xs text-gray-400">Click to upload</span>
-                <input type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
+                {uploadingFeatured ? (
+                  <RefreshCw className="w-7 h-7 text-primary-500 animate-spin mb-2" />
+                ) : (
+                  <ImageIcon className="w-8 h-8 text-gray-300 mb-2" />
+                )}
+                <span className="text-xs text-gray-400">
+                  {uploadingFeatured ? 'Uploading...' : 'Click to upload'}
+                </span>
+                <input type="file" accept="image/*" className="hidden" disabled={uploadingFeatured} onChange={handleImageUpload} />
               </label>
             )}
             <div>

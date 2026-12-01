@@ -36,4 +36,6 @@ const venueTypeSchema = new mongoose.Schema({
   timestamps: true
 });
 
+venueTypeSchema.index({ isActive: 1, order: 1, name: 1 }, { name: 'idx_venue_types_active_order' });
+
 module.exports = mongoose.model('VenueType', venueTypeSchema);

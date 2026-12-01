@@ -57,11 +57,10 @@ blogSchema.pre('save', function(next) {
   next();
 });
 
-module.exports = mongoose.model('Blog', blogSchema);
-
-// Indexes for performance
-blogSchema.index({ slug: 1 }, { unique: true });
+// Indexes for performance (declared BEFORE model compilation)
 blogSchema.index({ status: 1, publishedAt: -1 });
-blogSchema.index({ category: 1, status: 1 });
+blogSchema.index({ category: 1, status: 1, publishedAt: -1 }, { name: 'idx_blogs_cat_status_published' });
 blogSchema.index({ tags: 1 });
 blogSchema.index({ createdBy: 1 });
+
+module.exports = mongoose.model('Blog', blogSchema);

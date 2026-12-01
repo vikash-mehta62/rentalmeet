@@ -72,4 +72,8 @@ venueEnquirySchema.pre('save', async function(next) {
   next();
 });
 
+venueEnquirySchema.index({ venue: 1, createdAt: -1 }, { name: 'idx_enquiries_venue_created' });
+venueEnquirySchema.index({ customer: 1, createdAt: -1 }, { name: 'idx_enquiries_customer_created' });
+venueEnquirySchema.index({ status: 1, createdAt: -1 }, { name: 'idx_enquiries_status_created' });
+
 module.exports = mongoose.model('VenueEnquiry', venueEnquirySchema);

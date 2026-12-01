@@ -62,7 +62,7 @@ const heroSlideSchema = new mongoose.Schema({
   timestamps: true
 });
 
-// Index for sorting
-heroSlideSchema.index({ order: 1 });
+// Index for sorting and active public fetch
+heroSlideSchema.index({ isActive: 1, order: 1 }, { name: 'idx_hero_slides_active_order' });
 
 module.exports = mongoose.model('HeroSlide', heroSlideSchema);
