@@ -5,6 +5,7 @@ import { useAuthStore } from '@/lib/store';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import { FileText, Building2, Search, Download, Printer, ChevronDown, ChevronUp, FileDown } from 'lucide-react';
+import { matchesDateRange } from '@/lib/csvExport';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 
@@ -17,6 +18,8 @@ export default function AdminQuotationDownloads() {
   const [actionFilter, setActionFilter] = useState('');
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState(null);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
     if (token) { fetchVenues(); fetchRecords(); }
@@ -59,7 +62,8 @@ export default function AdminQuotationDownloads() {
       r.customerSnapshot?.eventType?.toLowerCase().includes(search.toLowerCase()) ||
       r.venueSnapshot?.businessName?.toLowerCase().includes(search.toLowerCase());
     const matchAction = !actionFilter || r.action === actionFilter;
-    return matchSearch && matchAction;
+    const matchDate = matchesDateRange(r.downloadedAt || r.createdAt, startDate, endDate);
+    return matchSearch && matchAction && matchDate;
   });
 
   // Group by venue for summary
@@ -163,6 +167,20 @@ export default function AdminQuotationDownloads() {
           <option value="download">PDF Download</option>
           <option value="print">Print</option>
         </select>
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs text-gray-500">From</span>
+          <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
+            className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+          <span className="text-xs text-gray-500">To</span>
+          <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
+            className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+          {(startDate || endDate) && (
+            <button type="button" onClick={() => { setStartDate(''); setEndDate(''); }}
+              className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
+              Clear
+            </button>
+          )}
+        </div>
         <button onClick={handleExportCSV} disabled={filtered.length === 0}
           className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50">
           <FileDown className="w-4 h-4" /> CSV
@@ -182,6 +200,7 @@ export default function AdminQuotationDownloads() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-100">
               <tr>
+                <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Sr. No.</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Quotation No</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Action</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Customer</th>
@@ -197,6 +216,7 @@ export default function AdminQuotationDownloads() {
               {filtered.map((r, i) => (
                 <>
                   <tr key={i} className="hover:bg-gray-50 transition-colors">
+                    <td className="px-4 py-3 text-xs font-semibold text-gray-500">{i + 1}</td>
                     <td className="px-4 py-3">
                       <span className="font-mono text-indigo-600 text-xs bg-indigo-50 px-2 py-0.5 rounded font-semibold">
                         {r.quotationNumber || '—'}
@@ -248,7 +268,7 @@ export default function AdminQuotationDownloads() {
                   {/* Expanded price breakdown */}
                   {expanded === i && (
                     <tr key={`exp-${i}`}>
-                      <td colSpan={9} className="bg-gray-50 px-6 py-4 border-b border-gray-100">
+                      <td colSpan={10} className="bg-gray-50 px-6 py-4 border-b border-gray-100">
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
                           {/* Customer */}
                           <div>

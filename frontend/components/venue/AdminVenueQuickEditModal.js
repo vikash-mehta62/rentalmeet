@@ -317,11 +317,18 @@ export default function AdminVenueQuickEditModal({
   onSaveSuccess
 }) {
   const [apiVenueCategories, setApiVenueCategories] = useState([]);
+  const [venueTypeDocs, setVenueTypeDocs] = useState([]);
+  const [descriptionTouched, setDescriptionTouched] = useState(false);
 
   useEffect(() => {
     fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`)
       .then(r => r.json())
-      .then(d => { if (d.success && Array.isArray(d.venueTypes)) setApiVenueCategories(d.venueTypes.map(vt => vt.name)); })
+      .then(d => {
+        if (d.success && Array.isArray(d.venueTypes)) {
+          setVenueTypeDocs(d.venueTypes);
+          setApiVenueCategories(d.venueTypes.map(vt => vt.name));
+        }
+      })
       .catch(e => console.error('Error fetching venue types:', e));
   }, []);
 
@@ -398,14 +405,12 @@ export default function AdminVenueQuickEditModal({
       area: venue?.location?.area || '',
       pincode: venue?.location?.pincode || '',
       googleMapLink: venue?.location?.googleMapLink || '',
-      parkingAvailability: venue?.location?.parkingAvailability || venue?.location?.parkingType || 'Free',
       parkingDetails: {
-        type: venue?.parkingDetails?.type || venue?.location?.parkingDetails?.type || venue?.location?.parkingAvailability || 'Free',
-        carsCapacity: venue?.parkingDetails?.cars?.capacity || venue?.location?.parkingDetails?.carsCapacity || 20,
-        twoWheelerCapacity: venue?.parkingDetails?.twoWheelers?.capacity || venue?.location?.parkingDetails?.twoWheelerCapacity || 50,
-        carCharges: venue?.parkingDetails?.cars?.chargePerVehicle || venue?.location?.parkingDetails?.carCharges || 0,
-        twoWheelerCharges: venue?.parkingDetails?.twoWheelers?.chargePerVehicle || venue?.location?.parkingDetails?.twoWheelerCharges || 0,
-        valetAvailable: venue?.parkingDetails?.valetAvailable ?? (venue?.location?.parkingDetails?.valetParking || false)
+        type: venue?.location?.parkingDetails?.type || 'None',
+        carsCapacity: venue?.location?.parkingDetails?.carsCapacity || 0,
+        twoWheelerCapacity: venue?.location?.parkingDetails?.twoWheelerCapacity || 0,
+        carCharges: venue?.location?.parkingDetails?.carCharges || 0,
+        twoWheelerCharges: venue?.location?.parkingDetails?.twoWheelerCharges || 0
       },
       nearestBusAuto: venue?.location?.nearestBusAuto || venue?.location?.nearestBusStop || '',
       nearestBusStop: venue?.location?.nearestBusStop || venue?.location?.nearestBusAuto || '',
@@ -640,7 +645,7 @@ export default function AdminVenueQuickEditModal({
     customPlatformFee: {
       enabled: venue?.customPlatformFee?.enabled ?? false,
       feeType: venue?.customPlatformFee?.feeType || 'percentage',
-      feeValue: venue?.customPlatformFee?.feeValue ?? (venue?.customPlatformFee?.percentage || 0)
+      feeValue: venue?.customPlatformFee?.feeValue ?? 0
     },
     customGST: {
       enabled: venue?.customGST?.enabled ?? false,
@@ -651,11 +656,23 @@ export default function AdminVenueQuickEditModal({
     }
   });
 
-  const availableCategories = Array.from(new Set([
-    ...DEFAULT_VENUE_CATEGORIES,
-    ...apiVenueCategories,
-    ...(formData?.venueType || [])
-  ]));
+  const availableCategories = Array.from(new Set(
+    apiVenueCategories.length > 0
+      ? [...apiVenueCategories, ...(formData?.venueType || [])]
+      : [...DEFAULT_VENUE_CATEGORIES, ...(formData?.venueType || [])]
+  ));
+
+  useEffect(() => {
+    if (!venue || venueTypeDocs.length === 0) return;
+    const idMap = new Map(venueTypeDocs.map((vt) => [String(vt._id), vt.name]));
+    const linkedIds = Array.isArray(venue.venueTypeIds) ? venue.venueTypeIds : [];
+    if (linkedIds.length > 0) {
+      const canonical = linkedIds.map((id) => idMap.get(String(id))).filter(Boolean);
+      if (canonical.length > 0) {
+        setFormData((prev) => ({ ...prev, venueType: Array.from(new Set(canonical)) }));
+      }
+    }
+  }, [venue, venueTypeDocs]);
 
   // Populate Cities when state changes
   useEffect(() => {
@@ -905,6 +922,9 @@ export default function AdminVenueQuickEditModal({
 
       const payload = {
         ...formData,
+        venueTypeIds: venueTypeDocs
+          .filter((vt) => (formData.venueType || []).some((n) => String(n).toLowerCase() === vt.name.toLowerCase()))
+          .map((vt) => vt._id),
         floor: finalFloor,
         cateringFacility: formData.catering,
         amenities: {
@@ -956,7 +976,7 @@ export default function AdminVenueQuickEditModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
       <div className="bg-white rounded-2xl shadow-2xl max-w-6xl w-full max-h-[94vh] overflow-hidden flex flex-col relative border border-slate-200">
         
         {/* Modal Header */}
@@ -1081,23 +1101,30 @@ export default function AdminVenueQuickEditModal({
         </div>
 
         {/* 10 Navigation Tabs */}
-        <div className="border-b border-gray-200 bg-slate-50 px-3 overflow-x-auto flex-shrink-0">
-          <div className="flex gap-0.5">
+        <div className="border-b border-gray-200 bg-slate-50 px-3 flex-shrink-0">
+          <div className="flex flex-wrap gap-1 py-1.5">
             {TABS.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
+              const isOptional = ['catering', 'facilities', 'social'].includes(tab.id);
               return (
                 <button
                   key={tab.id}
+                  type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3.5 py-2.5 font-bold text-xs transition-all whitespace-nowrap ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs transition-all whitespace-nowrap ${
                     isActive
-                      ? 'border-b-2 border-primary-600 text-primary-700 bg-white -mb-px shadow-xs'
+                      ? 'border-b-2 border-primary-600 text-primary-700 bg-white shadow-xs'
                       : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
                   }`}
                 >
                   <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-primary-600' : 'text-gray-500'}`} />
-                  {tab.label}
+                  <span>
+                    {tab.label}
+                    {!isOptional && (
+                      <span className="text-red-500 font-black ml-0.5">*</span>
+                    )}
+                  </span>
                 </button>
               );
             })}
@@ -1334,7 +1361,19 @@ export default function AdminVenueQuickEditModal({
                         onClick={() => {
                           const current = formData.venueType;
                           const next = selected ? current.filter(c => c !== cat) : [...current, cat];
-                          setFormData({ ...formData, venueType: next.length > 0 ? next : [cat] });
+                          const finalTypes = next.length > 0 ? next : [cat];
+                          setFormData((prev) => {
+                            let nextDesc = prev.description;
+                            if (!descriptionTouched && (!prev.description || !prev.description.trim())) {
+                              const autoDescs = finalTypes
+                                .map((name) => venueTypeDocs.find((vt) => vt.name.toLowerCase() === String(name).toLowerCase())?.description)
+                                .filter(Boolean);
+                              if (autoDescs.length > 0) {
+                                nextDesc = autoDescs.join('\n\n').slice(0, 950);
+                              }
+                            }
+                            return { ...prev, venueType: finalTypes, description: nextDesc };
+                          });
                         }}
                         className={`p-2 rounded-lg text-xs font-bold text-left transition-all border ${
                           selected
@@ -1560,12 +1599,11 @@ export default function AdminVenueQuickEditModal({
                   <div>
                     <label className="text-gray-600 block mb-1 font-semibold">Parking Availability</label>
                     <select
-                      value={formData.location.parkingDetails?.type || formData.location.parkingAvailability}
+                      value={formData.location.parkingDetails?.type || 'None'}
                       onChange={(e) => setFormData({
                         ...formData,
                         location: {
                           ...formData.location,
-                          parkingAvailability: e.target.value,
                           parkingDetails: { ...formData.location.parkingDetails, type: e.target.value }
                         }
                       })}

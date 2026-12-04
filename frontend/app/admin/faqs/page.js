@@ -5,6 +5,7 @@ import { useAuthStore } from '@/lib/store';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import toast from 'react-hot-toast';
+import { downloadCsv } from '@/lib/csvExport';
 import { Plus, Pencil, Trash2, X, ToggleLeft, ToggleRight, GripVertical } from 'lucide-react';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
@@ -212,7 +213,7 @@ export default function AdminFAQs() {
                   <table className="w-full text-sm">
                     <thead className="bg-gray-50 border-b border-gray-100">
                       <tr>
-                        <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase w-8">#</th>
+                        <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase w-16">Sr. No.</th>
                         <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Question</th>
                         <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase w-16">Order</th>
                         <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase w-20">Status</th>

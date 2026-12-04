@@ -41,6 +41,38 @@ const termsConditionsSchema = new mongoose.Schema({
 • Comply with fire safety and building regulations
 • Maintain adequate insurance coverage`
   },
+  vendorOnboardingTerms: {
+    type: String,
+    default: `RentalMeet Vendor Service Agreement
+
+1. Platform Fee & Payouts
+• I/We agree to pay RentalMeet platform fee as per the applicable policy on all confirmed bookings made through the platform.
+• Platform fee will be deducted before payout. Payouts for services booked through the platform will follow standard billing cycles and wallet withdrawal rules.
+
+2. Information Accuracy
+• I confirm that all information provided during registration — including business details, portfolio, pricing, documents, and bank details — is accurate, truthful, and up to date.
+• Providing false or misleading information may lead to immediate suspension or termination of my vendor account.
+
+3. Service Quality Standards
+• I will maintain the quality standards as represented in my portfolio and service listing.
+• I will ensure that the services delivered match the description provided on the platform.
+
+4. Booking Commitments
+• I will respond to booking inquiries within 2 hours of receiving them.
+• I will honor all confirmed bookings and provide services as promised to the customer.
+• Cancellation of confirmed bookings without valid reason may result in penalties or account suspension.
+
+5. Legal Compliance
+• I have all necessary licenses, permits, and registrations required to operate my business legally.
+• I will comply with all applicable local, state, and national laws and regulations.
+
+6. Platform Role & Communications
+• I understand that RentalMeet acts as a platform for lead generation and booking facilitation only.
+• I agree to receive booking notifications, updates, and communications from RentalMeet via email, SMS, and WhatsApp.
+
+7. Account Termination
+• RentalMeet reserves the right to suspend or terminate a vendor account in case of policy violations, fraudulent activity, or repeated customer complaints.`
+  },
   updatedBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'

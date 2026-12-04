@@ -1,5 +1,6 @@
 const VenueType = require('../models/VenueType');
 const memoryCache = require('../utils/cache');
+const { normalizeKeywords, cascadeVenueTypeRename } = require('../utils/venueTypeHelper');
 
 // @desc    Get all venue types
 // @route   GET /api/venue-types
@@ -53,7 +54,7 @@ exports.getAllVenueTypes = async (req, res) => {
 // @route   POST /api/admin/venue-types
 exports.createVenueType = async (req, res) => {
   try {
-    const { name, code, description, icon, order } = req.body;
+    const { name, code, description, icon, order, keywords } = req.body;
     
     // Validate code
     if (!code || code.length !== 2) {
@@ -84,10 +85,12 @@ exports.createVenueType = async (req, res) => {
       name,
       code: code.toUpperCase(),
       description,
+      keywords: normalizeKeywords(keywords),
       icon: icon || '🏢',
       order: order || 0
     });
     memoryCache.del('public:venue-types');
+    memoryCache.delByPrefix('venues:');
     
     res.status(201).json({
       success: true,
@@ -106,7 +109,7 @@ exports.createVenueType = async (req, res) => {
 // @route   PUT /api/admin/venue-types/:id
 exports.updateVenueType = async (req, res) => {
   try {
-    const { name, code, description, icon, order, isActive } = req.body;
+    const { name, code, description, icon, order, isActive, keywords } = req.body;
     
     // If code is being updated, validate it
     if (code && code.length !== 2) {
@@ -115,8 +118,20 @@ exports.updateVenueType = async (req, res) => {
         message: 'Code must be exactly 2 characters'
       });
     }
+
+    const existingType = await VenueType.findById(req.params.id);
+    if (!existingType) {
+      return res.status(404).json({
+        success: false,
+        message: 'Venue type not found'
+      });
+    }
+    const previousName = existingType.name;
     
     const updateData = { name, description, icon, order, isActive };
+    if (keywords !== undefined) {
+      updateData.keywords = normalizeKeywords(keywords);
+    }
     if (code) {
       updateData.code = code.toUpperCase();
     }
@@ -126,14 +141,13 @@ exports.updateVenueType = async (req, res) => {
       updateData,
       { new: true, runValidators: true }
     );
-    
-    if (!venueType) {
-      return res.status(404).json({
-        success: false,
-        message: 'Venue type not found'
-      });
+
+    if (name && previousName && name.trim().toLowerCase() !== previousName.trim().toLowerCase()) {
+      await cascadeVenueTypeRename(venueType, previousName);
     }
+
     memoryCache.del('public:venue-types');
+    memoryCache.delByPrefix('venues:');
     
     res.json({
       success: true,

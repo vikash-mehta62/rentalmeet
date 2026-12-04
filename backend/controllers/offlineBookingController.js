@@ -323,6 +323,12 @@ exports.getOfflineBookings = async (req, res) => {
       bookingStatus,
       paymentStatus,
       paymentMode,
+      eventType,
+      eventSlot,
+      minAmount,
+      maxAmount,
+      balanceOnly,
+      sortBy = 'event_desc',
       dateFilter,
       startDate,
       endDate,
@@ -333,13 +339,21 @@ exports.getOfflineBookings = async (req, res) => {
     const query = {};
 
     // Role-based scope
+    let ownerVenueIds = null;
     if (req.user.role === 'owner') {
       const ownerVenues = await Venue.find({ owner: req.user._id }).select('_id');
-      const venueIds = ownerVenues.map(v => v._id);
-      query.venue = { $in: venueIds };
+      ownerVenueIds = ownerVenues.map(v => String(v._id));
+      query.venue = { $in: ownerVenues.map(v => v._id) };
     }
 
     if (venue) {
+      if (ownerVenueIds && !ownerVenueIds.includes(String(venue))) {
+        return res.json({
+          success: true,
+          bookings: [],
+          pagination: { totalCount: 0, page: parseInt(page, 10), limit: parseInt(limit, 10), totalPages: 0 }
+        });
+      }
       query.venue = venue;
     }
 
@@ -350,7 +364,11 @@ exports.getOfflineBookings = async (req, res) => {
         { bookingId: { $regex: s, $options: 'i' } },
         { customerName: { $regex: s, $options: 'i' } },
         { customerPhone: { $regex: s, $options: 'i' } },
-        { venueName: { $regex: s, $options: 'i' } }
+        { customerEmail: { $regex: s, $options: 'i' } },
+        { venueName: { $regex: s, $options: 'i' } },
+        { hallName: { $regex: s, $options: 'i' } },
+        { eventType: { $regex: s, $options: 'i' } },
+        { 'payments.transactionReference': { $regex: s, $options: 'i' } }
       ];
     }
 
@@ -365,7 +383,9 @@ exports.getOfflineBookings = async (req, res) => {
         today.setHours(0, 0, 0, 0);
         query.expectedFinalPaymentDate = { $lt: today };
         query.balanceDue = { $gt: 0 };
-        query.bookingStatus = { $ne: 'Cancelled' };
+        if (!query.bookingStatus) {
+          query.bookingStatus = { $ne: 'Cancelled' };
+        }
       } else {
         query.paymentStatus = paymentStatus;
       }
@@ -375,9 +395,27 @@ exports.getOfflineBookings = async (req, res) => {
       query['payments.paymentMode'] = paymentMode;
     }
 
+    if (eventType && eventType !== 'all') {
+      query.eventType = eventType;
+    }
+
+    if (eventSlot && eventSlot !== 'all') {
+      query.eventSlot = eventSlot;
+    }
+
+    if (minAmount || maxAmount) {
+      query.totalAmount = {};
+      if (minAmount !== undefined && minAmount !== '') query.totalAmount.$gte = Number(minAmount) || 0;
+      if (maxAmount !== undefined && maxAmount !== '') query.totalAmount.$lte = Number(maxAmount) || 0;
+    }
+
+    if (balanceOnly === 'true') {
+      query.balanceDue = { ...(query.balanceDue || {}), $gt: 0 };
+    }
+
     // Date Filters
     const now = new Date();
-    if (dateFilter) {
+    if (dateFilter && dateFilter !== 'all' && dateFilter !== 'custom') {
       if (dateFilter === 'today') {
         const start = new Date(now);
         start.setHours(0, 0, 0, 0);
@@ -385,7 +423,8 @@ exports.getOfflineBookings = async (req, res) => {
         end.setHours(23, 59, 59, 999);
         query.eventDate = { $gte: start, $lte: end };
       } else if (dateFilter === 'this_week') {
-        const firstDay = new Date(now.setDate(now.getDate() - now.getDay()));
+        const base = new Date(now);
+        const firstDay = new Date(base.setDate(base.getDate() - base.getDay()));
         firstDay.setHours(0, 0, 0, 0);
         const lastDay = new Date(firstDay);
         lastDay.setDate(lastDay.getDate() + 6);
@@ -403,7 +442,9 @@ exports.getOfflineBookings = async (req, res) => {
         const start = new Date(now);
         start.setHours(0, 0, 0, 0);
         query.eventDate = { $gte: start };
-        query.bookingStatus = { $nin: ['Completed', 'Cancelled'] };
+        if (!query.bookingStatus) {
+          query.bookingStatus = { $nin: ['Completed', 'Cancelled'] };
+        }
       } else if (dateFilter === 'past') {
         const start = new Date(now);
         start.setHours(0, 0, 0, 0);
@@ -417,15 +458,26 @@ exports.getOfflineBookings = async (req, res) => {
       query.eventDate = { $gte: start, $lte: end };
     }
 
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const sortMap = {
+      event_desc: { eventDate: -1, createdAt: -1 },
+      event_asc: { eventDate: 1, createdAt: -1 },
+      newest: { createdAt: -1 },
+      oldest: { createdAt: 1 },
+      amount_desc: { totalAmount: -1, createdAt: -1 },
+      amount_asc: { totalAmount: 1, createdAt: -1 },
+      balance_desc: { balanceDue: -1, createdAt: -1 }
+    };
+    const sortSpec = sortMap[sortBy] || sortMap.event_desc;
+
+    const skip = (parseInt(page, 10) - 1) * parseInt(limit, 10);
 
     const [bookings, totalCount] = await Promise.all([
       OfflineBooking.find(query)
         .populate('venue', 'businessName location images')
         .populate('customer', 'name phone email')
-        .sort({ eventDate: -1, createdAt: -1 })
+        .sort(sortSpec)
         .skip(skip)
-        .limit(parseInt(limit)),
+        .limit(parseInt(limit, 10)),
       OfflineBooking.countDocuments(query)
     ]);
 

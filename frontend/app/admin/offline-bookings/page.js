@@ -26,6 +26,14 @@ export default function AdminOfflineBookingsPage() {
   const [selectedVenue, setSelectedVenue] = useState('');
   const [bookingStatusFilter, setBookingStatusFilter] = useState('all');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState('all');
+  const [paymentModeFilter, setPaymentModeFilter] = useState('all');
+  const [eventTypeFilter, setEventTypeFilter] = useState('all');
+  const [eventSlotFilter, setEventSlotFilter] = useState('all');
+  const [minAmount, setMinAmount] = useState('');
+  const [maxAmount, setMaxAmount] = useState('');
+  const [balanceOnly, setBalanceOnly] = useState(false);
+  const [sortBy, setSortBy] = useState('event_desc');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [dateFilter, setDateFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -35,6 +43,14 @@ export default function AdminOfflineBookingsPage() {
   const [historyModalBooking, setHistoryModalBooking] = useState(null);
   const [receiptModalData, setReceiptModalData] = useState(null);
   const [pdfDownloading, setPdfDownloading] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      const st = qs.get('status');
+      if (st) setBookingStatusFilter(st);
+    }
+  }, []);
 
   useEffect(() => {
     if (token) {
@@ -48,11 +64,19 @@ export default function AdminOfflineBookingsPage() {
     if (token) {
       fetchBookings(1);
     }
-  }, [selectedVenue, bookingStatusFilter, paymentStatusFilter, dateFilter, startDate, endDate]);
+  }, [selectedVenue, bookingStatusFilter, paymentStatusFilter, paymentModeFilter, eventTypeFilter, eventSlotFilter, minAmount, maxAmount, balanceOnly, sortBy, dateFilter, startDate, endDate]);
+
+  useEffect(() => {
+    if (!token) return;
+    const t = setTimeout(() => {
+      fetchBookings(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
   const fetchVenues = async () => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/venues?limit=200`, {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/venues?limit=1000`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       const data = await res.json();
@@ -90,6 +114,13 @@ export default function AdminOfflineBookingsPage() {
       if (selectedVenue) params.append('venue', selectedVenue);
       if (bookingStatusFilter !== 'all') params.append('bookingStatus', bookingStatusFilter);
       if (paymentStatusFilter !== 'all') params.append('paymentStatus', paymentStatusFilter);
+      if (paymentModeFilter !== 'all') params.append('paymentMode', paymentModeFilter);
+      if (eventTypeFilter !== 'all') params.append('eventType', eventTypeFilter);
+      if (eventSlotFilter !== 'all') params.append('eventSlot', eventSlotFilter);
+      if (minAmount) params.append('minAmount', minAmount);
+      if (maxAmount) params.append('maxAmount', maxAmount);
+      if (balanceOnly) params.append('balanceOnly', 'true');
+      if (sortBy) params.append('sortBy', sortBy);
 
       if (dateFilter !== 'all' && dateFilter !== 'custom') {
         params.append('dateFilter', dateFilter);
@@ -332,6 +363,175 @@ export default function AdminOfflineBookingsPage() {
               </select>
             </div>
           </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-gray-100 text-xs font-medium">
+            <span className="text-gray-400 mr-1">Date:</span>
+            {[
+              { id: 'all', label: 'All Dates' },
+              { id: 'today', label: 'Today' },
+              { id: 'this_week', label: 'This Week' },
+              { id: 'this_month', label: 'This Month' },
+              { id: 'this_year', label: 'This Year' },
+              { id: 'upcoming', label: 'Upcoming' },
+              { id: 'past', label: 'Past' },
+              { id: 'custom', label: 'Custom Range' }
+            ].map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setDateFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-lg transition-colors ${
+                  dateFilter === tab.id
+                    ? 'bg-purple-600 text-white'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+
+            {dateFilter === 'custom' && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={e => setStartDate(e.target.value)}
+                  className="px-2 py-1 border border-gray-300 rounded-lg text-xs"
+                />
+                <span className="text-gray-400">to</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={e => setEndDate(e.target.value)}
+                  className="px-2 py-1 border border-gray-300 rounded-lg text-xs"
+                />
+              </div>
+            )}
+
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedFilters(p => !p)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                  showAdvancedFilters
+                    ? 'bg-purple-50 text-purple-700 border-purple-300'
+                    : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                }`}
+              >
+                <Filter className="w-3.5 h-3.5" />
+                <span>Advanced Filters</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setSelectedVenue('');
+                  setBookingStatusFilter('all');
+                  setPaymentStatusFilter('all');
+                  setPaymentModeFilter('all');
+                  setEventTypeFilter('all');
+                  setEventSlotFilter('all');
+                  setMinAmount('');
+                  setMaxAmount('');
+                  setBalanceOnly(false);
+                  setSortBy('event_desc');
+                  setDateFilter('all');
+                  setStartDate('');
+                  setEndDate('');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+
+          {showAdvancedFilters && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 pt-3 border-t border-gray-100 text-xs">
+              <select
+                value={paymentModeFilter}
+                onChange={e => setPaymentModeFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-xl bg-white font-medium"
+              >
+                <option value="all">All Payment Modes</option>
+                <option value="Cash">Cash</option>
+                <option value="UPI">UPI</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Card">Card</option>
+                <option value="Cheque">Cheque</option>
+              </select>
+
+              <select
+                value={eventTypeFilter}
+                onChange={e => setEventTypeFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-xl bg-white font-medium"
+              >
+                <option value="all">All Event Types</option>
+                <option value="Wedding">Wedding</option>
+                <option value="Reception">Reception</option>
+                <option value="Engagement">Engagement</option>
+                <option value="Birthday">Birthday</option>
+                <option value="Corporate Event">Corporate Event</option>
+                <option value="Conference">Conference</option>
+                <option value="Party">Party</option>
+                <option value="Other">Other</option>
+              </select>
+
+              <select
+                value={eventSlotFilter}
+                onChange={e => setEventSlotFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-xl bg-white font-medium"
+              >
+                <option value="all">All Slots</option>
+                <option value="Full Day">Full Day</option>
+                <option value="Morning">Morning</option>
+                <option value="Evening">Evening</option>
+                <option value="Half Day">Half Day</option>
+                <option value="Hourly">Hourly</option>
+              </select>
+
+              <input
+                type="number"
+                placeholder="Min Amount (₹)"
+                value={minAmount}
+                onChange={e => setMinAmount(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-xl outline-none"
+              />
+
+              <input
+                type="number"
+                placeholder="Max Amount (₹)"
+                value={maxAmount}
+                onChange={e => setMaxAmount(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-xl outline-none"
+              />
+
+              <div className="flex items-center justify-between gap-2">
+                <select
+                  value={sortBy}
+                  onChange={e => setSortBy(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white font-medium"
+                >
+                  <option value="event_desc">Event Date (Newest)</option>
+                  <option value="event_asc">Event Date (Oldest)</option>
+                  <option value="newest">Created (Newest)</option>
+                  <option value="amount_desc">Amount (High → Low)</option>
+                  <option value="amount_asc">Amount (Low → High)</option>
+                  <option value="balance_desc">Balance Due (High → Low)</option>
+                </select>
+              </div>
+
+              <label className="sm:col-span-2 lg:col-span-6 inline-flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={balanceOnly}
+                  onChange={e => setBalanceOnly(e.target.checked)}
+                  className="rounded border-gray-300 text-purple-600 focus:ring-purple-500"
+                />
+                <span>Only show bookings with Pending Balance Due (&gt; ₹0)</span>
+              </label>
+            </div>
+          )}
         </div>
 
         {/* ── TABLE ────────────────────────────────────────────────────────── */}
@@ -340,6 +540,7 @@ export default function AdminOfflineBookingsPage() {
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-200 text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  <th className="px-4 py-3">Sr. No.</th>
                   <th className="px-4 py-3">Booking ID</th>
                   <th className="px-4 py-3">Customer</th>
                   <th className="px-4 py-3">Venue</th>
@@ -353,20 +554,23 @@ export default function AdminOfflineBookingsPage() {
               <tbody className="divide-y divide-gray-100">
                 {loading ? (
                   <tr>
-                    <td colSpan="8" className="px-4 py-12 text-center text-gray-500">
+                    <td colSpan="9" className="px-4 py-12 text-center text-gray-500">
                       <RefreshCw className="w-6 h-6 animate-spin mx-auto text-purple-600 mb-2" />
                       Loading bookings...
                     </td>
                   </tr>
                 ) : bookings.length === 0 ? (
                   <tr>
-                    <td colSpan="8" className="px-4 py-12 text-center text-gray-500">
+                    <td colSpan="9" className="px-4 py-12 text-center text-gray-500">
                       No offline bookings recorded yet.
                     </td>
                   </tr>
                 ) : (
-                  bookings.map((b) => (
+                  bookings.map((b, idx) => (
                     <tr key={b._id} className="hover:bg-gray-50 transition-colors">
+                      <td className="px-4 py-3 text-xs font-semibold text-gray-500">
+                        {((pagination.page - 1) * pagination.limit) + idx + 1}
+                      </td>
                       <td className="px-4 py-3 font-semibold text-gray-900 whitespace-nowrap">
                         <span className="font-mono text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded-md border border-gray-200">
                           {b.bookingId}

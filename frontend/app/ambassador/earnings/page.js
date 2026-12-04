@@ -2,6 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/lib/store';
+import ListFilterBar from '@/components/common/ListFilterBar';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import {
   IndianRupee,
   TrendingUp,
@@ -24,6 +26,9 @@ export default function AmbassadorEarningsPage() {
   const [payouts, setPayouts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('rewards'); // 'rewards' | 'payouts'
+  const [search, setSearch] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
   // Modal State
   const [showPayoutModal, setShowPayoutModal] = useState(false);
@@ -286,6 +291,36 @@ export default function AmbassadorEarningsPage() {
           </button>
         </div>
 
+        <ListFilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder={activeTab === 'rewards' ? 'Search reward type, description...' : 'Search method, UTR, status...'}
+          startDate={startDate}
+          endDate={endDate}
+          onStartDateChange={setStartDate}
+          onEndDateChange={setEndDate}
+          onReset={() => { setSearch(''); setStartDate(''); setEndDate(''); }}
+          onExportCsv={() => {
+            if (activeTab === 'rewards') {
+              const rows = (recentRewards || []).filter((r) => {
+                if (search && !(String(r.rewardType || '') + ' ' + String(r.description || '')).toLowerCase().includes(search.toLowerCase())) return false;
+                return matchesDateRange(r.createdAt, startDate, endDate);
+              });
+              downloadCsv('ambassador-rewards', ['Sr. No.', 'Type', 'Description', 'Date', 'Amount'], rows.map((r, i) => [
+                i + 1, r.rewardType || '', r.description || '', r.createdAt ? new Date(r.createdAt).toLocaleDateString('en-IN') : '', r.amount || 0
+              ]));
+            } else {
+              const rows = (payouts || []).filter((p) => {
+                if (search && !(String(p.payoutMethod || '') + ' ' + String(p.transactionReference || '') + ' ' + String(p.status || '')).toLowerCase().includes(search.toLowerCase())) return false;
+                return matchesDateRange(p.createdAt, startDate, endDate);
+              });
+              downloadCsv('ambassador-payouts', ['Sr. No.', 'Date', 'Method', 'Status', 'UTR', 'Amount'], rows.map((p, i) => [
+                i + 1, p.createdAt ? new Date(p.createdAt).toLocaleDateString('en-IN') : '', p.payoutMethod || '', p.status || '', p.transactionReference || '', p.amount || 0
+              ]));
+            }
+          }}
+        />
+
         {/* Tab 1: Reward Ledger */}
         {activeTab === 'rewards' && (
           <div className="overflow-x-auto">
@@ -295,6 +330,7 @@ export default function AmbassadorEarningsPage() {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-100 dark:border-slate-800 text-slate-400 font-semibold">
                   <tr>
+                    <th className="pb-3 pr-3">Sr. No.</th>
                     <th className="pb-3">Type</th>
                     <th className="pb-3">Description</th>
                     <th className="pb-3">Date</th>
@@ -302,8 +338,9 @@ export default function AmbassadorEarningsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                  {recentRewards?.map((r) => (
+                  {(recentRewards || []).filter((r) => (!search || `${r.rewardType} ${r.description}`.toLowerCase().includes(search.toLowerCase())) && matchesDateRange(r.createdAt, startDate, endDate)).map((r, idx) => (
                     <tr key={r._id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-3 pr-3 font-semibold text-slate-500">{idx + 1}</td>
                       <td className="py-3 font-bold text-slate-900 dark:text-white capitalize">
                         {r.rewardType?.replace(/_/g, ' ')}
                       </td>
@@ -327,6 +364,7 @@ export default function AmbassadorEarningsPage() {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-100 dark:border-slate-800 text-slate-400 font-semibold">
                   <tr>
+                    <th className="pb-3 pr-3">Sr. No.</th>
                     <th className="pb-3">Date</th>
                     <th className="pb-3">Method</th>
                     <th className="pb-3">Destination</th>
@@ -335,8 +373,9 @@ export default function AmbassadorEarningsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                  {payouts.map((p) => (
+                  {payouts.filter((p) => (!search || `${p.payoutMethod} ${p.transactionReference} ${p.status}`.toLowerCase().includes(search.toLowerCase())) && matchesDateRange(p.createdAt, startDate, endDate)).map((p, idx) => (
                     <tr key={p._id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-3 pr-3 font-semibold text-slate-500">{idx + 1}</td>
                       <td className="py-3 text-slate-400">{new Date(p.createdAt).toLocaleDateString('en-IN')}</td>
                       <td className="py-3 uppercase font-bold text-slate-700 dark:text-slate-300">{p.payoutMethod}</td>
                       <td className="py-3 text-slate-600 dark:text-slate-400">

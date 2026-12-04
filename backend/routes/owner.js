@@ -6,6 +6,9 @@ const Booking = require('../models/Booking');
 const { normalizeRefundAttempt } = require('../utils/refundHelper');
 const { sendBookingNotifications } = require('../utils/bookingNotificationHelper');
 const { logAudit, logStatusChange, extractClientIp } = require('../utils/auditLogger');
+const memoryCache = require('../utils/cache');
+const { resolveVenueTypes } = require('../utils/venueTypeHelper');
+const { getActiveOwnerSubscription } = require('../controllers/subscriptionController');
 
 const normalizeFoodType = (value) => {
   const key = String(value || '').toLowerCase().replace(/[\s_-]+/g, '');
@@ -29,36 +32,165 @@ router.use(protect);
 router.use(authorize('owner'));
 
 // @route   GET /api/owner/dashboard
-// @desc    Get owner dashboard stats
+// @desc    Get owner dashboard stats + CRM analytics
 // @access  Private (Owner)
 router.get('/dashboard', async (req, res) => {
   try {
-    const venues = await Venue.find({ owner: req.user._id });
+    const OfflineBooking = require('../models/OfflineBooking');
+    const venues = await Venue.find({ owner: req.user._id }).sort('-createdAt');
     const venueIds = venues.map(v => v._id);
-    
-    // Get bookings for owner's venues
-    const bookings = await Booking.find({ venue: { $in: venueIds } })
-      .populate('venue', 'businessName location sku images')
-      .populate('customer', 'name email phone')
-      .sort('-createdAt')
-      .limit(10);
-    
+
+    const [allOnlineBookings, allOfflineBookings, recentBookings] = await Promise.all([
+      Booking.find({ venue: { $in: venueIds } })
+        .select('venue customer customerDetails bookingNumber status amount ownerEarnings totalAmount pricing paymentStatus bookingDate endDate createdAt')
+        .lean(),
+      OfflineBooking.find({ venue: { $in: venueIds } })
+        .select('venue bookingNumber customerName customerEmail customerPhone bookingStatus paymentStatus totalAmount paidAmount eventDate createdAt')
+        .lean(),
+      Booking.find({ venue: { $in: venueIds } })
+        .populate('venue', 'businessName location sku images')
+        .populate('customer', 'name email phone')
+        .sort('-createdAt')
+        .limit(10)
+    ]);
+
+    const onlineStats = {
+      total: allOnlineBookings.length,
+      pending: allOnlineBookings.filter(b => b.status === 'pending').length,
+      confirmed: allOnlineBookings.filter(b => b.status === 'confirmed').length,
+      completed: allOnlineBookings.filter(b => b.status === 'completed').length,
+      cancelled: allOnlineBookings.filter(b => b.status === 'cancelled').length,
+      revenue: Math.round(allOnlineBookings
+        .filter(b => ['confirmed', 'completed'].includes(b.status))
+        .reduce((sum, b) => sum + Number(b.ownerEarnings || b.amount || 0), 0))
+    };
+
+    const offlineStats = {
+      total: allOfflineBookings.length,
+      confirmed: allOfflineBookings.filter(b => b.bookingStatus === 'Confirmed').length,
+      tentative: allOfflineBookings.filter(b => b.bookingStatus === 'Tentative').length,
+      completed: allOfflineBookings.filter(b => b.bookingStatus === 'Completed').length,
+      cancelled: allOfflineBookings.filter(b => b.bookingStatus === 'Cancelled').length,
+      revenue: Math.round(allOfflineBookings
+        .filter(b => ['Confirmed', 'Completed'].includes(b.bookingStatus))
+        .reduce((sum, b) => sum + Number(b.totalAmount || 0), 0))
+    };
+
+    // Unique & Repeat Customers across online + offline bookings
+    const customerCounts = new Map();
+    allOnlineBookings.forEach((b) => {
+      const email = String(b.customerDetails?.email || '').trim().toLowerCase();
+      const phone = String(b.customerDetails?.phone || '').trim();
+      const key = phone || email || (b.customer ? String(b.customer) : String(b._id));
+      customerCounts.set(key, (customerCounts.get(key) || 0) + 1);
+    });
+    allOfflineBookings.forEach((b) => {
+      const email = String(b.customerEmail || '').trim().toLowerCase();
+      const phone = String(b.customerPhone || '').trim();
+      const key = phone || email || String(b._id);
+      customerCounts.set(key, (customerCounts.get(key) || 0) + 1);
+    });
+    const totalCustomers = customerCounts.size;
+    let repeatCustomers = 0;
+    customerCounts.forEach((cnt) => { if (cnt > 1) repeatCustomers += 1; });
+
+    // Last 6 months CRM trend
+    const now = new Date();
+    const monthBuckets = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      monthBuckets.push({
+        key,
+        label: d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }),
+        onlineBookings: 0,
+        offlineBookings: 0,
+        revenue: 0
+      });
+    }
+    const bucketMap = new Map(monthBuckets.map(m => [m.key, m]));
+    allOnlineBookings.forEach((b) => {
+      const dt = new Date(b.createdAt || b.bookingDate);
+      if (Number.isNaN(dt.getTime())) return;
+      const bObj = bucketMap.get(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`);
+      if (bObj) {
+        bObj.onlineBookings += 1;
+        if (['confirmed', 'completed'].includes(b.status)) {
+          bObj.revenue += Number(b.ownerEarnings || b.amount || 0);
+        }
+      }
+    });
+    allOfflineBookings.forEach((b) => {
+      const dt = new Date(b.createdAt || b.eventDate);
+      if (Number.isNaN(dt.getTime())) return;
+      const bObj = bucketMap.get(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`);
+      if (bObj) {
+        bObj.offlineBookings += 1;
+        if (['Confirmed', 'Completed'].includes(b.bookingStatus)) {
+          bObj.revenue += Number(b.totalAmount || 0);
+        }
+      }
+    });
+
+    const venueStatsMap = {};
+    venues.forEach((v) => {
+      venueStatsMap[String(v._id)] = {
+        venueId: String(v._id),
+        name: v.businessName,
+        sku: v.sku,
+        bookings: 0,
+        revenue: 0
+      };
+    });
+    allOnlineBookings.forEach((b) => {
+      const entry = venueStatsMap[String(b.venue)];
+      if (entry) {
+        entry.bookings += 1;
+        if (['confirmed', 'completed'].includes(b.status)) entry.revenue += Number(b.ownerEarnings || b.amount || 0);
+      }
+    });
+    allOfflineBookings.forEach((b) => {
+      const entry = venueStatsMap[String(b.venue)];
+      if (entry) {
+        entry.bookings += 1;
+        if (['Confirmed', 'Completed'].includes(b.bookingStatus)) entry.revenue += Number(b.totalAmount || 0);
+      }
+    });
+    const topVenues = Object.values(venueStatsMap)
+      .sort((a, b) => b.revenue - a.revenue || b.bookings - a.bookings)
+      .slice(0, 5);
+
     const stats = {
       totalVenues: venues.length,
       approvedVenues: venues.filter(v => v.status === 'approved').length,
       pendingVenues: venues.filter(v => v.status === 'pending').length,
       rejectedVenues: venues.filter(v => v.status === 'rejected').length,
-      totalEarnings: venues.reduce((sum, v) => sum + (v.totalEarnings || 0), 0),
-      totalBookings: venues.reduce((sum, v) => sum + (v.totalBookings || 0), 0),
-      pendingBookings: bookings.filter(b => b.status === 'pending').length,
-      confirmedBookings: bookings.filter(b => b.status === 'confirmed').length,
+      totalEarnings: venues.reduce((sum, v) => sum + (v.totalEarnings || 0), 0) || onlineStats.revenue,
+      totalBookings: Math.max(allOnlineBookings.length, venues.reduce((sum, v) => sum + (v.totalBookings || 0), 0)),
+      pendingBookings: onlineStats.pending,
+      confirmedBookings: onlineStats.confirmed,
+      completedBookings: onlineStats.completed,
+      cancelledBookings: onlineStats.cancelled,
+      onlineBookings: onlineStats,
+      offlineBookings: offlineStats,
+      totalCustomers,
+      repeatCustomers,
+      newCustomers: Math.max(0, totalCustomers - repeatCustomers),
+      crmCharts: {
+        monthlyTrend: monthBuckets.map(m => ({ ...m, revenue: Math.round(m.revenue) })),
+        onlineVsOffline: [
+          { name: 'Online Bookings', value: onlineStats.total, revenue: onlineStats.revenue },
+          { name: 'Offline Bookings', value: offlineStats.total, revenue: offlineStats.revenue }
+        ],
+        topVenues
+      }
     };
 
     res.json({
       success: true,
       stats,
       recentVenues: venues.slice(0, 5),
-      recentBookings: bookings
+      recentBookings
     });
   } catch (error) {
     console.error('Dashboard error:', error);
@@ -178,6 +310,17 @@ router.put('/venues/:id', async (req, res) => {
             req.body.foodType = normalizeFoodType(req.body.foodType) || req.body.foodType;
     }
 
+    if (req.body.venueType !== undefined || req.body.venueTypeIds !== undefined) {
+      const resolvedTypes = await resolveVenueTypes({
+        venueType: req.body.venueType,
+        venueTypeIds: req.body.venueTypeIds
+      });
+      if (resolvedTypes) {
+        req.body.venueType = resolvedTypes.venueType;
+        req.body.venueTypeIds = resolvedTypes.venueTypeIds;
+      }
+    }
+
     // Apply fields to mongoose document
     venue.set(req.body);
 
@@ -243,6 +386,7 @@ router.put('/venues/:id', async (req, res) => {
     }
 
     await venue.save();
+    memoryCache.delByPrefix('venues:');
 
     res.json({
       success: true,
@@ -255,6 +399,41 @@ router.put('/venues/:id', async (req, res) => {
       success: false,
       message: error.message || 'Error updating venue'
     });
+  }
+});
+
+// @route   DELETE /api/owner/venues/:id
+// @desc    Delete owner venue (only when no active upcoming bookings exist)
+// @access  Private (Owner)
+router.delete('/venues/:id', async (req, res) => {
+  try {
+    const venue = await Venue.findOne({ _id: req.params.id, owner: req.user._id });
+    if (!venue) {
+      return res.status(404).json({ success: false, message: 'Venue not found or unauthorized' });
+    }
+
+    const activeBookingCount = await Booking.countDocuments({
+      venue: venue._id,
+      status: { $in: ['pending', 'confirmed'] },
+      bookingDate: { $gte: new Date(new Date().setHours(0, 0, 0, 0)) }
+    });
+    if (activeBookingCount > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot delete venue with ${activeBookingCount} active/upcoming booking(s). Cancel or complete them first.`
+      });
+    }
+
+    await venue.deleteOne();
+    memoryCache.delByPrefix('venues:');
+
+    res.json({
+      success: true,
+      message: 'Venue deleted successfully'
+    });
+  } catch (error) {
+    console.error('Owner delete venue error:', error);
+    res.status(500).json({ success: false, message: error.message || 'Error deleting venue' });
   }
 });
 
@@ -309,6 +488,15 @@ router.get('/quotation-downloads', async (req, res) => {
 
     const filter = { venue: { $in: venueIds } };
     if (req.query.venueId) filter.venue = req.query.venueId;
+    if (req.query.startDate || req.query.endDate) {
+      filter.downloadedAt = {};
+      if (req.query.startDate) filter.downloadedAt.$gte = new Date(req.query.startDate);
+      if (req.query.endDate) {
+        const end = new Date(req.query.endDate);
+        end.setHours(23, 59, 59, 999);
+        filter.downloadedAt.$lte = end;
+      }
+    }
 
     const records = await QuotationDownload.find(filter)
       .populate('venue', 'businessName sku location')
@@ -562,7 +750,7 @@ router.get('/payments', async (req, res) => {
     const venues = await Venue.find({ owner: req.user._id }).select('_id businessName');
     const venueIds = venues.map(v => v._id);
 
-    const { status, venueId, page = 1, limit = 20 } = req.query;
+    const { status, venueId, startDate, endDate, page = 1, limit = 20 } = req.query;
     const filter = { 
       venue: { $in: venueIds },
       status: 'completed',
@@ -574,6 +762,15 @@ router.get('/payments', async (req, res) => {
       filter.paymentStatus = 'paid';
     }
     if (venueId) filter.venue = venueId;
+    if (startDate || endDate) {
+      filter.createdAt = {};
+      if (startDate) filter.createdAt.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        filter.createdAt.$lte = end;
+      }
+    }
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [bookings, total] = await Promise.all([
@@ -599,6 +796,135 @@ router.get('/payments', async (req, res) => {
 
     res.json({ success: true, bookings, total, totalPages: Math.ceil(total / parseInt(limit)), stats, venues });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
+// ─── Owner: Wallet Summary & Withdrawal Requests ─────────────────────────────
+async function computeOwnerWallet(ownerId) {
+  const WithdrawalRequest = require('../models/WithdrawalRequest');
+  const { calculateVenueOwnerPayout } = require('../utils/venuePricing');
+  const venues = await Venue.find({ owner: ownerId }).select('_id businessName bankDetails').lean();
+  const venueIds = venues.map(v => v._id);
+
+  const [paidBookings, withdrawals] = await Promise.all([
+    Booking.find({
+      venue: { $in: venueIds },
+      paymentStatus: 'paid',
+      status: { $in: ['pending', 'confirmed', 'completed'] }
+    })
+      .select('bookingNumber status ownerEarnings amount priceBreakdown coupon bookingDate createdAt venue settlementStatus')
+      .lean(),
+    WithdrawalRequest.find({ user: ownerId })
+      .sort({ createdAt: -1 })
+      .lean()
+  ]);
+
+  let pendingBalance = 0;
+  let completedBalance = 0;
+  let pendingCount = 0;
+  let completedCount = 0;
+
+  for (const b of paidBookings) {
+    const netEarning = Number(b.ownerEarnings || calculateVenueOwnerPayout(b) || 0);
+    if (b.status === 'completed') {
+      completedBalance += netEarning;
+      completedCount += 1;
+    } else {
+      pendingBalance += netEarning;
+      pendingCount += 1;
+    }
+  }
+
+  pendingBalance = Math.round(pendingBalance);
+  completedBalance = Math.round(completedBalance);
+
+  const reservedAmount = withdrawals
+    .filter(w => ['pending', 'approved'].includes(w.status))
+    .reduce((s, w) => s + Number(w.amount || 0), 0);
+
+  const totalWithdrawn = withdrawals
+    .filter(w => w.status === 'paid')
+    .reduce((s, w) => s + Number(w.amount || 0), 0);
+
+  const withdrawableBalance = Math.max(0, completedBalance - reservedAmount - totalWithdrawn);
+
+  const primaryBank = venues.find(v => v.bankDetails?.accountNumber || v.bankDetails?.upiId)?.bankDetails || null;
+
+  return {
+    wallet: {
+      pendingBalance,
+      completedBalance,
+      withdrawableBalance,
+      reservedAmount,
+      totalWithdrawn,
+      pendingCount,
+      completedCount
+    },
+    withdrawals,
+    bankDetails: primaryBank
+  };
+}
+
+router.get('/wallet', async (req, res) => {
+  try {
+    const data = await computeOwnerWallet(req.user._id);
+    res.json({ success: true, ...data });
+  } catch (e) {
+    console.error('Owner wallet error:', e);
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
+router.post('/wallet/withdraw', async (req, res) => {
+  try {
+    const WithdrawalRequest = require('../models/WithdrawalRequest');
+    const requestedAmount = Math.round(Number(req.body.amount || 0));
+    if (!requestedAmount || requestedAmount <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid withdrawal amount is required' });
+    }
+
+    const { wallet, bankDetails } = await computeOwnerWallet(req.user._id);
+    if (requestedAmount > wallet.withdrawableBalance) {
+      return res.status(400).json({
+        success: false,
+        message: `Insufficient withdrawable balance. Available: ₹${wallet.withdrawableBalance.toLocaleString('en-IN')}`
+      });
+    }
+
+    const bankSnapshot = {
+      accountHolderName: req.body.accountHolderName || bankDetails?.accountHolderName || req.user.name || '',
+      accountNumber: req.body.accountNumber || bankDetails?.accountNumber || '',
+      ifsc: (req.body.ifsc || bankDetails?.ifsc || '').toUpperCase(),
+      bankName: req.body.bankName || bankDetails?.bankName || '',
+      branchName: req.body.branchName || bankDetails?.branchName || '',
+      upiId: req.body.upiId || bankDetails?.upiId || ''
+    };
+
+    if (!bankSnapshot.accountNumber && !bankSnapshot.upiId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide Bank Account / IFSC or UPI ID for withdrawal'
+      });
+    }
+
+    const request = await WithdrawalRequest.create({
+      user: req.user._id,
+      role: 'owner',
+      amount: requestedAmount,
+      status: 'pending',
+      bankSnapshot
+    });
+
+    const refreshed = await computeOwnerWallet(req.user._id);
+    res.status(201).json({
+      success: true,
+      message: `Withdrawal request #${request.requestNumber} submitted for ₹${requestedAmount.toLocaleString('en-IN')}`,
+      request,
+      ...refreshed
+    });
+  } catch (e) {
+    console.error('Owner withdraw request error:', e);
+    res.status(500).json({ success: false, message: e.message });
+  }
 });
 
 // ─── Owner: Get cancellations for their venues ────────────────────────────────
@@ -665,7 +991,7 @@ router.get('/customers', async (req, res) => {
         .select('bookingNumber customer customerDetails totalAmount paidAmount pricing paymentStatus status createdAt venue bookingDate')
         .sort('-createdAt'),
       require('../models/OfflineBooking').find({ venue: { $in: venueIds } })
-        .select('bookingNumber customerName customerEmail customerPhone customerCity customerState totalAmount paidAmount paymentStatus status createdAt venue bookingDate')
+        .select('bookingId customerName customerEmail customerPhone customerCity customerState totalAmount advanceAmount paymentStatus bookingStatus createdAt venue eventDate eventType venueName hallName')
         .sort('-createdAt')
     ]);
 
@@ -689,22 +1015,36 @@ router.get('/customers', async (req, res) => {
           city: b.customer?.city || b.customerDetails?.city || 'N/A',
           state: b.customer?.state || b.customerDetails?.state || 'N/A',
           totalBookings: 0,
+          onlineBookingsCount: 0,
+          offlineBookingsCount: 0,
+          onlineBookingNumbers: [],
+          offlineBookingRefs: [],
+          sources: new Set(),
           totalAmount: 0,
           venues: new Set(),
           lastBookingDate: b.createdAt || b.bookingDate,
-          firstBookingDate: b.createdAt
+          firstBookingDate: b.createdAt,
+          lastBookingSource: 'Online',
+          lastBookingRef: b.bookingNumber || ''
         };
       }
 
       const rec = customerMap[key];
       rec.totalBookings += 1;
+      rec.onlineBookingsCount += 1;
+      rec.sources.add('Online');
+      if (b.bookingNumber && rec.onlineBookingNumbers.length < 5) {
+        rec.onlineBookingNumbers.push(b.bookingNumber);
+      }
       const amt = Number(b.totalAmount || b.pricing?.total || 0);
       rec.totalAmount += isNaN(amt) ? 0 : amt;
       if (b.venue && venueNameMap[b.venue.toString()]) {
         rec.venues.add(venueNameMap[b.venue.toString()]);
       }
-      if (new Date(b.createdAt) > new Date(rec.lastBookingDate)) {
+      if (new Date(b.createdAt) >= new Date(rec.lastBookingDate)) {
         rec.lastBookingDate = b.createdAt;
+        rec.lastBookingSource = 'Online';
+        rec.lastBookingRef = b.bookingNumber || '';
       }
     });
 
@@ -726,31 +1066,56 @@ router.get('/customers', async (req, res) => {
           city: b.customerCity || 'N/A',
           state: b.customerState || 'N/A',
           totalBookings: 0,
+          onlineBookingsCount: 0,
+          offlineBookingsCount: 0,
+          onlineBookingNumbers: [],
+          offlineBookingRefs: [],
+          sources: new Set(),
           totalAmount: 0,
           venues: new Set(),
-          lastBookingDate: b.createdAt || b.bookingDate,
-          firstBookingDate: b.createdAt
+          lastBookingDate: b.createdAt || b.eventDate,
+          firstBookingDate: b.createdAt,
+          lastBookingSource: 'Offline',
+          lastBookingRef: b.bookingId || ''
         };
       }
 
       const rec = customerMap[key];
       rec.totalBookings += 1;
+      rec.offlineBookingsCount += 1;
+      rec.sources.add('Offline');
+      if (b.bookingId && rec.offlineBookingRefs.length < 5) {
+        rec.offlineBookingRefs.push({
+          bookingId: b.bookingId,
+          venueName: b.venueName || venueNameMap[b.venue?.toString()] || '',
+          eventDate: b.eventDate,
+          eventType: b.eventType || ''
+        });
+      }
       const amt = Number(b.totalAmount || 0);
       rec.totalAmount += isNaN(amt) ? 0 : amt;
       if (b.venue && venueNameMap[b.venue.toString()]) {
         rec.venues.add(venueNameMap[b.venue.toString()]);
       }
-      if (new Date(b.createdAt) > new Date(rec.lastBookingDate)) {
+      if (new Date(b.createdAt) >= new Date(rec.lastBookingDate)) {
         rec.lastBookingDate = b.createdAt;
+        rec.lastBookingSource = 'Offline';
+        rec.lastBookingRef = b.bookingId || '';
       }
     });
 
-    const customers = Object.values(customerMap).map((c, index) => ({
-      ...c,
-      sNo: index + 1,
-      venues: Array.from(c.venues),
-      venuesCount: c.venues.size
-    })).sort((a, b) => new Date(b.lastBookingDate) - new Date(a.lastBookingDate));
+    const customers = Object.values(customerMap).map((c, index) => {
+      const sourceList = Array.from(c.sources);
+      const primarySource = sourceList.length > 1 ? 'Both' : (sourceList[0] || 'Online');
+      return {
+        ...c,
+        sNo: index + 1,
+        sources: sourceList,
+        primarySource,
+        venues: Array.from(c.venues),
+        venuesCount: c.venues.size
+      };
+    }).sort((a, b) => new Date(b.lastBookingDate) - new Date(a.lastBookingDate));
 
     // Stats
     const totalCustomers = customers.length;
@@ -775,6 +1140,17 @@ router.get('/customers', async (req, res) => {
 // ─── Owner: Push Notifications ───────────────────────────────────────────────
 router.post('/push-notifications', async (req, res) => {
   try {
+    const subInfo = await getActiveOwnerSubscription(req.user._id);
+    if (!subInfo?.details?.limits?.pushNotifications) {
+      return res.status(403).json({
+        success: false,
+        requiresUpgrade: true,
+        currentPlan: subInfo?.plan || 'starter',
+        requiredPlan: 'pro',
+        message: 'Push Notifications are unlocked from the Pro Plan onwards. Please upgrade your subscription.'
+      });
+    }
+
     const { title, body, targetAudience = 'all_customers', venueId, actionLink, imageUrl } = req.body;
     if (!title || !body) {
       return res.status(400).json({ success: false, message: 'Title and message body are required' });
@@ -837,6 +1213,18 @@ router.post('/push-notifications', async (req, res) => {
 
 router.get('/push-notifications', async (req, res) => {
   try {
+    const subInfo = await getActiveOwnerSubscription(req.user._id);
+    const hasAccess = Boolean(subInfo?.details?.limits?.pushNotifications);
+    if (!hasAccess) {
+      return res.json({
+        success: true,
+        requiresUpgrade: true,
+        currentPlan: subInfo?.plan || 'starter',
+        requiredPlan: 'pro',
+        history: []
+      });
+    }
+
     const Notification = require('../models/Notification');
     const history = await Notification.find({
       userId: req.user._id,
@@ -845,6 +1233,8 @@ router.get('/push-notifications', async (req, res) => {
 
     res.json({
       success: true,
+      requiresUpgrade: false,
+      currentPlan: subInfo?.plan || 'pro',
       history
     });
   } catch (error) {

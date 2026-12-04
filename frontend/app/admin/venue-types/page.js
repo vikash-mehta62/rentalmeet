@@ -19,6 +19,7 @@ export default function AdminVenueTypes() {
     name: '',
     code: '',
     description: '',
+    keywords: '',
     icon: '🏢',
     order: 0
   });
@@ -108,6 +109,7 @@ export default function AdminVenueTypes() {
       name: type.name,
       code: type.code || '',
       description: type.description || '',
+      keywords: Array.isArray(type.keywords) ? type.keywords.join(', ') : (type.keywords || ''),
       icon: type.icon || '🏢',
       order: type.order || 0
     });
@@ -121,6 +123,7 @@ export default function AdminVenueTypes() {
       name: '',
       code: '',
       description: '',
+      keywords: '',
       icon: '🏢',
       order: 0
     });
@@ -204,7 +207,13 @@ export default function AdminVenueTypes() {
               </div>
               
               {type.description && (
-                <p className="text-sm text-gray-600 mb-4">{type.description}</p>
+                <p className="text-sm text-gray-600 mb-3">{type.description}</p>
+              )}
+
+              {Array.isArray(type.keywords) && type.keywords.length > 0 && (
+                <p className="text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-2.5 py-1.5 mb-3">
+                  <strong>Hidden SEO Keywords ({type.keywords.length}):</strong> {type.keywords.join(', ')}
+                </p>
               )}
 
               <div className="flex items-center justify-between pt-4 border-t">
@@ -304,6 +313,22 @@ export default function AdminVenueTypes() {
                   rows="3"
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500"
                 />
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">
+                  SEO Keywords <span className="text-xs font-normal text-gray-400">(Hidden • Comma separated)</span>
+                </label>
+                <textarea
+                  value={formData.keywords}
+                  onChange={(e) => setFormData({ ...formData, keywords: e.target.value })}
+                  rows="2"
+                  placeholder="e.g., banquet hall in bhopal, wedding venue, AC reception hall"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 text-sm"
+                />
+                <p className="text-[11px] text-gray-500 mt-1">
+                  Automatically attached for search engine SEO on venues of this type; never shown publicly on the page.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-4">

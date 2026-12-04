@@ -5,12 +5,46 @@ import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/store';
 import Navbar from '@/components/Navbar';
 import OwnerVenueEditModal from '@/components/venue/OwnerVenueEditModal';
-import { Building2, Plus, Sparkles, ShieldCheck } from 'lucide-react';
+import VenueLimitUpgradeModal from '@/components/owner/VenueLimitUpgradeModal';
+import { Building2, Plus } from 'lucide-react';
 
 export default function RegisterVenue() {
   const router = useRouter();
   const { user, token } = useAuthStore();
-  const [modalOpen, setModalOpen] = useState(true);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [limitModalOpen, setLimitModalOpen] = useState(false);
+  const [subStatus, setSubStatus] = useState(null);
+  const [checkingLimit, setCheckingLimit] = useState(true);
+
+  const checkVenueQuota = async (openModalOnPass = false) => {
+    setCheckingLimit(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/subscription/my-status`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data?.success) {
+        setSubStatus(data);
+        const maxVenues = data.limits?.maxVenues ?? data.subscription?.details?.limits?.maxVenues ?? 1;
+        const usedVenues = data.usage?.venuesCount ?? data.venuesCount ?? 0;
+        if (maxVenues < 99999 && usedVenues >= maxVenues) {
+          setLimitModalOpen(true);
+          setModalOpen(false);
+          return false;
+        }
+      }
+      if (openModalOnPass) {
+        setLimitModalOpen(false);
+        setModalOpen(true);
+      }
+      return true;
+    } catch {
+      if (openModalOnPass) setModalOpen(true);
+      return true;
+    } finally {
+      setCheckingLimit(false);
+    }
+  };
 
   // Protect route - only logged-in owners can access
   useEffect(() => {
@@ -25,6 +59,8 @@ export default function RegisterVenue() {
       router.push('/');
       return;
     }
+
+    checkVenueQuota(true);
   }, [token, user, router]);
 
   return (
@@ -46,10 +82,12 @@ export default function RegisterVenue() {
 
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
-            className="inline-flex items-center gap-2 px-6 py-3.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl font-bold text-sm shadow-lg shadow-primary-500/25 transition-all transform hover:-translate-y-0.5 cursor-pointer"
+            disabled={checkingLimit}
+            onClick={() => checkVenueQuota(true)}
+            className="inline-flex items-center gap-2 px-6 py-3.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl font-bold text-sm shadow-lg shadow-primary-500/25 transition-all transform hover:-translate-y-0.5 cursor-pointer disabled:opacity-60"
           >
-            <Plus className="w-5 h-5" /> Open Venue Registration Form
+            <Plus className="w-5 h-5" />
+            {checkingLimit ? 'Checking Plan Limit...' : 'Open Venue Registration Form'}
           </button>
         </div>
       </div>
@@ -68,6 +106,18 @@ export default function RegisterVenue() {
           }}
         />
       )}
+
+      <VenueLimitUpgradeModal
+        isOpen={limitModalOpen}
+        initialSubStatus={subStatus}
+        onClose={() => {
+          setLimitModalOpen(false);
+          router.push('/owner/venues');
+        }}
+        onUpgraded={async () => {
+          await checkVenueQuota(true);
+        }}
+      />
     </div>
   );
 }

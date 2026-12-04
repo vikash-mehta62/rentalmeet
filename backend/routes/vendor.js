@@ -13,13 +13,170 @@ router.use(protect, authorize('vendor'));
 // ── Dashboard Stats ───────────────────────────────────────────────────────────
 router.get('/stats', async (req, res) => {
   try {
-    const [total, approved, pending, draft] = await Promise.all([
+    const ServiceBooking = require('../models/ServiceBooking');
+    const [total, approved, pending, draft, allBookings] = await Promise.all([
       VendorService.countDocuments({ vendor: req.user.id }),
       VendorService.countDocuments({ vendor: req.user.id, status: 'approved' }),
       VendorService.countDocuments({ vendor: req.user.id, status: 'pending' }),
       VendorService.countDocuments({ vendor: req.user.id, status: 'draft' }),
+      ServiceBooking.find({ vendor: req.user.id })
+        .populate('service', 'title category')
+        .populate('customer', 'name email phone city')
+        .select('service customer customerDetails status paymentStatus pricing amount eventDate createdAt')
+        .lean()
     ]);
-    res.json({ success: true, stats: { total, approved, pending, draft } });
+
+    const serviceBookingStats = {
+      total: allBookings.length,
+      enquiry: allBookings.filter(b => b.status === 'enquiry').length,
+      pending: allBookings.filter(b => b.status === 'pending').length,
+      confirmed: allBookings.filter(b => b.status === 'confirmed').length,
+      completed: allBookings.filter(b => b.status === 'completed').length,
+      cancelled: allBookings.filter(b => b.status === 'cancelled').length,
+      totalRevenue: Math.round(allBookings
+        .filter(b => b.paymentStatus === 'paid' || ['confirmed', 'completed'].includes(b.status))
+        .reduce((sum, b) => sum + Number(b.pricing?.total || b.amount || 0), 0))
+    };
+
+    const customerCounts = new Map();
+    allBookings.forEach((b) => {
+      const email = String(b.customer?.email || b.customerDetails?.email || '').trim().toLowerCase();
+      const phone = String(b.customer?.phone || b.customerDetails?.phone || '').trim();
+      const key = phone || email || (b.customer?._id ? String(b.customer._id) : String(b._id));
+      customerCounts.set(key, (customerCounts.get(key) || 0) + 1);
+    });
+    const totalCustomers = customerCounts.size;
+    let repeatCustomers = 0;
+    customerCounts.forEach((c) => { if (c > 1) repeatCustomers += 1; });
+
+    // Last 6 months trend
+    const now = new Date();
+    const monthBuckets = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      monthBuckets.push({
+        key,
+        label: d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }),
+        bookings: 0,
+        revenue: 0
+      });
+    }
+    const bucketMap = new Map(monthBuckets.map(m => [m.key, m]));
+    const serviceRank = {};
+    allBookings.forEach((b) => {
+      const dt = new Date(b.createdAt || b.eventDate);
+      const bucket = !Number.isNaN(dt.getTime()) ? bucketMap.get(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`) : null;
+      const amt = Number(b.pricing?.total || b.amount || 0);
+      if (bucket) {
+        bucket.bookings += 1;
+        if (b.paymentStatus === 'paid' || ['confirmed', 'completed'].includes(b.status)) bucket.revenue += amt;
+      }
+      if (b.service) {
+        const sid = String(b.service._id);
+        if (!serviceRank[sid]) serviceRank[sid] = { name: b.service.title || 'Service', bookings: 0, revenue: 0 };
+        serviceRank[sid].bookings += 1;
+        if (b.paymentStatus === 'paid' || ['confirmed', 'completed'].includes(b.status)) serviceRank[sid].revenue += amt;
+      }
+    });
+
+    res.json({
+      success: true,
+      stats: {
+        total,
+        approved,
+        pending,
+        draft,
+        serviceBookingStats,
+        totalCustomers,
+        repeatCustomers,
+        newCustomers: Math.max(0, totalCustomers - repeatCustomers),
+        crmCharts: {
+          monthlyTrend: monthBuckets.map(m => ({ ...m, revenue: Math.round(m.revenue) })),
+          topServices: Object.values(serviceRank).sort((a, b) => b.revenue - a.revenue || b.bookings - a.bookings).slice(0, 5)
+        }
+      }
+    });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
+// ── Vendor Customers (Unique + Repeat) ────────────────────────────────────────
+router.get('/customers', async (req, res) => {
+  try {
+    const ServiceBooking = require('../models/ServiceBooking');
+    const { filter = 'all', search = '', startDate, endDate } = req.query;
+    const query = { vendor: req.user.id };
+    if (startDate || endDate) {
+      query.createdAt = {};
+      if (startDate) query.createdAt.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = end;
+      }
+    }
+
+    const bookings = await ServiceBooking.find(query)
+      .populate('customer', 'name email phone city state')
+      .populate('service', 'title category')
+      .sort('-createdAt')
+      .lean();
+
+    const customerMap = {};
+    bookings.forEach((b) => {
+      const email = String(b.customer?.email || b.customerDetails?.email || '').trim().toLowerCase();
+      const phone = String(b.customer?.phone || b.customerDetails?.phone || '').trim();
+      const name = b.customer?.name || b.customerDetails?.name || 'Customer';
+      const key = phone || email || (b.customer?._id ? String(b.customer._id) : String(b._id));
+
+      if (!customerMap[key]) {
+        const digits = phone.replace(/\D/g, '');
+        customerMap[key] = {
+          customerId: digits ? `CUST-${digits.slice(-6)}` : `CUST-${key.slice(-6).toUpperCase()}`,
+          name,
+          phone: phone || 'N/A',
+          email: email || 'N/A',
+          city: b.customer?.city || b.eventDetails?.city || 'N/A',
+          totalBookings: 0,
+          totalSpent: 0,
+          services: new Set(),
+          lastBookingDate: b.createdAt
+        };
+      }
+
+      const rec = customerMap[key];
+      rec.totalBookings += 1;
+      rec.totalSpent += Number(b.pricing?.total || b.amount || 0);
+      if (b.service?.title) rec.services.add(b.service.title);
+      if (new Date(b.createdAt) > new Date(rec.lastBookingDate)) rec.lastBookingDate = b.createdAt;
+    });
+
+    let customers = Object.values(customerMap).map(c => ({
+      ...c,
+      services: Array.from(c.services)
+    }));
+    const totalCustomers = customers.length;
+    const repeatCustomers = customers.filter(c => c.totalBookings > 1).length;
+
+    if (filter === 'repeat') {
+      customers = customers.filter(c => c.totalBookings > 1);
+    }
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      customers = customers.filter(c =>
+        c.name.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        c.customerId.toLowerCase().includes(q)
+      );
+    }
+    customers.sort((a, b) => new Date(b.lastBookingDate) - new Date(a.lastBookingDate));
+
+    res.json({
+      success: true,
+      customers,
+      stats: { totalCustomers, repeatCustomers }
+    });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
@@ -287,10 +444,21 @@ router.put('/services/:id/blocked-dates', async (req, res) => {
 router.get('/service-bookings', async (req, res) => {
   try {
     const ServiceBooking = require('../models/ServiceBooking');
-    const bookings = await ServiceBooking.find({
+    const { status, startDate, endDate } = req.query;
+    const query = {
       vendor: req.user.id,
-      status: { $ne: 'enquiry' }
-    })
+      status: status && status !== 'all' ? status : { $ne: 'enquiry' }
+    };
+    if (startDate || endDate) {
+      query.createdAt = {};
+      if (startDate) query.createdAt.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = end;
+      }
+    }
+    const bookings = await ServiceBooking.find(query)
       .populate('service', 'title category')
       .sort('-createdAt');
 
@@ -316,7 +484,7 @@ router.get('/service-bookings', async (req, res) => {
 router.get('/payments', async (req, res) => {
   try {
     const ServiceBooking = require('../models/ServiceBooking');
-    const { status, page = 1, limit = 20 } = req.query;
+    const { status, startDate, endDate, page = 1, limit = 20 } = req.query;
     const filter = { 
       vendor: req.user.id,
       status: 'completed',
@@ -326,6 +494,15 @@ router.get('/payments', async (req, res) => {
       filter.paymentStatus = status;
     } else {
       filter.paymentStatus = 'paid';
+    }
+    if (startDate || endDate) {
+      filter.createdAt = {};
+      if (startDate) filter.createdAt.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        filter.createdAt.$lte = end;
+      }
     }
 
     const skip = (parseInt(page) - 1) * parseInt(limit);

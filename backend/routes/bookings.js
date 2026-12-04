@@ -20,19 +20,36 @@ router.get('/booked-dates/:sku', async (req, res) => {
     const venue = await Venue.findOne({ sku: req.params.sku }).select('_id blockedDates');
     if (!venue) return res.json({ success: true, dates: [] });
 
+    const { buildBookingDateSequence } = require('../utils/venuePricing');
     const OfflineBooking = require('../models/OfflineBooking');
     const [bookings, offlineBookings] = await Promise.all([
       Booking.find({
         venue: venue._id,
         status: { $in: ['confirmed', 'pending'] }
-      }).select('bookingDate'),
+      }).select('bookingDate endDate bookingType bookedDateKeys'),
       OfflineBooking.find({
         venue: venue._id,
         bookingStatus: { $in: ['Confirmed', 'Tentative'] }
       }).select('eventDate')
     ]);
 
-    const bookedDates = bookings.map(b => b.bookingDate);
+    const bookedDates = [];
+    bookings.forEach((b) => {
+      if (Array.isArray(b.bookedDateKeys) && b.bookedDateKeys.length > 0) {
+        b.bookedDateKeys.forEach((key) => {
+          bookedDates.push(new Date(`${key}T00:00:00`));
+        });
+      } else if (b.endDate && b.bookingDate) {
+        const seq = buildBookingDateSequence(b.bookingDate, b.endDate, b.bookingType || 'fullday');
+        if (seq.dateKeys.length > 0) {
+          seq.dateKeys.forEach((key) => bookedDates.push(new Date(`${key}T00:00:00`)));
+        } else {
+          bookedDates.push(b.bookingDate);
+        }
+      } else if (b.bookingDate) {
+        bookedDates.push(b.bookingDate);
+      }
+    });
     const offlineDates = offlineBookings.map(b => b.eventDate);
     const blockedDates = (venue.blockedDates || []).map(b => b.date);
 

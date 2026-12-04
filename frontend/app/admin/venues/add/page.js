@@ -124,9 +124,19 @@ const PHOTO_SLOTS = [
 
 export default function AdminAddVenuePage() {
   const [apiVenueCategories, setApiVenueCategories] = useState([]);
+  const [venueTypeDocs, setVenueTypeDocs] = useState([]);
+  const [descriptionTouched, setDescriptionTouched] = useState(false);
 
   useEffect(() => {
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`)      .then(r => r.json())      .then(d => { if (d.success && Array.isArray(d.venueTypes)) setApiVenueCategories(d.venueTypes.map(vt => vt.name)); })      .catch(e => console.error('Error fetching venue types:', e));
+    fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`)
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && Array.isArray(d.venueTypes)) {
+          setVenueTypeDocs(d.venueTypes);
+          setApiVenueCategories(d.venueTypes.map(vt => vt.name));
+        }
+      })
+      .catch(e => console.error('Error fetching venue types:', e));
   }, []);
 
     const router = useRouter();
@@ -222,11 +232,11 @@ export default function AdminAddVenuePage() {
     adminCertified: true
   });
 
-  const availableCategories = Array.from(new Set([
-    ...DEFAULT_VENUE_CATEGORIES,
-    ...apiVenueCategories,
-    ...(formData?.categories || formData?.venueType || [])
-  ]));
+  const availableCategories = Array.from(new Set(
+    apiVenueCategories.length > 0
+      ? [...apiVenueCategories, ...(formData?.categories || formData?.venueType || [])]
+      : [...DEFAULT_VENUE_CATEGORIES, ...(formData?.categories || formData?.venueType || [])]
+  ));
 
   // UI helpers
   const [submitting, setSubmitting] = useState(false);
@@ -266,11 +276,20 @@ export default function AdminAddVenuePage() {
   const handleCategoryToggle = (category) => {
     setFormData((prev) => {
       const exists = prev.categories.includes(category);
+      const nextCats = exists
+        ? prev.categories.filter((c) => c !== category)
+        : [...prev.categories, category];
+      let nextDesc = prev.description;
+      if (!descriptionTouched) {
+        const autoDescs = nextCats
+          .map((name) => venueTypeDocs.find((vt) => vt.name.toLowerCase() === String(name).toLowerCase())?.description)
+          .filter(Boolean);
+        nextDesc = autoDescs.join('\n\n').slice(0, 950);
+      }
       return {
         ...prev,
-        categories: exists
-          ? prev.categories.filter((c) => c !== category)
-          : [...prev.categories, category]
+        categories: nextCats,
+        description: nextDesc
       };
     });
   };
@@ -512,6 +531,9 @@ export default function AdminAddVenuePage() {
         termsAccepted: true,
         listingSource: 'admin',
         onboardingPhase: 1,
+        venueTypeIds: venueTypeDocs
+          .filter((vt) => (formData.categories || []).some((n) => String(n).toLowerCase() === vt.name.toLowerCase()))
+          .map((vt) => vt._id),
         isProvisional: false,
 
         // Availability / Operating Hours
@@ -558,7 +580,6 @@ export default function AdminAddVenuePage() {
             `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
               formData.venueName + ' ' + formData.city
             )}`,
-          parkingAvailability: formData.parkingType,
           parkingDetails: {
             type: formData.parkingType,
             carsCapacity: Number(formData.parkingCarsCapacity || 0),
@@ -893,7 +914,7 @@ export default function AdminAddVenuePage() {
                     rows={3}
                     placeholder="Brief description about the venue, suitable events, hospitality, ambiance..."
                     value={formData.description}
-                    onChange={(e) => handleChange('description', e.target.value)}
+                    onChange={(e) => { setDescriptionTouched(true); handleChange('description', e.target.value); }}
                     className="w-full px-3 py-2.5 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none resize-none"
                   />
                   <p className="text-[11px] text-gray-400 mt-1">
@@ -1612,6 +1633,7 @@ export default function AdminAddVenuePage() {
                     <table className="w-full text-xs text-left">
                       <thead className="bg-emerald-100/60 text-emerald-900 font-semibold border-b border-emerald-200">
                         <tr>
+                          <th className="p-3">Sr. No.</th>
                           <th className="p-3">Meal / Package Type</th>
                           <th className="p-3">Rate (₹ / Pax)</th>
                           <th className="p-3 w-36">Minimum Pax</th>
@@ -1625,8 +1647,9 @@ export default function AdminAddVenuePage() {
                           { keyRate: 'onlyLunchRate', keyPax: 'onlyLunchMinPax', label: 'Only Lunch', exRate: '500' },
                           { keyRate: 'onlyDinnerRate', keyPax: 'onlyDinnerMinPax', label: 'Only Dinner', exRate: '600' },
                           { keyRate: 'allMealsRate', keyPax: 'allMealsMinPax', label: 'All Meals (Breakfast + Lunch + Dinner)', exRate: '850' }
-                        ].map((row) => (
+                        ].map((row, idx) => (
                           <tr key={row.keyRate} className="hover:bg-emerald-50/30">
+                            <td className="p-3 font-semibold text-gray-500">{idx + 1}</td>
                             <td className="p-3 font-semibold text-gray-800">{row.label}</td>
                             <td className="p-3">
                               <input

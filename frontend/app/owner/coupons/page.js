@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/lib/store';
 import OwnerLayout from '@/components/owner/OwnerLayout';
+import { downloadCsv } from '@/lib/csvExport';
 import toast from 'react-hot-toast';
 import {
   Tag, Plus, Trash2, Eye, ToggleLeft, ToggleRight,
@@ -505,9 +506,34 @@ on();
             </div>
           ) : (
             <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+              <div className="p-3 border-b border-slate-100 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadCsv(
+                      `owner-coupon-downloads-${new Date().toISOString().split('T')[0]}.csv`,
+                      ['Sr. No.', 'Quotation No', 'Coupon', 'Venue', 'City', 'Downloaded By', 'Date'],
+                      downloads.map((d, i) => [
+                        i + 1,
+                        d.quotationNumber || '',
+                        d.couponCode || '',
+                        d.venueSnapshot?.businessName || d.venue?.businessName || '',
+                        d.venueSnapshot?.city || '',
+                        d.downloadedBy?.name || 'You',
+                        d.downloadedAt ? new Date(d.downloadedAt).toLocaleString('en-IN') : ''
+                      ])
+                    );
+                    toast.success('Coupon downloads exported');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                >
+                  <Download size={13} /> Export CSV
+                </button>
+              </div>
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 border-b border-slate-200">
                   <tr>
+                    <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Sr. No.</th>
                     <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Quotation No</th>
                     <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Coupon</th>
                     <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 uppercase">Venue</th>
@@ -518,6 +544,7 @@ on();
                 <tbody className="divide-y divide-slate-100">
                   {downloads.map((d, i) => (
                     <tr key={i} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 font-semibold text-slate-500">{i + 1}</td>
                       <td className="px-4 py-3 font-mono text-indigo-600 text-xs">{d.quotationNumber}</td>
                       <td className="px-4 py-3 font-semibold text-slate-700">{d.couponCode}</td>
                       <td className="px-4 py-3">

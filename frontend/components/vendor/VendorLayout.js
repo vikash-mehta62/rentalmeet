@@ -6,13 +6,14 @@ import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
 import NotificationBell from '@/components/NotificationBell';
 import {
-  LayoutDashboard, Briefcase, LogOut, Menu, X, ChevronLeft, ChevronRight, Bell, BookOpen, Tag, FileText, IndianRupee, Home, User
+  LayoutDashboard, Briefcase, LogOut, Menu, X, ChevronLeft, ChevronRight, Bell, BookOpen, Tag, FileText, IndianRupee, Home, User, Users
 } from 'lucide-react';
 
 const NAV = [
   { href: '/vendor/dashboard',           label: 'Dashboard',           icon: LayoutDashboard },
   { href: '/vendor/services',            label: 'My Services',         icon: Briefcase },
   { href: '/vendor/bookings',            label: 'Bookings',            icon: BookOpen },
+  { href: '/vendor/customers',           label: 'Customers',           icon: Users },
   { href: '/vendor/payments',            label: 'Payments',            icon: IndianRupee },
   { href: '/vendor/quotation-downloads', label: 'Quotation Downloads', icon: FileText },
   { href: '/vendor/coupons',             label: 'Service Coupons',     icon: Tag },

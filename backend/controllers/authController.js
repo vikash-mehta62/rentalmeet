@@ -208,26 +208,12 @@ exports.register = async (req, res) => {
             area: vData.location?.area || vData.location?.city || user.city || '',
             pincode: vData.location?.pincode || '000000',
             googleMapLink: vData.location?.googleMapLink || '',
-            parkingAvailability: vData.location?.parkingAvailability || vData.parkingDetails?.type || 'None',
             parkingDetails: {
-              type: vData.location?.parkingDetails?.type || vData.parkingDetails?.type || 'None',
-              carsCapacity: Number(vData.location?.parkingDetails?.carsCapacity || vData.parkingDetails?.cars?.capacity || 0),
-              twoWheelerCapacity: Number(vData.location?.parkingDetails?.twoWheelerCapacity || vData.parkingDetails?.twoWheelers?.capacity || 0),
-              carCharges: Number(vData.location?.parkingDetails?.carCharges || vData.parkingDetails?.cars?.chargePerVehicle || 0),
-              twoWheelerCharges: Number(vData.location?.parkingDetails?.twoWheelerCharges || vData.parkingDetails?.twoWheelers?.chargePerVehicle || 0)
-            }
-          },
-          parkingDetails: {
-            type: vData.parkingDetails?.type || vData.location?.parkingAvailability || 'None',
-            cars: {
-              capacity: Number(vData.parkingDetails?.cars?.capacity || vData.location?.parkingDetails?.carsCapacity || 0),
-              isChargeable: (vData.parkingDetails?.type === 'Paid' || Number(vData.parkingDetails?.cars?.chargePerVehicle || vData.location?.parkingDetails?.carCharges || 0) > 0),
-              chargePerVehicle: Number(vData.parkingDetails?.cars?.chargePerVehicle || vData.location?.parkingDetails?.carCharges || 0)
-            },
-            twoWheelers: {
-              capacity: Number(vData.parkingDetails?.twoWheelers?.capacity || vData.location?.parkingDetails?.twoWheelerCapacity || 0),
-              isChargeable: (vData.parkingDetails?.type === 'Paid' || Number(vData.parkingDetails?.twoWheelers?.chargePerVehicle || vData.location?.parkingDetails?.twoWheelerCharges || 0) > 0),
-              chargePerVehicle: Number(vData.parkingDetails?.twoWheelers?.chargePerVehicle || vData.location?.parkingDetails?.twoWheelerCharges || 0)
+              type: vData.location?.parkingDetails?.type || 'None',
+              carsCapacity: Number(vData.location?.parkingDetails?.carsCapacity || 0),
+              twoWheelerCapacity: Number(vData.location?.parkingDetails?.twoWheelerCapacity || 0),
+              carCharges: Number(vData.location?.parkingDetails?.carCharges || 0),
+              twoWheelerCharges: Number(vData.location?.parkingDetails?.twoWheelerCharges || 0)
             }
           },
           pricing: vData.pricing || {
@@ -1280,5 +1266,32 @@ exports.getReferrerByCode = async (req, res) => {
       success: false,
       message: error.message
     });
+  }
+};
+
+// @desc    Save custom dashboard widget visibility & ordering preferences
+// @route   PUT /api/auth/dashboard-preferences
+exports.updateDashboardPreferences = async (req, res) => {
+  try {
+    const { panel, preferences } = req.body;
+    const panelKey = String(panel || req.user?.role || 'default').trim();
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+    const existing = user.dashboardPreferences && typeof user.dashboardPreferences === 'object'
+      ? { ...user.dashboardPreferences }
+      : {};
+    existing[panelKey] = preferences || {};
+    user.dashboardPreferences = existing;
+    user.markModified('dashboardPreferences');
+    await user.save();
+
+    res.json({
+      success: true,
+      dashboardPreferences: user.dashboardPreferences
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
   }
 };

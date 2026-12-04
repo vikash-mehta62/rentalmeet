@@ -354,6 +354,7 @@ export default function AdminReports() {
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm">
                         <thead><tr className="border-b border-gray-100">
+                          <th className="text-left py-2 pr-3 text-xs font-semibold text-gray-500">Sr. No.</th>
                           <th className="text-left py-2 text-xs font-semibold text-gray-500">Service</th>
                           <th className="text-left py-2 text-xs font-semibold text-gray-500">Category</th>
                           <th className="text-left py-2 text-xs font-semibold text-gray-500">Vendor</th>
@@ -363,6 +364,7 @@ export default function AdminReports() {
                         <tbody>
                           {data.topServices.map((s, i) => (
                             <tr key={i} className="border-b border-gray-50 last:border-0">
+                              <td className="py-2 pr-3 text-xs font-semibold text-gray-500">{i + 1}</td>
                               <td className="py-2 font-semibold text-gray-800">{s.title}</td>
                               <td className="py-2 text-gray-500 text-xs">{s.category}</td>
                               <td className="py-2 text-gray-500 text-xs">{s.vendor}</td>
@@ -571,6 +573,7 @@ export default function AdminReports() {
                       <table className="w-full text-sm">
                         <thead>
                           <tr className="border-b border-gray-100">
+                            <th className="text-left py-2 pr-3 text-xs font-semibold text-gray-500">Sr. No.</th>
                             <th className="text-left py-2 text-xs font-semibold text-gray-500">Booking #</th>
                             <th className="text-left py-2 text-xs font-semibold text-gray-500">Partner (Beneficiary)</th>
                             <th className="text-left py-2 text-xs font-semibold text-gray-500">Type</th>
@@ -588,6 +591,7 @@ export default function AdminReports() {
                               className="border-b border-gray-50 last:border-0 hover:bg-primary-50/40 cursor-pointer transition-colors"
                               title="Click to view full settlement details"
                             >
+                              <td className="py-3 pr-3 text-xs font-semibold text-gray-500">{idx + 1}</td>
                               <td className="py-3 font-semibold text-gray-800">
                                 <code className="text-xs font-mono text-primary-600 bg-primary-50 px-1.5 py-0.5 rounded">
                                   {r.bookingNumber}

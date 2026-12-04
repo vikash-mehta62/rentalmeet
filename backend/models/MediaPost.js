@@ -1,5 +1,38 @@
 const mongoose = require('mongoose');
 
+const commentReplySchema = new mongoose.Schema({
+  user: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  },
+  name: {
+    type: String,
+    required: true,
+    trim: true
+  },
+  avatar: {
+    type: String
+  },
+  isOwnerReply: {
+    type: Boolean,
+    default: false
+  },
+  comment: {
+    type: String,
+    required: true,
+    trim: true,
+    maxlength: 500
+  },
+  likes: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  }],
+  createdAt: {
+    type: Date,
+    default: Date.now
+  }
+});
+
 const commentSchema = new mongoose.Schema({
   user: {
     type: mongoose.Schema.Types.ObjectId,
@@ -13,12 +46,21 @@ const commentSchema = new mongoose.Schema({
   avatar: {
     type: String
   },
+  isOwnerComment: {
+    type: Boolean,
+    default: false
+  },
   comment: {
     type: String,
     required: true,
     trim: true,
     maxlength: 500
   },
+  likes: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  }],
+  replies: [commentReplySchema],
   createdAt: {
     type: Date,
     default: Date.now

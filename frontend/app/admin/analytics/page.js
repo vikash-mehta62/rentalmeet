@@ -537,6 +537,7 @@ function AdminAnalyticsInner() {
                   <table className="w-full text-left text-xs">
                     <thead className="bg-gray-50 text-gray-500 uppercase tracking-wider font-bold text-[10px] border-b border-gray-200">
                       <tr>
+                        <th className="py-3 px-4">Sr. No.</th>
                         <th className="py-3 px-4">Page Path</th>
                         <th className="py-3 px-4">Pageviews</th>
                         <th className="py-3 px-4">Unique Visitors</th>
@@ -548,6 +549,7 @@ function AdminAnalyticsInner() {
                       {pages.topPages && pages.topPages.length > 0 ? (
                         pages.topPages.map((pg, i) => (
                           <tr key={i} className="hover:bg-gray-50/80 transition-colors">
+                            <td className="py-3 px-4 font-semibold text-gray-500">{i + 1}</td>
                             <td className="py-3 px-4 font-bold text-gray-900 max-w-[260px] truncate">{pg.path}</td>
                             <td className="py-3 px-4 font-bold text-amber-600">{fmtNumber(pg.pageviews)}</td>
                             <td className="py-3 px-4 font-semibold text-gray-700">{fmtNumber(pg.uniques)}</td>
@@ -557,7 +559,7 @@ function AdminAnalyticsInner() {
                         ))
                       ) : (
                         <tr>
-                          <td colSpan="5" className="py-8 text-center text-gray-400">No page metrics recorded yet.</td>
+                          <td colSpan="6" className="py-8 text-center text-gray-400">No page metrics recorded yet.</td>
                         </tr>
                       )}
                     </tbody>
@@ -674,6 +676,7 @@ function AdminAnalyticsInner() {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-gray-50 text-gray-500 uppercase tracking-wider font-bold text-[10px] border-b border-gray-200">
                     <tr>
+                      <th className="py-3 px-4">Sr. No.</th>
                       <th className="py-3 px-4">UTM Source</th>
                       <th className="py-3 px-4">UTM Medium</th>
                       <th className="py-3 px-4">UTM Campaign</th>
@@ -684,6 +687,7 @@ function AdminAnalyticsInner() {
                     {utm && utm.length > 0 ? (
                       utm.map((u, i) => (
                         <tr key={i} className="hover:bg-gray-50/80">
+                          <td className="py-3 px-4 font-semibold text-gray-500">{i + 1}</td>
                           <td className="py-3 px-4 font-bold text-amber-600">{u.source}</td>
                           <td className="py-3 px-4 font-semibold text-gray-700">{u.medium}</td>
                           <td className="py-3 px-4 font-semibold text-gray-700">{u.campaign}</td>
@@ -692,7 +696,7 @@ function AdminAnalyticsInner() {
                       ))
                     ) : (
                       <tr>
-                        <td colSpan="4" className="py-8 text-center text-gray-400">No UTM campaign parameters detected yet.</td>
+                        <td colSpan="5" className="py-8 text-center text-gray-400">No UTM campaign parameters detected yet.</td>
                       </tr>
                     )}
                   </tbody>
@@ -712,6 +716,7 @@ function AdminAnalyticsInner() {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-gray-50 text-gray-500 uppercase tracking-wider font-bold text-[10px] border-b border-gray-200">
                     <tr>
+                      <th className="py-3 px-4">Sr. No.</th>
                       <th className="py-3 px-4">User Name</th>
                       <th className="py-3 px-4">Email</th>
                       <th className="py-3 px-4">Role</th>
@@ -723,6 +728,7 @@ function AdminAnalyticsInner() {
                     {users && users.length > 0 ? (
                       users.map((u, i) => (
                         <tr key={i} className="hover:bg-gray-50/80">
+                          <td className="py-3 px-4 font-semibold text-gray-500">{i + 1}</td>
                           <td className="py-3 px-4 font-bold text-gray-900">{u.name || 'User'}</td>
                           <td className="py-3 px-4 font-semibold text-gray-600">{u._id}</td>
                           <td className="py-3 px-4">
@@ -736,7 +742,7 @@ function AdminAnalyticsInner() {
                       ))
                     ) : (
                       <tr>
-                        <td colSpan="5" className="py-8 text-center text-gray-400">No registered user activity logs recorded yet.</td>
+                        <td colSpan="6" className="py-8 text-center text-gray-400">No registered user activity logs recorded yet.</td>
                       </tr>
                     )}
                   </tbody>
@@ -758,6 +764,7 @@ function AdminAnalyticsInner() {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-gray-50 text-gray-500 uppercase tracking-wider font-bold text-[10px] border-b border-gray-200">
                     <tr>
+                      <th className="py-3 px-4">Sr. No.</th>
                       <th className="py-3 px-4">Time</th>
                       <th className="py-3 px-4">User</th>
                       <th className="py-3 px-4">Location (City, State)</th>
@@ -769,8 +776,9 @@ function AdminAnalyticsInner() {
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {recentLogs && recentLogs.length > 0 ? (
-                      recentLogs.map((log) => (
+                      recentLogs.map((log, i) => (
                         <tr key={log._id || log.visitId} className="hover:bg-gray-50/80 transition-colors">
+                          <td className="py-3 px-4 font-semibold text-gray-500">{i + 1}</td>
                           <td className="py-3 px-4 font-semibold text-gray-500 whitespace-nowrap">
                             {new Date(log.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                           </td>
@@ -812,7 +820,7 @@ function AdminAnalyticsInner() {
                       ))
                     ) : (
                       <tr>
-                        <td colSpan="7" className="py-8 text-center text-gray-400">No recent visitor activity recorded.</td>
+                        <td colSpan="8" className="py-8 text-center text-gray-400">No recent visitor activity recorded.</td>
                       </tr>
                     )}
                   </tbody>

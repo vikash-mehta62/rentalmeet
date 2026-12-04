@@ -7,6 +7,7 @@ import PermissionGuard from '@/components/admin/PermissionGuard';
 import toast from 'react-hot-toast';
 import { Search, CheckCircle2, Clock, XCircle, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import ServiceBookingDetailModal from '@/components/service/ServiceBookingDetailModal';
+import { matchesDateRange } from '@/lib/csvExport';
 
 const PAY_STYLE = { paid: 'bg-green-100 text-green-700', pending: 'bg-yellow-100 text-yellow-700', failed: 'bg-red-100 text-red-700', refunded: 'bg-purple-100 text-purple-700' };
 const STATUS_STYLE = { enquiry: 'bg-yellow-100 text-yellow-700', pending: 'bg-orange-100 text-orange-700', confirmed: 'bg-green-100 text-green-700', cancelled: 'bg-red-100 text-red-700', completed: 'bg-blue-100 text-blue-700' };
@@ -18,6 +19,16 @@ export default function AdminServiceBookings() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      const st = qs.get('status');
+      if (st) setStatusFilter(st);
+    }
+  }, []);
   const [selected, setSelected] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -31,6 +42,8 @@ export default function AdminServiceBookings() {
       const params = new URLSearchParams({ export: 'true' });
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (search) params.set('search', search);
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
 
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/service-bookings?${params}`, {
         headers: { Authorization: `Bearer ${token}` }
@@ -100,6 +113,8 @@ export default function AdminServiceBookings() {
     try {
       const params = new URLSearchParams({ status: statusFilter, page, limit: LIMIT });
       if (search) params.set('search', search);
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/service-bookings?${params}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -114,7 +129,7 @@ export default function AdminServiceBookings() {
     finally { setLoading(false); }
   };
 
-  useEffect(() => { if (token) { setCurrentPage(1); fetchBookings(1); } }, [token, statusFilter]);
+  useEffect(() => { if (token) { setCurrentPage(1); fetchBookings(1); } }, [token, statusFilter, startDate, endDate]);
 
   const handlePageChange = (page) => {
     setCurrentPage(page);
@@ -138,6 +153,7 @@ export default function AdminServiceBookings() {
   const bNum = (b) => b?.bookingNumber || '—';
 
   const filtered = bookings.filter(b => {
+    if (!matchesDateRange(b.eventDate || b.createdAt, startDate, endDate)) return false;
     if (!search) return true;
     const q = search.toLowerCase();
     return bNum(b).toLowerCase().includes(q) ||
@@ -159,7 +175,7 @@ export default function AdminServiceBookings() {
           ))}
         </div>
 
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-5 flex gap-3">
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-5 flex flex-wrap gap-3 items-center">
           <div className="flex-1 relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             <input type="text" placeholder="Search by booking no, customer, service, vendor..."
@@ -175,6 +191,20 @@ export default function AdminServiceBookings() {
             <option value="cancelled">Cancelled</option>
             <option value="completed">Completed</option>
           </select>
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs text-gray-500">From</span>
+            <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            <span className="text-xs text-gray-500">To</span>
+            <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            {(startDate || endDate) && (
+              <button type="button" onClick={() => { setStartDate(''); setEndDate(''); }}
+                className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
+                Clear
+              </button>
+            )}
+          </div>
           <button
             onClick={handleExportCSV}
             disabled={exportingCSV || bookings.length === 0}
@@ -190,7 +220,7 @@ export default function AdminServiceBookings() {
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-100">
                 <tr>
-                  {['#','Booking No','Customer','Service','Vendor','Booked On','Event Date','Total','Payment','Status','Actions'].map(h => (
+                  {['Sr. No.','Booking No','Customer','Service','Vendor','Booked On','Event Date','Total','Payment','Status','Actions'].map(h => (
                     <th key={h} className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">{h}</th>
                   ))}
                 </tr>
@@ -201,7 +231,7 @@ export default function AdminServiceBookings() {
                 : filtered.map((b, i) => {
                   return (
                     <tr key={b._id} className="hover:bg-gray-50">
-                      <td className="px-4 py-3 text-xs text-gray-400">{i + 1}</td>
+                      <td className="px-4 py-3 text-xs text-gray-500 font-semibold">{(currentPage - 1) * LIMIT + i + 1}</td>
                       <td className="px-4 py-3"><code className="text-xs font-mono text-primary-600 bg-primary-50 px-1.5 py-0.5 rounded">{bNum(b)}</code></td>
                       <td className="px-4 py-3"><p className="text-xs font-semibold">{b.customerInfo?.name}</p><p className="text-xs text-gray-400">{b.customerInfo?.email}</p><p className="text-xs text-gray-400">{b.customerInfo?.phone}</p></td>
                       <td className="px-4 py-3"><p className="text-xs font-semibold">{b.serviceSnapshot?.title}</p><p className="text-xs text-gray-400">{b.serviceSnapshot?.category}</p></td>

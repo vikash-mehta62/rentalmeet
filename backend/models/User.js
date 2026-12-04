@@ -143,8 +143,11 @@ const userSchema = new mongoose.Schema({
     payments:             { type: Boolean, default: false },
     coupons:              { type: Boolean, default: false },
     quotations:           { type: Boolean, default: false },
+    subscriptions:        { type: Boolean, default: false },
+    mediaPosts:           { type: Boolean, default: false },
     // Vendors section
     vendorServices:       { type: Boolean, default: false },
+    addVendorService:     { type: Boolean, default: false },
     vendorPayments:       { type: Boolean, default: false },
     vendorCoupons:        { type: Boolean, default: false },
     serviceBookings:      { type: Boolean, default: false },
@@ -357,6 +360,14 @@ const userSchema = new mongoose.Schema({
   }
 }, {
   timestamps: true
+});
+
+// Custom per-user dashboard widget visibility & ordering
+userSchema.add({
+  dashboardPreferences: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {}
+  }
 });
 
 // Hash password before saving

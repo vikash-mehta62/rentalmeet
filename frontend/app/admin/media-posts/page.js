@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuthStore } from '@/lib/store';
 import AdminLayout from '@/components/admin/AdminLayout';
+import PermissionGuard from '@/components/admin/PermissionGuard';
 import Link from 'next/link';
 import {
   Camera,
@@ -25,6 +26,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import ReelModal from '@/components/media/ReelModal';
+import { LazyVideoThumbnail, LazyImage } from '@/components/common/LazyMedia';
 
 export default function AdminMediaPostsPage() {
   const { token } = useAuthStore();
@@ -160,6 +162,7 @@ export default function AdminMediaPostsPage() {
 
   return (
     <AdminLayout title="Media Posts Moderation" subtitle="Moderate photos, vertical 9:16 reels, and inspect engagement">
+      <PermissionGuard permission="mediaPosts">
       <div className="space-y-6 pb-12">
 
         {/* Feedback Alert */}
@@ -399,19 +402,20 @@ export default function AdminMediaPostsPage() {
                 >
                   {/* Media (Image or Video Thumbnail) */}
                   {post.mediaType === 'video' ? (
-                    <video
-                      src={post.mediaUrl}
-                      className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      muted
-                      playsInline
-                      preload="metadata"
-                    />
+                    <div className="absolute inset-0 w-full h-full">
+                      <LazyVideoThumbnail
+                        post={post}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      />
+                    </div>
                   ) : (
-                    <img
-                      src={post.mediaUrl}
-                      alt={post.title}
-                      className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    />
+                    <div className="absolute inset-0 w-full h-full">
+                      <LazyImage
+                        src={post.mediaUrl}
+                        alt={post.title || 'Post'}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      />
+                    </div>
                   )}
 
                   {/* Gradient Overlays */}
@@ -515,10 +519,12 @@ export default function AdminMediaPostsPage() {
             onClose={() => setActiveReelPost(null)}
             onSelectPost={setActiveReelPost}
             token={token}
+            canViewStats={true}
           />
         )}
 
       </div>
+      </PermissionGuard>
     </AdminLayout>
   );
 }

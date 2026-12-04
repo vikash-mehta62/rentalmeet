@@ -6,6 +6,7 @@ const MediaEngagement = require('../models/MediaEngagement');
 const Booking = require('../models/Booking');
 const VenueEnquiry = require('../models/VenueEnquiry');
 const { getActiveOwnerSubscription } = require('./subscriptionController');
+const { streamRemoteVideoChunk } = require('../utils/mediaStreamHelper');
 
 // Helper to resolve venue by ID or SKU
 const resolveVenue = async (identifier) => {
@@ -15,6 +16,13 @@ const resolveVenue = async (identifier) => {
     if (v) return v;
   }
   return await Venue.findOne({ sku: identifier }).populate('owner', 'name email phone profilePicture');
+};
+
+const canViewVenuePrivateStats = (req, venue) => {
+  if (!req.user) return false;
+  if (['admin', 'subadmin'].includes(req.user.role)) return true;
+  const ownerId = venue?.owner?._id || venue?.owner || venue;
+  return Boolean(ownerId && req.user._id && req.user._id.toString() === ownerId.toString());
 };
 
 // @desc    Get Venue Media Profile Header & Summary
@@ -34,7 +42,7 @@ exports.getVenueMediaProfile = async (req, res) => {
     const [postsCount, followersCount, followingCount, aggregateLikesViews, enquiriesCount, bookingsCount] = await Promise.all([
       MediaPost.countDocuments({ venue: venue._id, status: 'published' }),
       MediaEngagement.countDocuments({ venue: venue._id, type: 'follow' }),
-      MediaEngagement.countDocuments({ owner: ownerId, type: 'follow' }),
+      ownerId ? MediaEngagement.countDocuments({ user: ownerId, type: 'follow' }) : 0,
       MediaPost.aggregate([
         { $match: { venue: venue._id, status: 'published' } },
         {
@@ -64,6 +72,8 @@ exports.getVenueMediaProfile = async (req, res) => {
       isFollowing = Boolean(followRecord);
     }
 
+    const canViewStats = canViewVenuePrivateStats(req, venue);
+
     const profileData = {
       venueId: venue._id,
       sku: venue.sku,
@@ -80,14 +90,19 @@ exports.getVenueMediaProfile = async (req, res) => {
       isVerified: venue.isVerified || false,
       subscriptionPlan: subInfo.details?.badge || 'Starter',
       subscriptionPlanId: subInfo.plan || 'starter',
-      stats: {
-        posts: postsCount,
-        followers: followersCount,
-        following: followingCount,
-        views: totalViews,
-        likes: totalLikes,
-        enquiries: totalEnquiries
-      },
+      canViewStats,
+      stats: canViewStats
+        ? {
+            posts: postsCount,
+            followers: followersCount,
+            following: followingCount,
+            views: totalViews,
+            likes: totalLikes,
+            enquiries: totalEnquiries
+          }
+        : {
+            posts: postsCount
+          },
       isFollowing,
       owner: {
         id: venue.owner?._id,
@@ -157,15 +172,36 @@ exports.getVenuePosts = async (req, res) => {
       });
     }
 
-    const enhancedPosts = posts.map(p => ({
-      ...p,
-      isLiked: likedPostIds.has(p._id.toString()),
-      isSaved: savedPostIds.has(p._id.toString()),
-      bookingUrl: p.bookingUrl || `/venues/${venue.sku}`
-    }));
+    const canViewStats = canViewVenuePrivateStats(req, venue);
+    const currentUserId = req.user?._id ? req.user._id.toString() : null;
+    const enhancedPosts = posts.map((p) => {
+      const base = {
+        ...p,
+        isLiked: likedPostIds.has(p._id.toString()),
+        isSaved: savedPostIds.has(p._id.toString()),
+        bookingUrl: p.bookingUrl || `/venues/${venue.sku}`,
+        comments: (p.comments || []).map((c) => ({
+          ...c,
+          likesCount: canViewStats ? (c.likes || []).length : undefined,
+          isLiked: currentUserId ? (c.likes || []).some((id) => id.toString() === currentUserId) : false,
+          replies: (c.replies || []).map((r) => ({
+            ...r,
+            likesCount: canViewStats ? (r.likes || []).length : undefined,
+            isLiked: currentUserId ? (r.likes || []).some((id) => id.toString() === currentUserId) : false
+          }))
+        }))
+      };
+      if (!canViewStats) {
+        delete base.likesCount;
+        delete base.viewsCount;
+        delete base.savesCount;
+      }
+      return base;
+    });
 
     res.json({
       success: true,
+      canViewStats,
       posts: enhancedPosts,
       total,
       page: parseInt(page),
@@ -303,10 +339,11 @@ exports.toggleLikePost = async (req, res) => {
 
     await post.save();
 
+    const canViewStats = canViewVenuePrivateStats(req, { owner: post.owner });
     res.json({
       success: true,
       isLiked,
-      likesCount: post.likesCount
+      ...(canViewStats ? { likesCount: post.likesCount } : {})
     });
   } catch (error) {
     console.error('Toggle like error:', error);
@@ -319,8 +356,8 @@ exports.toggleLikePost = async (req, res) => {
 // @access  Private (Logged-in User / Customer)
 exports.addComment = async (req, res) => {
   try {
-    const { comment } = req.body;
-    if (!comment || !comment.trim()) {
+    const rawComment = req.body.comment ?? req.body.text;
+    if (!rawComment || !String(rawComment).trim()) {
       return res.status(400).json({ success: false, message: 'Comment text is required' });
     }
 
@@ -329,11 +366,15 @@ exports.addComment = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Post not found' });
     }
 
+    const isOwner = post.owner && post.owner.toString() === req.user._id.toString();
     const newComment = {
       user: req.user._id,
       name: req.user.name || 'RentalMeet User',
       avatar: req.user.profilePicture || null,
-      comment: comment.trim(),
+      isOwnerComment: Boolean(isOwner),
+      comment: String(rawComment).trim(),
+      likes: [],
+      replies: [],
       createdAt: new Date()
     };
 
@@ -341,14 +382,230 @@ exports.addComment = async (req, res) => {
     post.commentsCount = post.comments.length;
     await post.save();
 
+    const savedComment = post.comments[post.comments.length - 1];
     res.status(201).json({
       success: true,
       message: 'Comment added',
-      comment: newComment,
+      comment: {
+        ...savedComment.toObject(),
+        likesCount: 0,
+        isLiked: false,
+        replies: []
+      },
       commentsCount: post.commentsCount
     });
   } catch (error) {
     console.error('Add comment error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Reply to a Comment (Owner or any logged-in user)
+// @route   POST /api/media-profile/posts/:postId/comments/:commentId/reply
+// @access  Private
+exports.addCommentReply = async (req, res) => {
+  try {
+    const rawReply = req.body.comment ?? req.body.text ?? req.body.reply;
+    if (!rawReply || !String(rawReply).trim()) {
+      return res.status(400).json({ success: false, message: 'Reply text is required' });
+    }
+
+    const post = await MediaPost.findById(req.params.postId);
+    if (!post) {
+      return res.status(404).json({ success: false, message: 'Post not found' });
+    }
+
+    const targetComment = post.comments.id(req.params.commentId);
+    if (!targetComment) {
+      return res.status(404).json({ success: false, message: 'Comment not found' });
+    }
+
+    const isOwnerReply = Boolean(post.owner && post.owner.toString() === req.user._id.toString());
+    if (!targetComment.replies) targetComment.replies = [];
+    targetComment.replies.push({
+      user: req.user._id,
+      name: req.user.name || (isOwnerReply ? 'Venue Owner' : 'RentalMeet User'),
+      avatar: req.user.profilePicture || null,
+      isOwnerReply,
+      comment: String(rawReply).trim(),
+      likes: [],
+      createdAt: new Date()
+    });
+
+    await post.save();
+    const addedReply = targetComment.replies[targetComment.replies.length - 1];
+    res.status(201).json({
+      success: true,
+      message: 'Reply added',
+      reply: {
+        ...addedReply.toObject(),
+        likesCount: 0,
+        isLiked: false
+      }
+    });
+  } catch (error) {
+    console.error('Add comment reply error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Toggle Like on a Comment
+// @route   POST /api/media-profile/posts/:postId/comments/:commentId/like
+// @access  Private
+exports.toggleCommentLike = async (req, res) => {
+  try {
+    const post = await MediaPost.findById(req.params.postId);
+    if (!post) return res.status(404).json({ success: false, message: 'Post not found' });
+
+    const comment = post.comments.id(req.params.commentId);
+    if (!comment) return res.status(404).json({ success: false, message: 'Comment not found' });
+
+    if (!comment.likes) comment.likes = [];
+    const uid = req.user._id.toString();
+    const idx = comment.likes.findIndex(id => id.toString() === uid);
+    let isLiked = false;
+    if (idx > -1) {
+      comment.likes.splice(idx, 1);
+      isLiked = false;
+    } else {
+      comment.likes.push(req.user._id);
+      isLiked = true;
+    }
+    await post.save();
+
+    res.json({ success: true, isLiked, likesCount: comment.likes.length });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Toggle Like on a Comment Reply
+// @route   POST /api/media-profile/posts/:postId/comments/:commentId/replies/:replyId/like
+// @access  Private
+exports.toggleReplyLike = async (req, res) => {
+  try {
+    const post = await MediaPost.findById(req.params.postId);
+    if (!post) return res.status(404).json({ success: false, message: 'Post not found' });
+
+    const comment = post.comments.id(req.params.commentId);
+    if (!comment) return res.status(404).json({ success: false, message: 'Comment not found' });
+
+    const reply = comment.replies?.id(req.params.replyId);
+    if (!reply) return res.status(404).json({ success: false, message: 'Reply not found' });
+
+    if (!reply.likes) reply.likes = [];
+    const uid = req.user._id.toString();
+    const idx = reply.likes.findIndex(id => id.toString() === uid);
+    let isLiked = false;
+    if (idx > -1) {
+      reply.likes.splice(idx, 1);
+      isLiked = false;
+    } else {
+      reply.likes.push(req.user._id);
+      isLiked = true;
+    }
+    await post.save();
+
+    res.json({ success: true, isLiked, likesCount: reply.likes.length });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get Followers list for a venue (owner/admin only) or logged-in owner
+// @route   GET /api/media-profile/venue/:idOrSku/followers | GET /api/media-profile/owner/followers
+// @access  Private (Venue Owner or Admin)
+exports.getFollowersList = async (req, res) => {
+  try {
+    let filter = { type: 'follow' };
+    if (req.params.idOrSku) {
+      const venue = await resolveVenue(req.params.idOrSku);
+      if (!venue) return res.status(404).json({ success: false, message: 'Venue not found' });
+      if (!canViewVenuePrivateStats(req, venue)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only venue owner or admin can view followers'
+        });
+      }
+      filter.venue = venue._id;
+    } else {
+      const venues = await Venue.find({ owner: req.user._id }).select('_id');
+      filter.$or = [{ owner: req.user._id }, { venue: { $in: venues.map(v => v._id) } }];
+    }
+
+    const records = await MediaEngagement.find(filter)
+      .populate('user', 'name email profilePicture role city')
+      .populate('venue', 'businessName sku images')
+      .sort('-createdAt')
+      .limit(200)
+      .lean();
+
+    const followers = records
+      .filter(r => r.user)
+      .map(r => ({
+        _id: r._id,
+        userId: r.user._id,
+        name: r.user.name || 'User',
+        avatar: r.user.profilePicture || null,
+        role: r.user.role,
+        city: r.user.city || '',
+        venueName: r.venue?.businessName || '',
+        venueSku: r.venue?.sku || '',
+        followedAt: r.createdAt
+      }));
+
+    res.json({ success: true, count: followers.length, followers });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get Following list for venue (owner/admin only) or logged-in owner
+// @route   GET /api/media-profile/venue/:idOrSku/following | GET /api/media-profile/owner/following
+// @access  Private (Venue Owner or Admin)
+exports.getFollowingList = async (req, res) => {
+  try {
+    let followerUserId = req.user?._id;
+    if (req.params.idOrSku) {
+      const venue = await resolveVenue(req.params.idOrSku);
+      if (!venue) return res.status(404).json({ success: false, message: 'Venue not found' });
+      if (!canViewVenuePrivateStats(req, venue)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only venue owner or admin can view following list'
+        });
+      }
+      followerUserId = venue.owner?._id || venue.owner;
+    }
+
+    if (!followerUserId) {
+      return res.json({ success: true, count: 0, following: [] });
+    }
+
+    const records = await MediaEngagement.find({
+      user: followerUserId,
+      type: 'follow'
+    })
+      .populate('venue', 'businessName sku images location venueType')
+      .sort('-createdAt')
+      .limit(200)
+      .lean();
+
+    const following = records
+      .filter(r => r.venue)
+      .map(r => ({
+        _id: r._id,
+        venueId: r.venue._id,
+        businessName: r.venue.businessName,
+        sku: r.venue.sku,
+        image: r.venue.images?.find(i => i.isFeatured)?.url || r.venue.images?.[0]?.url || null,
+        city: r.venue.location?.city || '',
+        venueType: r.venue.venueType || [],
+        followedAt: r.createdAt
+      }));
+
+    res.json({ success: true, count: following.length, following });
+  } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -439,7 +696,11 @@ exports.recordPostView = async (req, res) => {
       }).catch(() => {});
     }
 
-    res.json({ success: true, viewsCount: post.viewsCount });
+    const canViewStats = canViewVenuePrivateStats(req, { owner: post.owner });
+    res.json({
+      success: true,
+      ...(canViewStats ? { viewsCount: post.viewsCount } : {})
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -475,15 +736,19 @@ exports.toggleFollowVenue = async (req, res) => {
       isFollowing = true;
     }
 
-    const totalFollowers = await MediaEngagement.countDocuments({
-      venue: venue._id,
-      type: 'follow'
-    });
+    const canViewStats = canViewVenuePrivateStats(req, venue);
+    let totalFollowers;
+    if (canViewStats) {
+      totalFollowers = await MediaEngagement.countDocuments({
+        venue: venue._id,
+        type: 'follow'
+      });
+    }
 
     res.json({
       success: true,
       isFollowing,
-      followersCount: totalFollowers
+      ...(canViewStats ? { followersCount: totalFollowers } : {})
     });
   } catch (error) {
     console.error('Toggle follow error:', error);
@@ -572,5 +837,25 @@ exports.reportMediaPost = async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Chunked Video Stream (HTTP 206 Partial Content, 1MB segments)
+// @route   GET /api/media-profile/posts/:postId/stream
+// @access  Public
+exports.streamMediaPost = async (req, res) => {
+  try {
+    const post = await MediaPost.findById(req.params.postId).select('mediaUrl mediaType status').lean();
+    if (!post || !post.mediaUrl || post.status === 'archived') {
+      return res.status(404).json({ success: false, message: 'Media not found' });
+    }
+    if (post.mediaType !== 'video') {
+      return res.redirect(post.mediaUrl);
+    }
+    await streamRemoteVideoChunk(req, res, post.mediaUrl);
+  } catch (error) {
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, message: error.message });
+    }
   }
 };

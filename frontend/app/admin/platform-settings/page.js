@@ -46,6 +46,14 @@ export default function PlatformSettings() {
   const [settings, setSettings] = useState({ ...DEFAULT_VENUE, ...DEFAULT_SVC });
   const [venue, setVenue] = useState(DEFAULT_VENUE);
   const [venueCostSlabs, setVenueCostSlabs] = useState(DEFAULT_VENUE_COST_SLABS);
+  const [multiplierRule, setMultiplierRule] = useState({
+    enabled: false,
+    thresholdAmount: 100000,
+    stepAmount: 1000,
+    feePerStep: 50,
+    multiplier: 1,
+    maxCap: ''
+  });
   const [svc, setSvc] = useState(DEFAULT_SVC);
   const [gstSignatureFile, setGstSignatureFile] = useState(null);
   const [platformSignatureFile, setPlatformSignatureFile] = useState(null);
@@ -83,6 +91,16 @@ export default function PlatformSettings() {
         } else {
           setVenueCostSlabs(DEFAULT_VENUE_COST_SLABS);
         }
+        if (data.settings.venueCustomMultiplierRule) {
+          setMultiplierRule({
+            enabled: Boolean(data.settings.venueCustomMultiplierRule.enabled),
+            thresholdAmount: data.settings.venueCustomMultiplierRule.thresholdAmount ?? 100000,
+            stepAmount: data.settings.venueCustomMultiplierRule.stepAmount ?? 1000,
+            feePerStep: data.settings.venueCustomMultiplierRule.feePerStep ?? 50,
+            multiplier: data.settings.venueCustomMultiplierRule.multiplier ?? 1,
+            maxCap: data.settings.venueCustomMultiplierRule.maxCap ?? ''
+          });
+        }
         setSvc({
           serviceCGST: data.settings.serviceCGST ?? 9,
           serviceSGST: data.settings.serviceSGST ?? 9,
@@ -108,14 +126,53 @@ export default function PlatformSettings() {
     });
   };
 
+  const addCustomSlab = () => {
+    setVenueCostSlabs(prev => {
+      const last = prev[prev.length - 1];
+      const nextMin = last && last.maxCost ? Number(last.maxCost) + 1 : 1000;
+      return [
+        ...prev,
+        {
+          label: `Custom Slab (₹${nextMin.toLocaleString('en-IN')}+)`,
+          minCost: nextMin,
+          maxCost: nextMin + 100000,
+          feeType: 'percentage',
+          feeValue: 5,
+          cgst: 9,
+          sgst: 9
+        }
+      ];
+    });
+  };
+
+  const removeSlab = (index) => {
+    if (venueCostSlabs.length <= 1) {
+      toast.error('At least one slab is required');
+      return;
+    }
+    setVenueCostSlabs(prev => prev.filter((_, i) => i !== index));
+  };
+
   const handleSave = async () => {
     setSaving(true);
     try {
       const formData = new FormData();
       // Venue fields
       Object.entries(venue).forEach(([k, v]) => formData.append(k, v));
-      // Venue cost slabs array
-      formData.append('venueCostSlabs', JSON.stringify(venueCostSlabs));
+      // Venue cost slabs array & custom multiplier rule
+      formData.append('venueCostSlabs', JSON.stringify(venueCostSlabs.map(s => ({
+        ...s,
+        minCost: Number(s.minCost) || 0,
+        maxCost: s.maxCost !== null && s.maxCost !== undefined && s.maxCost !== '' && Number(s.maxCost) > 0 ? Number(s.maxCost) : null
+      }))));
+      formData.append('venueCustomMultiplierRule', JSON.stringify({
+        enabled: Boolean(multiplierRule.enabled),
+        thresholdAmount: Number(multiplierRule.thresholdAmount) || 100000,
+        stepAmount: Math.max(1, Number(multiplierRule.stepAmount) || 1000),
+        feePerStep: Number(multiplierRule.feePerStep) || 0,
+        multiplier: Number(multiplierRule.multiplier) || 1,
+        maxCap: multiplierRule.maxCap !== '' && multiplierRule.maxCap !== null && Number(multiplierRule.maxCap) > 0 ? Number(multiplierRule.maxCap) : null
+      }));
 
       // Service fields
       formData.append('serviceCGST', svc.serviceCGST);
@@ -173,10 +230,11 @@ export default function PlatformSettings() {
     const cgst = amt * (venue.venueCGST || 0) / 100;
     const sgst = amt * (venue.venueSGST || 0) / 100;
 
-    // Find matching slab
-    const matchingSlab = venueCostSlabs.find(slab => {
+    // Find matching slab (sorted by minCost)
+    const sortedSlabs = [...venueCostSlabs].sort((a, b) => Number(a.minCost || 0) - Number(b.minCost || 0));
+    const matchingSlab = sortedSlabs.find(slab => {
       const min = Number(slab.minCost || 0);
-      const max = slab.maxCost !== null && slab.maxCost !== undefined && slab.maxCost > 0 ? Number(slab.maxCost) : Infinity;
+      const max = slab.maxCost !== null && slab.maxCost !== undefined && slab.maxCost !== '' && Number(slab.maxCost) > 0 ? Number(slab.maxCost) : Infinity;
       return amt >= min && amt <= max;
     }) || {
       feeType: venue.platformFeeType,
@@ -186,9 +244,19 @@ export default function PlatformSettings() {
       label: 'Default Global'
     };
 
-    const pFee = matchingSlab.feeType === 'fixed'
+    const basePFee = matchingSlab.feeType === 'fixed'
       ? (matchingSlab.feeValue || 0)
       : amt * (matchingSlab.feeValue || 0) / 100;
+    let extraPFee = 0;
+    if (multiplierRule.enabled && amt > Number(multiplierRule.thresholdAmount || 0) && Number(multiplierRule.stepAmount || 0) > 0) {
+      const excess = amt - Number(multiplierRule.thresholdAmount || 0);
+      const steps = Math.ceil(excess / Number(multiplierRule.stepAmount || 1000));
+      extraPFee = steps * Number(multiplierRule.feePerStep || 0) * Number(multiplierRule.multiplier || 1);
+      if (multiplierRule.maxCap && Number(multiplierRule.maxCap) > 0) {
+        extraPFee = Math.min(extraPFee, Number(multiplierRule.maxCap));
+      }
+    }
+    const pFee = basePFee + extraPFee;
     const pCgst = pFee * (matchingSlab.cgst || 0) / 100;
     const pSgst = pFee * (matchingSlab.sgst || 0) / 100;
 
@@ -271,38 +339,71 @@ export default function PlatformSettings() {
                       Platform Fee — Category-wise / Cost-slab System
                     </h3>
                     <p className="text-xs text-gray-500 mt-1">
-                      Venue की booking cost के हिसाब से Platform Fee, CGST % और SGST % सेट करें।
+                      Custom range (e.g. ₹1,000 – ₹10,00,000), Fee Type, CGST/SGST aur naye slabs add/edit karein.
                     </p>
                   </div>
-                  <span className="px-3 py-1 bg-primary-100 text-primary-800 text-xs font-bold rounded-full">
-                    6 Slabs Active
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="px-3 py-1 bg-primary-100 text-primary-800 text-xs font-bold rounded-full">
+                      {venueCostSlabs.length} Slabs Active
+                    </span>
+                    <button
+                      type="button"
+                      onClick={addCustomSlab}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-primary-600 hover:bg-primary-700 text-white text-xs font-bold rounded-xl shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Custom Slab
+                    </button>
+                  </div>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-gray-50 text-gray-700 font-bold uppercase text-[11px] border-b">
-                        <th className="py-3 px-3">Venue Cost (₹)</th>
-                        <th className="py-3 px-3 text-center">Fee Type</th>
-                        <th className="py-3 px-3 text-center">Platform Fee</th>
-                        <th className="py-3 px-3 text-center">CGST %</th>
-                        <th className="py-3 px-3 text-center">SGST %</th>
+                        <th className="py-3 px-2">#</th>
+                        <th className="py-3 px-2">Label</th>
+                        <th className="py-3 px-2">Min Cost (₹)</th>
+                        <th className="py-3 px-2">Max Cost (₹)</th>
+                        <th className="py-3 px-2 text-center">Fee Type</th>
+                        <th className="py-3 px-2 text-center">Platform Fee</th>
+                        <th className="py-3 px-2 text-center">CGST %</th>
+                        <th className="py-3 px-2 text-center">SGST %</th>
+                        <th className="py-3 px-2 text-center">Del</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
                       {venueCostSlabs.map((slab, i) => (
                         <tr key={i} className="hover:bg-gray-50/80 transition-colors">
-                          <td className="py-3 px-3 font-semibold text-gray-900 whitespace-nowrap">
-                            <div className="flex items-center gap-1.5">
-                              <span className="w-2 h-2 rounded-full bg-primary-500"></span>
-                              <span className="text-sm font-bold">{slab.label}</span>
-                            </div>
-                            <span className="text-[10px] text-gray-400 block ml-3.5">
-                              {slab.maxCost ? `₹${slab.minCost.toLocaleString()} to ₹${slab.maxCost.toLocaleString()}` : `₹${slab.minCost.toLocaleString()}+`}
-                            </span>
+                          <td className="py-2.5 px-2 font-bold text-gray-500">{i + 1}</td>
+                          <td className="py-2.5 px-2">
+                            <input
+                              type="text"
+                              value={slab.label || ''}
+                              onChange={e => updateSlab(i, 'label', e.target.value)}
+                              className="w-36 px-2 py-1.5 text-xs font-semibold border border-gray-200 rounded-lg focus:border-primary-500 outline-none"
+                              placeholder="Slab label"
+                            />
                           </td>
-                          <td className="py-3 px-2 text-center">
+                          <td className="py-2.5 px-2">
+                            <input
+                              type="number"
+                              min="0"
+                              value={slab.minCost ?? 0}
+                              onChange={e => updateSlab(i, 'minCost', parseFloat(e.target.value) || 0)}
+                              className="w-24 px-2 py-1.5 text-xs font-bold border border-gray-200 rounded-lg focus:border-primary-500 outline-none"
+                            />
+                          </td>
+                          <td className="py-2.5 px-2">
+                            <input
+                              type="number"
+                              min="0"
+                              placeholder="No Limit"
+                              value={slab.maxCost ?? ''}
+                              onChange={e => updateSlab(i, 'maxCost', e.target.value === '' ? null : (parseFloat(e.target.value) || 0))}
+                              className="w-24 px-2 py-1.5 text-xs font-bold border border-gray-200 rounded-lg focus:border-primary-500 outline-none"
+                            />
+                          </td>
+                          <td className="py-2.5 px-2 text-center">
                             <select
                               value={slab.feeType}
                               onChange={e => updateSlab(i, 'feeType', e.target.value)}
@@ -312,8 +413,8 @@ export default function PlatformSettings() {
                               <option value="fixed">₹ Fixed</option>
                             </select>
                           </td>
-                          <td className="py-3 px-2 text-center">
-                            <div className="relative inline-block w-24">
+                          <td className="py-2.5 px-2 text-center">
+                            <div className="relative inline-block w-20">
                               <input
                                 type="number"
                                 min="0"
@@ -322,12 +423,12 @@ export default function PlatformSettings() {
                                 onChange={e => updateSlab(i, 'feeValue', parseFloat(e.target.value) || 0)}
                                 className="w-full px-2 py-1.5 text-center font-bold text-xs border-2 border-gray-200 rounded-lg focus:border-primary-500 outline-none"
                               />
-                              <span className="absolute right-2 top-2 text-[10px] font-bold text-gray-400 pointer-events-none">
+                              <span className="absolute right-1.5 top-2 text-[10px] font-bold text-gray-400 pointer-events-none">
                                 {slab.feeType === 'fixed' ? '₹' : '%'}
                               </span>
                             </div>
                           </td>
-                          <td className="py-3 px-2 text-center">
+                          <td className="py-2.5 px-2 text-center">
                             <input
                               type="number"
                               min="0"
@@ -335,10 +436,10 @@ export default function PlatformSettings() {
                               step="0.1"
                               value={slab.cgst}
                               onChange={e => updateSlab(i, 'cgst', parseFloat(e.target.value) || 0)}
-                              className="w-16 px-2 py-1.5 text-center font-bold text-xs border-2 border-gray-200 rounded-lg focus:border-primary-500 outline-none"
+                              className="w-14 px-2 py-1.5 text-center font-bold text-xs border-2 border-gray-200 rounded-lg focus:border-primary-500 outline-none"
                             />
                           </td>
-                          <td className="py-3 px-2 text-center">
+                          <td className="py-2.5 px-2 text-center">
                             <input
                               type="number"
                               min="0"
@@ -346,13 +447,103 @@ export default function PlatformSettings() {
                               step="0.1"
                               value={slab.sgst}
                               onChange={e => updateSlab(i, 'sgst', parseFloat(e.target.value) || 0)}
-                              className="w-16 px-2 py-1.5 text-center font-bold text-xs border-2 border-gray-200 rounded-lg focus:border-primary-500 outline-none"
+                              className="w-14 px-2 py-1.5 text-center font-bold text-xs border-2 border-gray-200 rounded-lg focus:border-primary-500 outline-none"
                             />
+                          </td>
+                          <td className="py-2.5 px-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => removeSlab(i)}
+                              className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                              title="Delete Slab"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
+                </div>
+
+                {/* Custom Multiplier Rule above threshold */}
+                <div className="mt-5 p-4 bg-amber-50/70 border border-amber-200 rounded-xl space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold text-amber-900">
+                        Custom Multiplier Rule (Threshold ke upar har step par extra fee)
+                      </h4>
+                      <p className="text-[11px] text-amber-700">
+                        Jaise ₹1,00,000 ya ₹10,00,000 ke baad har ₹{Number(multiplierRule.stepAmount || 1000).toLocaleString('en-IN')} par extra ₹{(Number(multiplierRule.feePerStep || 0) * Number(multiplierRule.multiplier || 1)).toLocaleString('en-IN')} add ho.
+                      </p>
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-amber-950 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={multiplierRule.enabled}
+                        onChange={e => setMultiplierRule(p => ({ ...p, enabled: e.target.checked }))}
+                        className="rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                      />
+                      <span>Enable Multiplier Rule</span>
+                    </label>
+                  </div>
+
+                  {multiplierRule.enabled && (
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 border-t border-amber-200/80 text-xs">
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-800 mb-1">Threshold (₹)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={multiplierRule.thresholdAmount}
+                          onChange={e => setMultiplierRule(p => ({ ...p, thresholdAmount: Number(e.target.value) || 0 }))}
+                          className="w-full px-2.5 py-1.5 border border-amber-300 rounded-lg font-bold bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-800 mb-1">Every Step (₹)</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={multiplierRule.stepAmount}
+                          onChange={e => setMultiplierRule(p => ({ ...p, stepAmount: Math.max(1, Number(e.target.value) || 1) }))}
+                          className="w-full px-2.5 py-1.5 border border-amber-300 rounded-lg font-bold bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-800 mb-1">Fee / Step (₹)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={multiplierRule.feePerStep}
+                          onChange={e => setMultiplierRule(p => ({ ...p, feePerStep: Number(e.target.value) || 0 }))}
+                          className="w-full px-2.5 py-1.5 border border-amber-300 rounded-lg font-bold bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-800 mb-1">Multiplier (x)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.1"
+                          value={multiplierRule.multiplier}
+                          onChange={e => setMultiplierRule(p => ({ ...p, multiplier: Number(e.target.value) || 0 }))}
+                          className="w-full px-2.5 py-1.5 border border-amber-300 rounded-lg font-bold bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-800 mb-1">Max Extra Cap (₹)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="No Cap"
+                          value={multiplierRule.maxCap}
+                          onChange={e => setMultiplierRule(p => ({ ...p, maxCap: e.target.value }))}
+                          className="w-full px-2.5 py-1.5 border border-amber-300 rounded-lg font-bold bg-white"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start gap-2">

@@ -10,6 +10,7 @@ import {
   FileText, Printer, ArrowRight, CreditCard, Check, AlertTriangle, Edit, History, X
 } from 'lucide-react';
 import OwnerLayout from '@/components/owner/OwnerLayout';
+import { downloadCsv } from '@/lib/csvExport';
 import toast from 'react-hot-toast';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
@@ -26,8 +27,22 @@ export default function OwnerOfflineBookingsPage() {
   const [search, setSearch] = useState('');
   const [selectedVenue, setSelectedVenue] = useState('');
   const [bookingStatusFilter, setBookingStatusFilter] = useState('all');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const st = new URLSearchParams(window.location.search).get('status');
+      if (st) setBookingStatusFilter(st);
+    }
+  }, []);
   const [paymentStatusFilter, setPaymentStatusFilter] = useState('all');
   const [paymentModeFilter, setPaymentModeFilter] = useState('all');
+  const [eventTypeFilter, setEventTypeFilter] = useState('all');
+  const [eventSlotFilter, setEventSlotFilter] = useState('all');
+  const [minAmount, setMinAmount] = useState('');
+  const [maxAmount, setMaxAmount] = useState('');
+  const [balanceOnly, setBalanceOnly] = useState(false);
+  const [sortBy, setSortBy] = useState('event_desc');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [dateFilter, setDateFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -103,7 +118,15 @@ export default function OwnerOfflineBookingsPage() {
     if (token) {
       fetchBookings(1);
     }
-  }, [selectedVenue, bookingStatusFilter, paymentStatusFilter, paymentModeFilter, dateFilter, startDate, endDate]);
+  }, [selectedVenue, bookingStatusFilter, paymentStatusFilter, paymentModeFilter, eventTypeFilter, eventSlotFilter, minAmount, maxAmount, balanceOnly, sortBy, dateFilter, startDate, endDate]);
+
+  useEffect(() => {
+    if (!token) return;
+    const t = setTimeout(() => {
+      fetchBookings(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
   const fetchVenues = async () => {
     try {
@@ -146,6 +169,12 @@ export default function OwnerOfflineBookingsPage() {
       if (bookingStatusFilter !== 'all') params.append('bookingStatus', bookingStatusFilter);
       if (paymentStatusFilter !== 'all') params.append('paymentStatus', paymentStatusFilter);
       if (paymentModeFilter !== 'all') params.append('paymentMode', paymentModeFilter);
+      if (eventTypeFilter !== 'all') params.append('eventType', eventTypeFilter);
+      if (eventSlotFilter !== 'all') params.append('eventSlot', eventSlotFilter);
+      if (minAmount) params.append('minAmount', minAmount);
+      if (maxAmount) params.append('maxAmount', maxAmount);
+      if (balanceOnly) params.append('balanceOnly', 'true');
+      if (sortBy) params.append('sortBy', sortBy);
 
       if (dateFilter !== 'all' && dateFilter !== 'custom') {
         params.append('dateFilter', dateFilter);
@@ -728,6 +757,7 @@ export default function OwnerOfflineBookingsPage() {
               { id: 'today', label: 'Today' },
               { id: 'this_week', label: 'This Week' },
               { id: 'this_month', label: 'This Month' },
+              { id: 'this_year', label: 'This Year' },
               { id: 'upcoming', label: 'Upcoming Events' },
               { id: 'past', label: 'Past Events' },
               { id: 'custom', label: 'Custom Range' }
@@ -745,8 +775,71 @@ export default function OwnerOfflineBookingsPage() {
               </button>
             ))}
 
+            <div className="ml-auto flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedFilters(p => !p)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                  showAdvancedFilters
+                    ? 'bg-primary-50 text-primary-700 border-primary-300'
+                    : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                }`}
+              >
+                <Filter className="w-3.5 h-3.5" />
+                <span>Advanced Filters</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setSelectedVenue('');
+                  setBookingStatusFilter('all');
+                  setPaymentStatusFilter('all');
+                  setPaymentModeFilter('all');
+                  setEventTypeFilter('all');
+                  setEventSlotFilter('all');
+                  setMinAmount('');
+                  setMaxAmount('');
+                  setBalanceOnly(false);
+                  setSortBy('event_desc');
+                  setDateFilter('all');
+                  setStartDate('');
+                  setEndDate('');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsv(
+                    `owner-offline-bookings-${new Date().toISOString().split('T')[0]}.csv`,
+                    ['Sr. No.', 'Booking ID', 'Customer', 'Phone', 'Venue', 'Hall', 'Event Date', 'Total (INR)', 'Paid (INR)', 'Balance (INR)', 'Payment Status', 'Booking Status'],
+                    bookings.map((b, i) => [
+                      (pagination.page - 1) * pagination.limit + i + 1,
+                      b.bookingId,
+                      b.customerName,
+                      b.customerPhone,
+                      b.venueName,
+                      b.hallName || '',
+                      b.eventDate ? new Date(b.eventDate).toLocaleDateString('en-IN') : '',
+                      b.totalAmount || 0,
+                      b.advanceAmount || 0,
+                      b.balanceDue || 0,
+                      b.paymentStatus || '',
+                      b.bookingStatus || ''
+                    ])
+                  );
+                  toast.success('Offline bookings exported to CSV');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+              >
+                <Download className="w-3.5 h-3.5" /> Export CSV
+              </button>
+            </div>
             {dateFilter === 'custom' && (
-              <div className="flex items-center gap-1.5 ml-auto">
+              <div className="flex items-center gap-1.5">
                 <input
                   type="date"
                   value={startDate}
@@ -763,6 +856,91 @@ export default function OwnerOfflineBookingsPage() {
               </div>
             )}
           </div>
+
+          {showAdvancedFilters && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 pt-3 border-t border-gray-100 text-xs">
+              <select
+                value={paymentModeFilter}
+                onChange={e => setPaymentModeFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-xl bg-white font-medium"
+              >
+                <option value="all">All Payment Modes</option>
+                <option value="Cash">Cash</option>
+                <option value="UPI">UPI</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Card">Card</option>
+                <option value="Cheque">Cheque</option>
+              </select>
+
+              <select
+                value={eventTypeFilter}
+                onChange={e => setEventTypeFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-xl bg-white font-medium"
+              >
+                <option value="all">All Event Types</option>
+                <option value="Wedding">Wedding</option>
+                <option value="Reception">Reception</option>
+                <option value="Engagement">Engagement</option>
+                <option value="Birthday">Birthday</option>
+                <option value="Corporate Event">Corporate Event</option>
+                <option value="Conference">Conference</option>
+                <option value="Party">Party</option>
+                <option value="Other">Other</option>
+              </select>
+
+              <select
+                value={eventSlotFilter}
+                onChange={e => setEventSlotFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-xl bg-white font-medium"
+              >
+                <option value="all">All Slots</option>
+                <option value="Full Day">Full Day</option>
+                <option value="Morning">Morning</option>
+                <option value="Evening">Evening</option>
+                <option value="Half Day">Half Day</option>
+                <option value="Hourly">Hourly</option>
+              </select>
+
+              <input
+                type="number"
+                placeholder="Min Amount (₹)"
+                value={minAmount}
+                onChange={e => setMinAmount(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-xl outline-none"
+              />
+
+              <input
+                type="number"
+                placeholder="Max Amount (₹)"
+                value={maxAmount}
+                onChange={e => setMaxAmount(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-xl outline-none"
+              />
+
+              <select
+                value={sortBy}
+                onChange={e => setSortBy(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-xl bg-white font-medium"
+              >
+                <option value="event_desc">Event Date (Newest)</option>
+                <option value="event_asc">Event Date (Oldest)</option>
+                <option value="newest">Created (Newest)</option>
+                <option value="amount_desc">Amount (High → Low)</option>
+                <option value="amount_asc">Amount (Low → High)</option>
+                <option value="balance_desc">Balance Due (High → Low)</option>
+              </select>
+
+              <label className="sm:col-span-2 lg:col-span-6 inline-flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={balanceOnly}
+                  onChange={e => setBalanceOnly(e.target.checked)}
+                  className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                />
+                <span>Only show bookings with Pending Balance Due (&gt; ₹0)</span>
+              </label>
+            </div>
+          )}
         </div>
 
         {/* ── BOOKINGS TABLE ───────────────────────────────────────────────── */}
@@ -771,6 +949,7 @@ export default function OwnerOfflineBookingsPage() {
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-200 text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  <th className="px-4 py-3">Sr. No.</th>
                   <th className="px-4 py-3">Booking ID</th>
                   <th className="px-4 py-3">Customer</th>
                   <th className="px-4 py-3">Venue & Hall</th>
@@ -784,21 +963,21 @@ export default function OwnerOfflineBookingsPage() {
               <tbody className="divide-y divide-gray-100">
                 {loading ? (
                   <tr>
-                    <td colSpan="8" className="px-4 py-12 text-center text-gray-500">
+                    <td colSpan="9" className="px-4 py-12 text-center text-gray-500">
                       <RefreshCw className="w-6 h-6 animate-spin mx-auto text-primary-500 mb-2" />
                       Loading offline bookings...
                     </td>
                   </tr>
                 ) : bookings.length === 0 ? (
                   <tr>
-                    <td colSpan="8" className="px-4 py-12 text-center text-gray-500">
+                    <td colSpan="9" className="px-4 py-12 text-center text-gray-500">
                       <Calendar className="w-10 h-10 mx-auto text-gray-300 mb-3" />
                       <p className="font-semibold text-gray-700">No offline bookings found</p>
                       <p className="text-xs text-gray-400 mt-1">Click "New Offline Booking" above to add walk-in bookings.</p>
                     </td>
                   </tr>
                 ) : (
-                  bookings.map((b) => {
+                  bookings.map((b, bIdx) => {
                     const isOverdue = b.expectedFinalPaymentDate &&
                       new Date(b.expectedFinalPaymentDate) < new Date() &&
                       b.balanceDue > 0 &&
@@ -806,6 +985,7 @@ export default function OwnerOfflineBookingsPage() {
 
                     return (
                       <tr key={b._id} className="hover:bg-gray-50/70 transition-colors">
+                        <td className="px-4 py-3 font-semibold text-gray-500">{(pagination.page - 1) * pagination.limit + bIdx + 1}</td>
                         <td className="px-4 py-3 font-semibold text-gray-900 whitespace-nowrap">
                           <span className="font-mono text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded-md border border-gray-200">
                             {b.bookingId}

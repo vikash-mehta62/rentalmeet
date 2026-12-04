@@ -9,9 +9,19 @@ export default function HeroSection() {
   const [slides, setSlides] = useState([]);
   const [currentSlide, setCurrentSlide] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
     fetchSlides();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
   }, []);
 
   useEffect(() => {
@@ -74,28 +84,32 @@ export default function HeroSection() {
   }
 
   const slide = slides[currentSlide];
+  const resolvedVideo = (isMobile && slide.mobileVideo) ? slide.mobileVideo : slide.video;
+  const resolvedImage = (isMobile && slide.mobileImage) ? slide.mobileImage : (slide.image || '/her-img2.jpg');
 
   return (
     <section className="relative min-h-[calc(100vh-102px)] min-h-[calc(100dvh-102px)] w-full overflow-hidden mt-[102px] flex flex-col justify-center items-center">
       {/* Background Media */}
       <div className="absolute inset-0 bg-gray-950 overflow-hidden">
-        {slide.mediaType === 'video' && slide.video ? (
+        {slide.mediaType === 'video' && resolvedVideo ? (
           <video
-            key={slide.video}
-            src={slide.video}
+            key={resolvedVideo}
+            src={resolvedVideo}
+            poster={resolvedImage !== '/her-img2.jpg' ? resolvedImage : undefined}
             autoPlay
             loop
             muted
             playsInline
-            className="w-full h-full object-cover transition-opacity duration-700"
+            preload="metadata"
+            className="w-full h-full object-cover object-center transition-opacity duration-700"
             style={{ opacity: (slide.imageOpacity !== undefined ? slide.imageOpacity : 100) / 100 }}
           />
         ) : (
           <Image
-            src={slide.image || '/her-img2.jpg'}
+            src={resolvedImage}
             alt={slide.title || 'RentalMeet Venues'}
             fill
-            className="object-cover transition-opacity duration-700"
+            className="object-cover object-center transition-opacity duration-700"
             style={{ opacity: (slide.imageOpacity !== undefined ? slide.imageOpacity : 100) / 100 }}
             priority
           />

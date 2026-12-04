@@ -8,12 +8,16 @@ import 'react-datepicker/dist/react-datepicker.css';
 import VenueDetailsModal from '@/components/venue/VenueDetailsModal';
 import OwnerVenueEditModal from '@/components/venue/OwnerVenueEditModal';
 import {
-  Building2, Plus, Eye, Edit, Search,
+  Building2, Plus, Eye, Edit, Trash2, Search,
   CheckCircle2, Clock, XCircle, AlertCircle, Calendar, IndianRupee, MapPin,
   PowerOff, Power, CalendarX, X, History, ChevronDown, ChevronUp,
   ShieldCheck, Info, Sparkles
 } from 'lucide-react';
 import OwnerLayout from '@/components/owner/OwnerLayout';
+import ListFilterBar from '@/components/common/ListFilterBar';
+import ImageLightboxModal from '@/components/common/ImageLightboxModal';
+import VenueLimitUpgradeModal from '@/components/owner/VenueLimitUpgradeModal';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import { calculateProfileCompletion, isVenueVerified } from '@/lib/venuePricing';
 import toast from 'react-hot-toast';
 
@@ -24,6 +28,9 @@ export default function MyVenues() {
   const [filteredVenues, setFilteredVenues] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [lightboxState, setLightboxState] = useState({ open: false, images: [], index: 0, title: '' });
   const [expandedHistory, setExpandedHistory] = useState({});
   const [selectedVenue, setSelectedVenue] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -31,6 +38,8 @@ export default function MyVenues() {
   // 10-Tab Owner Venue Edit/Register Modal state
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editingVenue, setEditingVenue] = useState(null);
+  const [subStatus, setSubStatus] = useState(null);
+  const [limitModalOpen, setLimitModalOpen] = useState(false);
 
   // Block dates modal state
   const [blockModal, setBlockModal] = useState(null); // venue object
@@ -40,11 +49,39 @@ export default function MyVenues() {
   const [togglingVenueId, setTogglingVenueId] = useState(null);
   const [venueBookedDates, setVenueBookedDates] = useState([]);
 
+  const fetchSubStatus = async () => {
+    if (!token) return null;
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/subscription/my-status`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data?.success) {
+        setSubStatus(data);
+        return data;
+      }
+    } catch {}
+    return null;
+  };
+
   useEffect(() => {
     if (token) {
       fetchVenues();
+      fetchSubStatus();
     }
   }, [token]);
+
+  const handleOpenAddVenue = async () => {
+    const latest = subStatus || (await fetchSubStatus());
+    const maxVenues = latest?.limits?.maxVenues ?? latest?.subscription?.details?.limits?.maxVenues ?? 1;
+    const usedVenues = Math.max(venues.length, latest?.usage?.venuesCount ?? latest?.venuesCount ?? 0);
+    if (maxVenues < 99999 && usedVenues >= maxVenues) {
+      setLimitModalOpen(true);
+      return;
+    }
+    setEditingVenue(null);
+    setEditModalOpen(true);
+  };
 
   useEffect(() => {
     filterVenues();
@@ -93,7 +130,56 @@ export default function MyVenues() {
       result = result.filter(v => v.status === statusFilter);
     }
 
+    if (startDate || endDate) {
+      result = result.filter(v => matchesDateRange(v.createdAt, startDate, endDate));
+    }
+
     setFilteredVenues(result);
+  };
+
+  useEffect(() => {
+    filterVenues();
+  }, [searchTerm, statusFilter, startDate, endDate, venues]);
+
+  const handleDeleteVenue = async (venue) => {
+    if (!confirm(`Are you sure you want to delete "${venue.businessName}"? This action cannot be undone.`)) {
+      return;
+    }
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/owner/venues/${venue._id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || 'Venue deleted successfully');
+        fetchVenues();
+        fetchSubStatus();
+      } else {
+        toast.error(data.message || 'Failed to delete venue');
+      }
+    } catch {
+      toast.error('Error deleting venue');
+    }
+  };
+
+  const handleExportCsv = () => {
+    downloadCsv(
+      `owner-venues-${new Date().toISOString().split('T')[0]}.csv`,
+      ['Sr. No.', 'SKU', 'Business Name', 'Venue Type', 'City', 'Status', 'Total Bookings', 'Total Earnings (INR)', 'Created At'],
+      filteredVenues.map((v, idx) => [
+        idx + 1,
+        v.sku || v._id,
+        v.businessName,
+        Array.isArray(v.venueType) ? v.venueType.join('; ') : v.venueType || '',
+        v.location?.city || '',
+        v.status || '',
+        v.totalBookings || 0,
+        v.totalEarnings || 0,
+        v.createdAt ? new Date(v.createdAt).toLocaleDateString('en-IN') : ''
+      ])
+    );
+    toast.success('Venues exported to CSV');
   };
 
 
@@ -304,33 +390,61 @@ export default function MyVenues() {
         </button>
       </div>
 
-      {/* Search Bar */}
-      <div className="bg-white rounded-xl shadow-soft border border-gray-100 p-4 mb-6">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search by name or city..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent outline-none"
-          />
-        </div>
-      </div>
+      {/* Search, Date & Export Bar */}
+      <ListFilterBar
+        search={searchTerm}
+        onSearchChange={setSearchTerm}
+        searchPlaceholder="Search by venue name, SKU, or city..."
+        filters={[
+          {
+            key: 'status',
+            label: 'Status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { value: 'all', label: 'All Statuses' },
+              { value: 'approved', label: 'Approved' },
+              { value: 'pending', label: 'Pending' },
+              { value: 'resubmitted', label: 'Resubmitted' },
+              { value: 'rejected', label: 'Rejected' }
+            ]
+          }
+        ]}
+        startDate={startDate}
+        endDate={endDate}
+        onStartDateChange={setStartDate}
+        onEndDateChange={setEndDate}
+        onReset={() => {
+          setSearchTerm('');
+          setStatusFilter('all');
+          setStartDate('');
+          setEndDate('');
+        }}
+        onExportCsv={handleExportCsv}
+        totalCount={filteredVenues.length}
+        className="mb-6"
+      />
 
       {/* Add Venue Button */}
-      <div className="mb-6">
+      <div className="mb-6 flex flex-wrap items-center gap-3">
         <button
           type="button"
-          onClick={() => {
-            setEditingVenue(null);
-            setEditModalOpen(true);
-          }}
+          onClick={handleOpenAddVenue}
           className="btn-primary inline-flex items-center gap-2 cursor-pointer shadow-md"
         >
           <Plus className="w-5 h-5" />
           Add New Venue
         </button>
+        {subStatus && (
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-gray-200 text-xs font-semibold text-gray-700">
+            <Sparkles className="w-3.5 h-3.5 text-primary-500" />
+            Plan: <strong>{subStatus.planName || subStatus.subscription?.details?.name || 'Free Forever'}</strong>
+            {' '}·{' '}
+            <span>
+              {Math.max(venues.length, subStatus.usage?.venuesCount ?? 0)} / {(subStatus.limits?.maxVenues ?? 1) >= 99999 ? 'Unlimited' : (subStatus.limits?.maxVenues ?? 1)} Venues
+            </span>
+          </span>
+        )}
       </div>
 
       {/* Venues List */}
@@ -345,10 +459,7 @@ export default function MyVenues() {
           </p>
           <button
             type="button"
-            onClick={() => {
-              setEditingVenue(null);
-              setEditModalOpen(true);
-            }}
+            onClick={handleOpenAddVenue}
             className="btn-primary inline-flex items-center gap-2 cursor-pointer shadow-md"
           >
             <Plus className="w-5 h-5" />
@@ -363,19 +474,50 @@ export default function MyVenues() {
 
             return (
             <div key={venue._id} className="bg-white rounded-xl shadow-soft border border-gray-100 overflow-hidden hover:shadow-md transition-shadow">
-              {/* Venue Image */}
-              <div className="relative h-48 bg-gray-200">
+              {/* Venue Image + Edit/Delete Action Bar */}
+              <div className="relative h-48 bg-gray-200 group">
                 {venue.images?.[0]?.url ? (
                   <img
                     src={venue.images[0].url}
                     alt={venue.businessName}
-                    className={`w-full h-full object-cover ${venue.isActive === false ? 'opacity-50 grayscale' : ''}`}
+                    onClick={() =>
+                      setLightboxState({
+                        open: true,
+                        images: (venue.images || []).map((img, i) => ({ url: img.url, caption: `${venue.businessName} (${i + 1})` })),
+                        index: 0,
+                        title: venue.businessName
+                      })
+                    }
+                    className={`w-full h-full object-cover cursor-pointer transition-transform duration-300 group-hover:scale-105 ${venue.isActive === false ? 'opacity-50 grayscale' : ''}`}
+                    title="Click to preview images"
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center">
                     <Building2 className="w-16 h-16 text-gray-400" />
                   </div>
                 )}
+                {/* Quick Edit & Delete buttons with icon + text right on first image */}
+                <div className="absolute bottom-3 right-3 z-10 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingVenue(venue);
+                      setEditModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/95 hover:bg-primary-600 text-gray-800 hover:text-white text-xs font-bold shadow-md transition-colors cursor-pointer"
+                  >
+                    <Edit className="w-3.5 h-3.5" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteVenue(venue)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/95 hover:bg-red-600 text-red-600 hover:text-white text-xs font-bold shadow-md transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </div>
                 {/* Top-Left: Verified / Info Badge */}
                 <div className="absolute top-3 left-3 flex items-center gap-1.5 z-10">
                   {verified ? (
@@ -469,11 +611,11 @@ export default function MyVenues() {
                   </span>
                 </div>
 
-                {/* Actions (Delete button removed - View and Update side by side) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {/* Actions: View, Edit, Delete */}
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     onClick={() => openModal(venue)}
-                    className="w-full h-10 px-3 bg-blue-50 hover:bg-blue-100 text-blue-600 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-900/60 rounded-xl font-semibold transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm border border-blue-100 shadow-sm cursor-pointer"
+                    className="w-full h-10 px-2.5 bg-blue-50 hover:bg-blue-100 text-blue-600 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-900/60 rounded-xl font-semibold transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm border border-blue-100 shadow-sm cursor-pointer"
                   >
                     <Eye className="w-4 h-4" />
                     <span>View</span>
@@ -485,10 +627,19 @@ export default function MyVenues() {
                       setEditingVenue(venue);
                       setEditModalOpen(true);
                     }}
-                    className="w-full h-10 px-3 bg-primary-50 hover:bg-primary-100 text-primary-700 dark:bg-primary-950/40 dark:text-primary-300 dark:border-primary-800 rounded-xl font-bold transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm border border-primary-200 shadow-xs cursor-pointer"
+                    className="w-full h-10 px-2.5 bg-primary-50 hover:bg-primary-100 text-primary-700 dark:bg-primary-950/40 dark:text-primary-300 dark:border-primary-800 rounded-xl font-bold transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm border border-primary-200 shadow-xs cursor-pointer"
                   >
                     <Edit className="w-4 h-4" />
-                    <span>Update Details</span>
+                    <span>Edit</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteVenue(venue)}
+                    className="w-full h-10 px-2.5 bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800 rounded-xl font-bold transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm border border-red-200 shadow-xs cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Delete</span>
                   </button>
                 </div>
 
@@ -775,9 +926,30 @@ export default function MyVenues() {
           }}
           onSaveSuccess={() => {
             fetchVenues();
+            fetchSubStatus();
           }}
         />
       )}
+
+      <VenueLimitUpgradeModal
+        isOpen={limitModalOpen}
+        onClose={() => setLimitModalOpen(false)}
+        initialSubStatus={subStatus}
+        onUpgraded={async () => {
+          await fetchSubStatus();
+          setLimitModalOpen(false);
+          setEditingVenue(null);
+          setEditModalOpen(true);
+        }}
+      />
+
+      <ImageLightboxModal
+        isOpen={lightboxState.open}
+        images={lightboxState.images}
+        initialIndex={lightboxState.index}
+        title={lightboxState.title}
+        onClose={() => setLightboxState({ open: false, images: [], index: 0, title: '' })}
+      />
     </OwnerLayout>
   );
 }

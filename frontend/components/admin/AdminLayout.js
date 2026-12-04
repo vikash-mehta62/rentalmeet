@@ -51,8 +51,8 @@ export default function AdminLayout({ children, title, subtitle }) {
     { name: 'Payments', href: '/admin/payments', icon: IndianRupee, permission: 'payments', section: 'Venues' },
     { name: 'Coupons', href: '/admin/coupons', icon: Tag, permission: 'coupons', section: 'Venues' },
     { name: 'Quotations', href: '/admin/quotation-downloads', icon: FileText, permission: 'quotations', section: 'Venues' },
-    { name: 'Subscriptions', href: '/admin/subscriptions', icon: Crown, permission: 'venues', section: 'Venues' },
-    { name: 'Media Posts', href: '/admin/media-posts', icon: Camera, permission: 'venues', section: 'Venues' },
+    { name: 'Subscriptions', href: '/admin/subscriptions', icon: Crown, permission: 'subscriptions', section: 'Venues' },
+    { name: 'Media Posts', href: '/admin/media-posts', icon: Camera, permission: 'mediaPosts', section: 'Venues' },
 
     { name: 'Vendor Services', href: '/admin/vendor-services', icon: Package, permission: 'vendorServices', section: 'Vendors' },
     { name: '+ Add Service', href: '/admin/vendor-services/add', icon: PlusCircle, permission: 'addVendorService', section: 'Vendors' },

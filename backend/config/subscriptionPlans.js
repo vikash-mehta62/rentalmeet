@@ -22,6 +22,7 @@ const SUBSCRIPTION_PLANS = {
       videosPerVenue: 3,
       monthlyOnlineBookings: 3,
       monthlyOfflineBookings: 3,
+      pushNotifications: false,
       crm: 'Basic',
       dashboard: 'Basic',
       searchVisibility: 'Standard'
@@ -63,6 +64,7 @@ const SUBSCRIPTION_PLANS = {
       videosPerVenue: 10,
       monthlyOnlineBookings: Infinity,
       monthlyOfflineBookings: Infinity,
+      pushNotifications: true,
       crm: 'Advanced',
       dashboard: 'Advanced',
       searchVisibility: 'Priority'
@@ -107,6 +109,7 @@ const SUBSCRIPTION_PLANS = {
       videosPerVenue: 30,
       monthlyOnlineBookings: Infinity,
       monthlyOfflineBookings: Infinity,
+      pushNotifications: true,
       crm: 'Advanced',
       dashboard: 'Advanced',
       searchVisibility: 'Priority'
@@ -151,6 +154,7 @@ const SUBSCRIPTION_PLANS = {
       videosPerVenue: 30,
       monthlyOnlineBookings: Infinity,
       monthlyOfflineBookings: Infinity,
+      pushNotifications: true,
       crm: 'Advanced',
       dashboard: 'Advanced',
       searchVisibility: 'Priority'

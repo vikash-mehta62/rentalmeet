@@ -14,13 +14,17 @@ const subscriptionSchema = new mongoose.Schema({
   },
   plan: {
     type: String,
-    enum: ['starter', 'pro', 'business'],
+    enum: ['starter', 'pro', 'business', 'custom'],
     default: 'starter',
     required: true
   },
+  customVenuesCount: {
+    type: Number,
+    default: null
+  },
   billingCycle: {
     type: String,
-    enum: ['free', 'monthly', 'annual'],
+    enum: ['free', 'monthly', 'annual', 'custom'],
     default: 'free'
   },
   amount: {
@@ -60,9 +64,50 @@ const subscriptionSchema = new mongoose.Schema({
     enum: ['pending', 'paid', 'failed', 'free'],
     default: 'free'
   },
+  source: {
+    type: String,
+    enum: ['razorpay', 'admin', 'free'],
+    default: 'razorpay'
+  },
+  assignedByAdmin: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  },
+  adminNote: {
+    type: String,
+    default: ''
+  },
+  cancelReason: {
+    type: String,
+    default: ''
+  },
+  cancelledAt: {
+    type: Date,
+    default: null
+  },
+  cancelledByAdmin: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  },
   autoRenew: {
     type: Boolean,
     default: false
+  },
+  razorpaySubscriptionId: {
+    type: String,
+    index: true,
+    default: null
+  },
+  razorpayPlanId: {
+    type: String,
+    default: null
+  },
+  autopayStatus: {
+    type: String,
+    enum: ['none', 'created', 'authenticated', 'active', 'halted', 'cancelled', 'completed'],
+    default: 'none'
   },
   notificationSent7Days: {
     type: Boolean,
@@ -78,5 +123,14 @@ const subscriptionSchema = new mongoose.Schema({
 
 subscriptionSchema.index({ owner: 1, status: 1 });
 subscriptionSchema.index({ expiryDate: 1 });
+
+const invalidateSubCaches = () => {
+  try {
+    require('../utils/cache').delByPrefix('venues:');
+  } catch {}
+};
+['save', 'findOneAndUpdate', 'updateOne', 'deleteOne', 'findOneAndDelete'].forEach((hook) => {
+  subscriptionSchema.post(hook, invalidateSubCaches);
+});
 
 module.exports = mongoose.model('Subscription', subscriptionSchema);

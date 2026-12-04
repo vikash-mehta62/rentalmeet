@@ -6,7 +6,7 @@ const Coupon = require('../models/Coupon');
 const PlatformSettings = require('../models/PlatformSettings');
 const { getCityCode, getStateCode } = require('../utils/cityCodes');
 const { calculateVenueConfirmationDeadline } = require('../utils/confirmationDeadline');
-const { calculateVenueBookingPrice, calculateVenueOwnerPayout, numberOr, isOnlineBookingOpen, formatTime12Hour } = require('../utils/venuePricing');
+const { calculateVenueBookingPrice, calculateVenueOwnerPayout, numberOr, isOnlineBookingOpen, formatTime12Hour, buildBookingDateSequence, toDateKey } = require('../utils/venuePricing');
 const { normalizeRefundAttempt } = require('../utils/refundHelper');
 const { sendBookingNotifications } = require('../utils/bookingNotificationHelper');
 const { logAudit, logStatusChange, extractClientIp } = require('../utils/auditLogger');
@@ -21,9 +21,10 @@ const generateBookingNumber = async (venue) => {
   
   // Get venue type code (2 letters) from first venue type
   let venueTypeCode = 'VN'; // Default
-  if (venue.venueTypes && venue.venueTypes.length > 0) {
+  const typeIds = venue.venueTypeIds?.length ? venue.venueTypeIds : venue.venueTypes;
+  if (typeIds && typeIds.length > 0) {
     const VenueType = require('../models/VenueType');
-    const venueType = await VenueType.findById(venue.venueTypes[0]);
+    const venueType = await VenueType.findById(typeIds[0]);
     if (venueType && venueType.code) {
       venueTypeCode = venueType.code;
     }
@@ -116,6 +117,7 @@ exports.createBooking = async (req, res) => {
     const { 
       venue, 
       bookingDate, 
+      endDate,
       startTime, 
       endTime, 
       bookingType, 
@@ -230,6 +232,7 @@ exports.createBooking = async (req, res) => {
       venue: venueDetails,
       settings,
       bookingDate,
+      endDate: bookingType === 'fullday' ? endDate : undefined,
       startTime,
       endTime,
       bookingType,
@@ -296,52 +299,51 @@ exports.createBooking = async (req, res) => {
       priceBreakdown: { ...serverPrice, discount: discountAmount, discountAppliesTo }
     });
 
-    // Check if venue is already booked for this date
+    // Check if venue is already booked across any day in the selected date/range
     if (bookingDate) {
-      const targetDate = new Date(bookingDate);
-      
-      const startRange = new Date(targetDate);
-      startRange.setDate(startRange.getDate() - 2);
-      const endRange = new Date(targetDate);
+      const dateSeq = buildBookingDateSequence(bookingDate, bookingType === 'fullday' ? endDate : undefined, bookingType);
+      const requestedKeys = new Set(dateSeq.dateKeys);
+      const targetStart = new Date(bookingDate);
+      const targetEnd = bookingType === 'fullday' && endDate ? new Date(endDate) : new Date(bookingDate);
+
+      const startRange = new Date(targetStart);
+      startRange.setDate(startRange.getDate() - 62);
+      const endRange = new Date(targetEnd);
       endRange.setDate(endRange.getDate() + 2);
-      
+
       const OfflineBooking = require('../models/OfflineBooking');
       const [existingBookings, existingOfflineBookings] = await Promise.all([
         Booking.find({
           venue,
           bookingDate: { $gte: startRange, $lte: endRange },
           status: { $in: ['confirmed', 'pending'] }
-        }),
+        }).select('bookingDate endDate bookingType bookedDateKeys'),
         OfflineBooking.find({
           venue,
-          eventDate: { $gte: startRange, $lte: endRange },
+          eventDate: { $gte: new Date(targetStart.getTime() - 2 * 86400000), $lte: endRange },
           bookingStatus: { $in: ['Confirmed', 'Tentative'] }
-        })
+        }).select('eventDate')
       ]);
-      
-      const isAlreadyBooked = existingBookings.some(b => {
-        const dbDate = new Date(b.bookingDate);
-        const sameUTC = dbDate.getUTCFullYear() === targetDate.getUTCFullYear() &&
-                        dbDate.getUTCMonth() === targetDate.getUTCMonth() &&
-                        dbDate.getUTCDate() === targetDate.getUTCDate();
-        const sameLocal = dbDate.getFullYear() === targetDate.getFullYear() &&
-                          dbDate.getMonth() === targetDate.getMonth() &&
-                          dbDate.getDate() === targetDate.getDate();
-        return sameUTC || sameLocal;
+
+      const isAlreadyBooked = existingBookings.some((b) => {
+        if (Array.isArray(b.bookedDateKeys) && b.bookedDateKeys.length > 0) {
+          return b.bookedDateKeys.some(k => requestedKeys.has(k));
+        }
+        const bSeq = buildBookingDateSequence(b.bookingDate, b.endDate, b.bookingType || 'fullday');
+        return bSeq.dateKeys.some(k => requestedKeys.has(k));
       });
 
-      const isOfflineBooked = existingOfflineBookings.some(b => {
-        const dbDate = new Date(b.eventDate);
-        const sameUTC = dbDate.getUTCFullYear() === targetDate.getUTCFullYear() &&
-                        dbDate.getUTCMonth() === targetDate.getUTCMonth() &&
-                        dbDate.getUTCDate() === targetDate.getUTCDate();
-        const sameLocal = dbDate.getFullYear() === targetDate.getFullYear() &&
-                          dbDate.getMonth() === targetDate.getMonth() &&
-                          dbDate.getDate() === targetDate.getDate();
-        return sameUTC || sameLocal;
+      const isOfflineBooked = existingOfflineBookings.some((b) => {
+        const key = toDateKey(b.eventDate);
+        return key && requestedKeys.has(key);
       });
-      
-      if (isAlreadyBooked || isOfflineBooked) {
+
+      const isBlockedDate = (venueDetails.blockedDates || []).some((b) => {
+        const key = toDateKey(b.date);
+        return key && requestedKeys.has(key);
+      });
+
+      if (isAlreadyBooked || isOfflineBooked || isBlockedDate) {
         // Auto-refund
         try {
           const Razorpay = require('razorpay');
@@ -350,7 +352,7 @@ exports.createBooking = async (req, res) => {
             amount: Math.round(finalAmount * 100),
             speed: 'normal',
             notes: {
-              reason: 'Auto-refund: venue already booked for this date.'
+              reason: 'Auto-refund: venue already booked for selected date(s).'
             }
           });
           console.log(`[AUTO-REFUND] ✅ Refunded ₹${finalAmount} for payment ${paymentDetails.razorpay_payment_id} due to double booking.`);
@@ -360,17 +362,21 @@ exports.createBooking = async (req, res) => {
 
         return res.status(400).json({
           success: false,
-          message: 'This venue was already booked on the selected date. Your payment has been automatically refunded.'
+          message: 'This venue is already booked or blocked for one or more of the selected dates. Your payment has been automatically refunded.'
         });
       }
     }
 
     // Create booking
+    const resolvedDateSeq = buildBookingDateSequence(bookingDate, bookingType === 'fullday' ? endDate : undefined, bookingType);
     const booking = await Booking.create({
       bookingNumber,
       venue,
       customer: req.user.id,
       bookingDate,
+      endDate: bookingType === 'fullday' && endDate ? endDate : bookingDate,
+      daysCount: bookingType === 'fullday' ? resolvedDateSeq.daysCount : 1,
+      bookedDateKeys: resolvedDateSeq.dateKeys,
       startTime,
       endTime,
       bookingType,
@@ -429,6 +435,21 @@ exports.createBooking = async (req, res) => {
           }
         }
       });
+    }
+
+    // Mark PaymentAttempt as paid
+    if (paymentDetails?.razorpay_order_id) {
+      const PaymentAttempt = require('../models/PaymentAttempt');
+      await PaymentAttempt.updateMany(
+        { razorpayOrderId: paymentDetails.razorpay_order_id },
+        {
+          $set: {
+            status: 'paid',
+            razorpayPaymentId: paymentDetails.razorpay_payment_id || '',
+            createdRecordId: String(booking._id)
+          }
+        }
+      ).catch(() => {});
     }
     
     // Populate venue (with owner) and customer details
@@ -728,14 +749,20 @@ exports.updateBookingStatus = async (req, res) => {
         console.error('Failed to create platform GST liability:', err);
       }
 
-      // Trigger Automatic Settlement
-      try {
-        const { settleBooking } = require('../utils/settlementHelper');
-        settleBooking(booking._id, 'venue').catch(err => {
-          console.error(`[SETTLEMENT] Automatic venue settlement hook failed for ${booking.bookingNumber}:`, err);
-        });
-      } catch (settleErr) {
-        console.error(`[SETTLEMENT] Failed to initialize settlement trigger for ${booking.bookingNumber}:`, settleErr);
+      // Credit Owner Wallet on completion (or trigger Razorpay auto-settlement only when explicitly enabled)
+      booking.walletStatus = 'credited';
+      booking.walletCreditedAt = new Date();
+      await booking.save();
+
+      if (process.env.PLATFORM_AUTO_SETTLEMENT_ENABLED === 'true') {
+        try {
+          const { settleBooking } = require('../utils/settlementHelper');
+          settleBooking(booking._id, 'venue').catch(err => {
+            console.error(`[SETTLEMENT] Automatic venue settlement hook failed for ${booking.bookingNumber}:`, err);
+          });
+        } catch (settleErr) {
+          console.error(`[SETTLEMENT] Failed to initialize settlement trigger for ${booking.bookingNumber}:`, settleErr);
+        }
       }
     }
 

@@ -98,6 +98,16 @@ const platformSettingsSchema = new mongoose.Schema({
     cgst:     { type: Number, default: 9 },
     sgst:     { type: Number, default: 9 }
   }],
+
+  // ── Custom High-Value / Threshold Multiplier Rule ───────────────────────
+  venueCustomMultiplierRule: {
+    enabled:         { type: Boolean, default: false },
+    thresholdAmount: { type: Number, default: 100000 },
+    stepAmount:      { type: Number, default: 1000 },
+    feePerStep:      { type: Number, default: 50 },
+    multiplier:      { type: Number, default: 1 },
+    maxCap:          { type: Number, default: null }
+  },
   
   // Legacy fields (kept for backward compatibility)
   gstRate: {

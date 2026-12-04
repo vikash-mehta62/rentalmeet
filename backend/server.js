@@ -38,8 +38,10 @@ app.use(helmet({
       scriptSrc: ["'self'", "'unsafe-inline'"],
       styleSrc: ["'self'", "'unsafe-inline'"],
       imgSrc: ["'self'", 'data:', 'https:'],
+      mediaSrc: ["'self'", 'data:', 'blob:', 'https:'],
     },
   },
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
   // Prevent clickjacking
   frameguard: { action: 'deny' },
   // Force HTTPS in production
@@ -76,7 +78,8 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Range'],
+  exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length'],
 }));
 
 // Gzip / deflate response compression for all JSON & text payloads >= 1KB
@@ -242,54 +245,143 @@ app.get('/api/vendor-services/categories', async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
+const SERVICE_CATEGORY_ALIASES = {
+  'Catering': ['Catering', 'Catering & Food'],
+  'Makeup & Beauty': ['Makeup & Beauty'],
+  'Photography': ['Photography', 'Photography & Video'],
+  'Entertainment': ['Entertainment', 'Entertainment & Music'],
+  'Decor & Floral': ['Decor & Floral', 'Decoration & Flowers'],
+  'Security': ['Security', 'Security & Bouncer', 'Security Services'],
+  'Celebrity': ['Celebrity', 'Celebrity / Artist'],
+  'Logistics & Support': ['Logistics & Support', 'Logistic & Support']
+};
+
 // Public vendor services (no auth required)
+const VENDOR_LIST_SELECT =
+  'title slug category companyName experienceYears specialization city state startingPrice minimumOrderPrice featuredImage images isVerified profileCompletion isBookingStopped stopBookingReason vendor rating reviewCount createdAt';
+
 app.get('/api/vendor-services', async (req, res) => {
   try {
-    const cacheKey = `services:list:${JSON.stringify(req.query)}`;
-    const cached = memoryCache.get(cacheKey);
-    if (cached) {
-      res.set('X-Cache', 'HIT');
-      res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
-      return res.json(cached);
-    }
+    const cacheKey = `services:list:v2:${JSON.stringify(req.query)}`;
+    const { category, city, search, limit = 20, page = 1, maxPrice, ids, grouped, sort = 'recommended' } = req.query;
 
-    const VendorService = require('./models/VendorService');
-    const { category, city, search, limit = 20, page = 1, maxPrice, ids } = req.query;
-    const filter = { status: 'approved', isActive: true };
-    if (ids) {
-      const idList = String(ids).split(',').map(s => s.trim()).filter(Boolean);
-      const validMongoIds = idList.filter(id => id.match(/^[0-9a-fA-F]{24}$/));
-      filter.$or = [
-        { _id: { $in: validMongoIds } },
-        { slug: { $in: idList } }
-      ];
-    }
-    if (category) filter.category = category;
-    if (city) filter.city = { $regex: city, $options: 'i' };
-    if (maxPrice) filter.startingPrice = { $lte: parseInt(maxPrice) };
-    if (search) filter.$or = [
-      { title: { $regex: search, $options: 'i' } },
-      { description: { $regex: search, $options: 'i' } },
-      { tags: { $in: [new RegExp(search, 'i')] } },
-      { companyName: { $regex: search, $options: 'i' } }
-    ];
-    const pageNum = Math.max(1, parseInt(page) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 20));
-    const skip = (pageNum - 1) * limitNum;
-    const [services, total] = await Promise.all([
-      VendorService.find(filter)
-        .select('-bankDetails -ownerDocs -businessDocs')
-        .populate('vendor', 'name companyName vendorCategory city state gstNumber')
-        .sort('-createdAt')
-        .skip(skip)
-        .limit(limitNum)
-        .lean(),
-      VendorService.countDocuments(filter)
-    ]);
-    const payload = { success: true, services, total, page: pageNum, pages: Math.ceil(total / limitNum) };
-    memoryCache.set(cacheKey, payload, 30);
-    res.set('X-Cache', 'MISS');
-    res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    const { data: payload, cacheState } = await memoryCache.getOrSWR(
+      cacheKey,
+      async () => {
+        const VendorService = require('./models/VendorService');
+        const baseFilter = { status: 'approved', isActive: true };
+
+        let sortObj = { isVerified: -1, isBookingStopped: 1, profileCompletion: -1, createdAt: -1 };
+        if (sort === 'price_asc') sortObj = { startingPrice: 1, createdAt: -1 };
+        else if (sort === 'price_desc') sortObj = { startingPrice: -1, createdAt: -1 };
+        else if (sort === 'newest') sortObj = { isVerified: -1, createdAt: -1 };
+
+        const sanitizePublicService = (svc) => {
+          if (!svc) return svc;
+          const computed = typeof svc.profileCompletion === 'number' && typeof svc.isVerified === 'boolean'
+            ? { profileCompletion: svc.profileCompletion, isVerified: svc.isVerified }
+            : (VendorService.calculateProfileCompletion
+                ? VendorService.calculateProfileCompletion(svc)
+                : { profileCompletion: svc.profileCompletion || 0, isVerified: Boolean(svc.isVerified) });
+          const { bankDetails, ownerDocs, businessDocs, faqs, termsAccepted, ...safe } = svc;
+          const hasPhotos = Boolean(safe.featuredImage) || (Array.isArray(safe.images) && safe.images.some(Boolean));
+          const safeCompletion = !hasPhotos ? Math.min(65, Number(computed.profileCompletion || 0)) : computed.profileCompletion;
+          const safeVerified = Boolean(hasPhotos && computed.isVerified);
+          return {
+            ...safe,
+            images: Array.isArray(safe.images) ? safe.images.slice(0, 3) : safe.images,
+            profileCompletion: safeCompletion,
+            isVerified: safeVerified
+          };
+        };
+
+        // Grouped showcase: single DB query bucketed into canonical categories (4 per category + hasMore)
+        if (grouped === 'true') {
+          const allItems = await VendorService.find(baseFilter)
+            .select(VENDOR_LIST_SELECT)
+            .populate('vendor', 'name companyName')
+            .sort(sortObj)
+            .lean();
+
+          const aliasLookup = new Map();
+          Object.entries(SERVICE_CATEGORY_ALIASES).forEach(([catId, aliases]) => {
+            aliases.forEach((a) => aliasLookup.set(a, catId));
+          });
+
+          const buckets = new Map(Object.keys(SERVICE_CATEGORY_ALIASES).map((k) => [k, []]));
+          for (const item of allItems) {
+            const canonical = aliasLookup.get(item.category);
+            if (!canonical) continue;
+            buckets.get(canonical).push(sanitizePublicService(item));
+          }
+
+          const groups = [];
+          for (const [catId, list] of buckets.entries()) {
+            if (list.length === 0) continue;
+            list.sort((a, b) => {
+              if (Boolean(b.isVerified) !== Boolean(a.isVerified)) return b.isVerified ? 1 : -1;
+              if (Boolean(a.isBookingStopped) !== Boolean(b.isBookingStopped)) return a.isBookingStopped ? 1 : -1;
+              return (b.profileCompletion || 0) - (a.profileCompletion || 0);
+            });
+            groups.push({
+              category: catId,
+              services: list.slice(0, 4),
+              hasMore: list.length > 4
+            });
+          }
+
+          return { success: true, grouped: groups };
+        }
+
+        const filter = { ...baseFilter };
+        if (ids) {
+          const idList = String(ids).split(',').map(s => s.trim()).filter(Boolean);
+          const validMongoIds = idList.filter(id => id.match(/^[0-9a-fA-F]{24}$/));
+          filter.$or = [
+            { _id: { $in: validMongoIds } },
+            { slug: { $in: idList } }
+          ];
+        }
+        if (category) {
+          const aliases = SERVICE_CATEGORY_ALIASES[category];
+          filter.category = aliases ? { $in: aliases } : category;
+        }
+        if (city) filter.city = { $regex: city, $options: 'i' };
+        if (maxPrice) filter.startingPrice = { $lte: parseInt(maxPrice) };
+        if (search) filter.$or = [
+          { title: { $regex: search, $options: 'i' } },
+          { description: { $regex: search, $options: 'i' } },
+          { tags: { $in: [new RegExp(search, 'i')] } },
+          { companyName: { $regex: search, $options: 'i' } }
+        ];
+        const pageNum = Math.max(1, parseInt(page) || 1);
+        const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 20));
+        const skip = (pageNum - 1) * limitNum;
+        const [rawServices, total] = await Promise.all([
+          VendorService.find(filter)
+            .select(VENDOR_LIST_SELECT)
+            .populate('vendor', 'name companyName')
+            .sort(sortObj)
+            .skip(skip)
+            .limit(limitNum)
+            .lean(),
+          VendorService.countDocuments(filter)
+        ]);
+        let services = rawServices.map(sanitizePublicService);
+        if (sort === 'recommended') {
+          services.sort((a, b) => {
+            if (Boolean(b.isVerified) !== Boolean(a.isVerified)) return b.isVerified ? 1 : -1;
+            if (Boolean(a.isBookingStopped) !== Boolean(b.isBookingStopped)) return a.isBookingStopped ? 1 : -1;
+            return (b.profileCompletion || 0) - (a.profileCompletion || 0);
+          });
+        }
+        return { success: true, services, total, page: pageNum, pages: Math.ceil(total / limitNum) };
+      },
+      { freshTtl: 30, staleTtl: 120 }
+    );
+
+    res.set('X-Cache', cacheState);
+    res.set('Cache-Control', 'private, no-cache, must-revalidate');
     res.json(payload);
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
@@ -298,22 +390,26 @@ app.get('/api/vendor-services', async (req, res) => {
 app.get('/api/vendor-services/slug/:slug', async (req, res) => {
   try {
     const VendorService = require('./models/VendorService');
-    const service = await VendorService.findOne({ slug: req.params.slug, status: 'approved' })
-      .select('-bankDetails -ownerDocs -businessDocs')
-      .populate('vendor', 'name companyName vendorCategory city state gstNumber');
-    if (!service) return res.status(404).json({ success: false, message: 'Not found' });
-    res.json({ success: true, service });
+    const raw = await VendorService.findOne({ slug: req.params.slug, status: 'approved' })
+      .populate('vendor', 'name companyName vendorCategory city state gstNumber')
+      .lean();
+    if (!raw) return res.status(404).json({ success: false, message: 'Not found' });
+    const computed = VendorService.calculateProfileCompletion ? VendorService.calculateProfileCompletion(raw) : { profileCompletion: raw.profileCompletion || 0, isVerified: Boolean(raw.isVerified) };
+    const { bankDetails, ownerDocs, businessDocs, ...safe } = raw;
+    res.json({ success: true, service: { ...safe, ...computed } });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
 app.get('/api/vendor-services/:id', async (req, res) => {
   try {
     const VendorService = require('./models/VendorService');
-    const service = await VendorService.findOne({ _id: req.params.id, status: 'approved' })
-      .select('-bankDetails -ownerDocs -businessDocs')
-      .populate('vendor', 'name companyName vendorCategory city state gstNumber');
-    if (!service) return res.status(404).json({ success: false, message: 'Not found' });
-    res.json({ success: true, service });
+    const raw = await VendorService.findOne({ _id: req.params.id, status: 'approved' })
+      .populate('vendor', 'name companyName vendorCategory city state gstNumber')
+      .lean();
+    if (!raw) return res.status(404).json({ success: false, message: 'Not found' });
+    const computed = VendorService.calculateProfileCompletion ? VendorService.calculateProfileCompletion(raw) : { profileCompletion: raw.profileCompletion || 0, isVerified: Boolean(raw.isVerified) };
+    const { bankDetails, ownerDocs, businessDocs, ...safe } = raw;
+    res.json({ success: true, service: { ...safe, ...computed } });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
@@ -457,6 +553,20 @@ app.post('/api/service-bookings', async (req, res) => {
       appliedCoupon.usedCount += 1;
       appliedCoupon.usages.push({ discountAmount, usedAt: new Date() });
       await appliedCoupon.save();
+    }
+
+    if (verifiedPaymentDetails?.razorpay_order_id) {
+      const PaymentAttempt = require('./models/PaymentAttempt');
+      await PaymentAttempt.updateMany(
+        { razorpayOrderId: verifiedPaymentDetails.razorpay_order_id },
+        {
+          $set: {
+            status: 'paid',
+            razorpayPaymentId: verifiedPaymentDetails.razorpay_payment_id || '',
+            createdRecordId: String(booking._id)
+          }
+        }
+      ).catch(() => {});
     }
 
     try {
@@ -950,6 +1060,20 @@ const startServer = async () => {
     app.listen(PORT, () => {
       console.log(`🚀 Server running on port ${PORT}`);
       logRazorpayWebhookConfig();
+
+      // Pre-warm public venues & vendor pools quietly so first page load hits cache (<5ms)
+      setTimeout(() => {
+        const http = require('http');
+        const warmUrls = [
+          `http://127.0.0.1:${PORT}/api/venues?limit=24&sort=recommended`,
+          `http://127.0.0.1:${PORT}/api/venues?page=1&limit=16&sort=recommended`,
+          `http://127.0.0.1:${PORT}/api/vendor-services?grouped=true`,
+          `http://127.0.0.1:${PORT}/api/vendor-services?limit=16`
+        ];
+        warmUrls.forEach((u) => {
+          http.get(u, (r) => r.resume()).on('error', () => {});
+        });
+      }, 1500).unref();
     });
   } catch (error) {
     console.error('❌ Server startup failed:', error.message);

@@ -123,6 +123,18 @@ export default function ServiceForm({ serviceId }) {
   const isEdit = !!serviceId;
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState({});
+  const [vendorTermsText, setVendorTermsText] = useState('');
+
+  useEffect(() => {
+    fetch(`${process.env.NEXT_PUBLIC_API_URL}/terms`)
+      .then(r => r.json())
+      .then(d => {
+        if (d?.success && d?.terms?.vendorOnboardingTerms) {
+          setVendorTermsText(d.terms.vendorOnboardingTerms);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Load from localStorage or defaults
   const [formState, setFormState] = useState(() => {
@@ -561,6 +573,10 @@ export default function ServiceForm({ serviceId }) {
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
               <h3 className="text-sm font-bold text-amber-800 mb-3">Terms & Conditions</h3>
               <div className="bg-white border border-amber-200 rounded-lg p-4 h-64 overflow-y-auto text-xs text-gray-700 space-y-3 leading-relaxed">
+                {vendorTermsText ? (
+                  <pre className="whitespace-pre-wrap font-sans text-xs text-gray-700 leading-relaxed">{vendorTermsText}</pre>
+                ) : (
+                  <>
                 <p className="font-bold text-gray-800">RentalMeet Vendor Service Agreement</p>
 
                 <p className="font-semibold text-gray-700">1. Platform Fee & Payouts</p>
@@ -593,6 +609,8 @@ export default function ServiceForm({ serviceId }) {
 
                 <p className="font-semibold text-gray-700">8. Account Termination</p>
                 <p>• RentalMeet reserves the right to suspend or terminate a vendor account in case of policy violations, fraudulent activity, or repeated customer complaints.</p>
+                  </>
+                )}
               </div>
 
               <label className="flex items-start gap-3 cursor-pointer mt-4 pt-4 border-t border-amber-200">

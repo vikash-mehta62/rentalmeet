@@ -3,6 +3,8 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
+import ListFilterBar from '@/components/common/ListFilterBar';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import {
   Building2,
   PlusCircle,
@@ -28,6 +30,8 @@ export default function AmbassadorVenuesPage() {
   const [filterStatus, setFilterStatus] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRejection, setSelectedRejection] = useState(null);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
   const fetchVenues = async () => {
     setLoading(true);
@@ -59,7 +63,8 @@ export default function AmbassadorVenuesPage() {
       v.sku?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       v.owner?.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       v.ownerInfo?.fullName?.toLowerCase().includes(searchTerm.toLowerCase());
-    return matchesStatus && matchesSearch;
+    const matchesDate = matchesDateRange(v.createdAt, startDate, endDate);
+    return matchesStatus && matchesSearch && matchesDate;
   });
 
   // Calculate totals
@@ -161,36 +166,46 @@ export default function AmbassadorVenuesPage() {
         </div>
       </div>
 
-      {/* Filter & Search Bar */}
-      <div className="flex flex-col sm:flex-row gap-4 justify-between items-center bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search venue, city, owner..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500"
-          />
-        </div>
-
-        {/* Status Filters */}
-        <div className="flex gap-1.5 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
-          {['all', 'approved', 'pending', 'rejected'].map((st) => (
-            <button
-              key={st}
-              onClick={() => setFilterStatus(st)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold capitalize transition-all ${
-                filterStatus === st
-                  ? 'bg-primary-500 text-white shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
-              }`}
-            >
-              {st} ({st === 'all' ? venues.length : venues.filter((v) => v.status === st).length})
-            </button>
-          ))}
-        </div>
-      </div>
+      <ListFilterBar
+        search={searchTerm}
+        onSearchChange={setSearchTerm}
+        searchPlaceholder="Search venue, city, owner, SKU..."
+        filters={[
+          {
+            key: 'status',
+            label: 'Status',
+            value: filterStatus,
+            onChange: setFilterStatus,
+            options: [
+              { value: 'all', label: `All (${venues.length})` },
+              { value: 'approved', label: `Approved (${venues.filter((v) => v.status === 'approved').length})` },
+              { value: 'pending', label: `Pending (${venues.filter((v) => v.status === 'pending').length})` },
+              { value: 'rejected', label: `Rejected (${venues.filter((v) => v.status === 'rejected').length})` },
+            ],
+          },
+        ]}
+        startDate={startDate}
+        endDate={endDate}
+        onStartDateChange={setStartDate}
+        onEndDateChange={setEndDate}
+        onReset={() => { setSearchTerm(''); setFilterStatus('all'); setStartDate(''); setEndDate(''); }}
+        onExportCsv={() => downloadCsv(
+          'ambassador-venues',
+          ['Sr. No.', 'SKU', 'Venue Name', 'Owner', 'City', 'Status', 'Total Bookings', 'Profit Share', 'Submitted At'],
+          filteredVenues.map((v, i) => [
+            i + 1,
+            v.sku || '',
+            v.businessName || '',
+            v.owner?.name || v.ownerInfo?.fullName || '',
+            v.location?.city || '',
+            v.status || '',
+            v.totalBookings || 0,
+            v.ambassadorProfitShare || 0,
+            v.createdAt ? new Date(v.createdAt).toLocaleDateString('en-IN') : '',
+          ])
+        )}
+        totalCount={filteredVenues.length}
+      />
 
       {/* Venues Table */}
       {loading ? (
@@ -210,6 +225,7 @@ export default function AmbassadorVenuesPage() {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 font-bold border-b border-slate-200 dark:border-slate-800">
                 <tr>
+                  <th className="p-4">Sr. No.</th>
                   <th className="p-4">Venue Details</th>
                   <th className="p-4">Venue Owner (Linked)</th>
                   <th className="p-4">Location</th>
@@ -220,8 +236,9 @@ export default function AmbassadorVenuesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                {filteredVenues.map((v) => (
+                {filteredVenues.map((v, idx) => (
                   <tr key={v._id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
+                    <td className="p-4 font-bold text-slate-500">{idx + 1}</td>
                     <td className="p-4">
                       <div className="font-bold text-slate-900 dark:text-white text-sm">
                         {v.businessName}

@@ -86,25 +86,16 @@ export default function Step7Terms() {
           area: formData.location?.area || '',
           pincode: formData.location?.pincode || '',
           googleMapLink: formData.location?.googleMapLink || '',
-          parkingAvailability: formData.location?.parkingAvailability || 'None',
+          parkingDetails: {
+            type: formData.location?.parkingDetails?.type || 'None',
+            carsCapacity: Number(formData.location?.parkingDetails?.carsCapacity || 0),
+            twoWheelerCapacity: Number(formData.location?.parkingDetails?.twoWheelerCapacity || 0),
+            carCharges: Number(formData.location?.parkingDetails?.carCharges || 0),
+            twoWheelerCharges: Number(formData.location?.parkingDetails?.twoWheelerCharges || 0)
+          },
           nearestBusAuto: formData.location?.nearestBusAuto || '',
           nearestMetroTrain: formData.location?.nearestMetroTrain || ''
         },
-        
-        // Parking Details
-        parkingDetails: formData.location?.parkingDetails ? {
-          type: formData.location.parkingDetails.type || formData.location?.parkingAvailability || 'None',
-          cars: {
-            capacity: Number(formData.location.parkingDetails.carsCapacity || 0),
-            isChargeable: (formData.location.parkingDetails.type === 'Paid' || Number(formData.location.parkingDetails.carCharges || 0) > 0),
-            chargePerVehicle: Number(formData.location.parkingDetails.carCharges || 0)
-          },
-          twoWheelers: {
-            capacity: Number(formData.location.parkingDetails.twoWheelerCapacity || 0),
-            isChargeable: (formData.location.parkingDetails.type === 'Paid' || Number(formData.location.parkingDetails.twoWheelerCharges || 0) > 0),
-            chargePerVehicle: Number(formData.location.parkingDetails.twoWheelerCharges || 0)
-          }
-        } : (formData.parkingDetails || undefined),
 
         // Step 3: Amenities
         amenities: {
@@ -151,7 +142,6 @@ export default function Step7Terms() {
           },
           availableDays: formData.pricing?.availableDays || [],
           advanceBookingRule: formData.pricing?.advanceBookingRule || '1 Day',
-          blackoutDates: [],
           confirmationHours: formData.pricing?.confirmationHours !== undefined ? formData.pricing.confirmationHours : 3
         },
         

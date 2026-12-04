@@ -171,6 +171,8 @@ const vendorServiceSchema = new mongoose.Schema({
   totalEnquiries: { type: Number, default: 0 },
   totalBookings:  { type: Number, default: 0 },
   isActive:       { type: Boolean, default: true },
+  profileCompletion: { type: Number, default: 0 },
+  isVerified:     { type: Boolean, default: false },
 
   // Stop Booking / Allow Booking toggle (Admin control)
   // Default: isBookingStopped: false (booking is allowed by default)
@@ -210,37 +212,75 @@ const vendorServiceSchema = new mongoose.Schema({
   }]
 }, { timestamps: true });
 
+const calculateVendorServiceCompletion = (svc = {}) => {
+  let score = 0;
+  if (svc.title && svc.category && (svc.city || svc.officeAddress)) score += 15;
+  if (svc.contactInfo?.primaryMobile || svc.description) score += 10;
+  if (Number(svc.experienceYears) > 0 || (Array.isArray(svc.specialization) && svc.specialization.length > 0)) score += 10;
+  const hasPricing = Number(svc.startingPrice) > 0 || (Array.isArray(svc.packages) && svc.packages.length > 0);
+  if (hasPricing) score += 20;
+  const hasPhotos = Boolean(svc.featuredImage) || (Array.isArray(svc.images) && svc.images.length > 0);
+  if (hasPhotos) score += 15;
+  const hasDocs = Boolean(
+    svc.ownerDocs?.aadhaarFront || svc.ownerDocs?.pan || svc.ownerDocs?.selfie ||
+    svc.businessDocs?.gst || svc.businessDocs?.pan || svc.businessDocs?.msme || svc.businessDocs?.registrationCertificate
+  );
+  if (hasDocs) score += 15;
+  const hasBank = Boolean(svc.bankDetails?.accountNumber || svc.bankDetails?.upiId);
+  if (hasBank) score += 15;
+
+  let profileCompletion = Math.min(100, score);
+  // Strict Rule: Pricing AND at least 1 photo are mandatory for Verified status
+  if (!hasPricing || !hasPhotos) {
+    profileCompletion = Math.min(65, profileCompletion);
+  }
+  const isVerified = Boolean(hasPricing && hasPhotos && profileCompletion >= 70);
+  return { profileCompletion, isVerified };
+};
+
+vendorServiceSchema.statics.calculateProfileCompletion = calculateVendorServiceCompletion;
+
 // ── Auto-generate slug on create / title/city change (via .save()) ──────────
 vendorServiceSchema.pre('save', async function (next) {
   if (this.isNew || this.isModified('title') || this.isModified('city') || !this.slug) {
     this.slug = await generateUniqueSlug(this.title, this.city, this._id);
   }
+  const { profileCompletion, isVerified } = calculateVendorServiceCompletion(this);
+  this.profileCompletion = profileCompletion;
+  this.isVerified = isVerified;
   next();
 });
 
 // ── Also handle findOneAndUpdate / findByIdAndUpdate ─────────────────────────
-// These bypass pre('save'), so we regenerate slug if title or city is being changed.
+// Recalculates slug, profileCompletion, and isVerified on every update.
 vendorServiceSchema.pre('findOneAndUpdate', async function (next) {
-  const update = this.getUpdate();
-  // Support both $set and top-level field updates
-  const newTitle = update?.$set?.title || update?.title;
-  const newCity  = update?.$set?.city  || update?.city;
+  try {
+    const update = this.getUpdate();
+    if (!update) return next();
 
-  if (!newTitle && !newCity) return next(); // nothing slug-relevant changed
+    const docToUpdate = update.$set ? { ...update.$set } : { ...update };
+    const doc = await this.model.findOne(this.getQuery()).lean();
+    if (doc) {
+      const title = docToUpdate.title || doc.title;
+      const city = docToUpdate.city || doc.city;
+      if (docToUpdate.title || docToUpdate.city || !doc.slug) {
+        const newSlug = await generateUniqueSlug(title, city, doc._id);
+        if (update.$set) update.$set.slug = newSlug;
+        else update.slug = newSlug;
+      }
 
-  // Get the existing document to fill missing title/city
-  const doc = await this.model.findOne(this.getQuery()).select('title city slug _id');
-  if (!doc) return next();
-
-  const title = newTitle || doc.title;
-  const city  = newCity  || doc.city;
-  const newSlug = await generateUniqueSlug(title, city, doc._id);
-
-  // Inject slug into the update
-  if (update.$set) {
-    update.$set.slug = newSlug;
-  } else {
-    update.slug = newSlug;
+      const merged = { ...doc, ...docToUpdate };
+      const { profileCompletion, isVerified } = calculateVendorServiceCompletion(merged);
+      if (update.$set) {
+        update.$set.profileCompletion = profileCompletion;
+        update.$set.isVerified = isVerified;
+      } else {
+        update.profileCompletion = profileCompletion;
+        update.isVerified = isVerified;
+      }
+    }
+  } catch {
+    // Non-blocking
   }
   next();
 });
@@ -250,5 +290,15 @@ vendorServiceSchema.index({ status: 1, isActive: 1, createdAt: -1 }, { name: 'id
 vendorServiceSchema.index({ category: 1, status: 1, isActive: 1, createdAt: -1 }, { name: 'idx_services_category_browse' });
 vendorServiceSchema.index({ city: 1, status: 1, isActive: 1 }, { name: 'idx_services_city_browse' });
 vendorServiceSchema.index({ vendor: 1, status: 1, createdAt: -1 }, { name: 'idx_services_vendor_status' });
+
+// Auto-invalidate service discovery cache on any write mutation
+const invalidateServiceCache = () => {
+  try {
+    require('../utils/cache').delByPrefix('services:');
+  } catch {}
+};
+['save', 'findOneAndUpdate', 'updateOne', 'updateMany', 'deleteOne', 'findOneAndDelete'].forEach((hook) => {
+  vendorServiceSchema.post(hook, invalidateServiceCache);
+});
 
 module.exports = mongoose.model('VendorService', vendorServiceSchema);

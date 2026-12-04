@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/lib/store';
 import VendorLayout from '@/components/vendor/VendorLayout';
 import Link from 'next/link';
+import ListFilterBar from '@/components/common/ListFilterBar';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import toast from 'react-hot-toast';
 import {
   Plus, Edit, Trash2, CheckCircle2, Clock, XCircle,
@@ -110,6 +112,8 @@ export default function VendorServices() {
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [expandedHistory, setExpandedHistory] = useState({});
   const [blockModal, setBlockModal] = useState(null); // svc object
 
@@ -129,9 +133,10 @@ export default function VendorServices() {
   useEffect(() => {
     let f = [...services];
     if (statusFilter !== 'all') f = f.filter(s => s.status === statusFilter);
-    if (search) f = f.filter(s => s.title?.toLowerCase().includes(search.toLowerCase()) || s.category?.toLowerCase().includes(search.toLowerCase()));
+    if (search) f = f.filter(s => s.title?.toLowerCase().includes(search.toLowerCase()) || s.category?.toLowerCase().includes(search.toLowerCase()) || s.city?.toLowerCase().includes(search.toLowerCase()));
+    if (startDate || endDate) f = f.filter(s => matchesDateRange(s.createdAt, startDate, endDate));
     setFiltered(f);
-  }, [services, statusFilter, search]);
+  }, [services, statusFilter, search, startDate, endDate]);
 
   const handleDelete = async (id) => {
     if (!confirm('Delete this service?')) return;
@@ -209,14 +214,50 @@ export default function VendorServices() {
         ))}
       </div>
 
-      {/* Search + Add */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-6 flex gap-3">
-        <div className="flex-1 relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-          <input type="text" placeholder="Search services..." value={search}
-            onChange={e => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500" />
-        </div>
+      <ListFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search services, category, city..."
+        filters={[
+          {
+            key: 'status',
+            label: 'Status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { value: 'all', label: 'All Statuses' },
+              { value: 'approved', label: 'Approved' },
+              { value: 'pending', label: 'Pending' },
+              { value: 'resubmitted', label: 'Resubmitted' },
+              { value: 'rejected', label: 'Rejected' },
+              { value: 'draft', label: 'Draft' },
+            ],
+          },
+        ]}
+        startDate={startDate}
+        endDate={endDate}
+        onStartDateChange={setStartDate}
+        onEndDateChange={setEndDate}
+        onReset={() => { setSearch(''); setStatusFilter('all'); setStartDate(''); setEndDate(''); }}
+        onExportCsv={() => downloadCsv(
+          'vendor-services',
+          ['Sr. No.', 'Title', 'Category', 'City', 'Starting Price', 'Status', 'Active', 'Created At'],
+          filtered.map((s, i) => [
+            i + 1,
+            s.title || '',
+            s.category || '',
+            s.city || '',
+            s.startingPrice || 0,
+            s.status || '',
+            s.isActive ? 'Yes' : 'No',
+            s.createdAt ? new Date(s.createdAt).toLocaleDateString('en-IN') : '',
+          ])
+        )}
+        totalCount={filtered.length}
+      />
+
+      {/* Add Service Action */}
+      <div className="flex justify-end mb-4">
         {services.length >= 1 ? (
           <button
             onClick={() => toast.error('You can only list a maximum of one service on this platform.')}
@@ -253,7 +294,7 @@ export default function VendorServices() {
         </div>
       ) : (
         <div className="space-y-4">
-          {filtered.map(svc => {
+          {filtered.map((svc, idx) => {
             const st = STATUS[svc.status] || STATUS.draft;
             const Icon = st.icon;
             return (
@@ -275,7 +316,7 @@ export default function VendorServices() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2 flex-wrap">
                       <div>
-                        <h3 className="font-bold text-gray-900">{svc.title}</h3>
+                        <h3 className="font-bold text-gray-900"><span className="text-xs font-semibold text-gray-400 mr-1.5">#{idx + 1}</span>{svc.title}</h3>
                         <p className="text-xs text-gray-400 mt-0.5">{svc.category}</p>
                       </div>
                       <span className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold flex-shrink-0 ${st.bg} ${st.text}`}>

@@ -6,6 +6,7 @@ import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import { Search, Download, Coins, Clock, CheckCircle, AlertCircle, Eye, X } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { matchesDateRange } from '@/lib/csvExport';
 
 const fmtRs = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
@@ -24,6 +25,8 @@ export default function AdminVendorPaymentsPage() {
   });
   const [search, setSearch] = useState('');
   const [paymentStatus, setPaymentStatus] = useState('paid');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [selectedVendorBank, setSelectedVendorBank] = useState(null);
   const [bankModalOpen, setBankModalOpen] = useState(false);
 
@@ -56,6 +59,8 @@ export default function AdminVendorPaymentsPage() {
       const params = new URLSearchParams();
       if (search.trim()) params.set('search', search.trim());
       if (paymentStatus !== 'all') params.set('paymentStatus', paymentStatus);
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/vendor-payments?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -75,7 +80,7 @@ export default function AdminVendorPaymentsPage() {
 
   useEffect(() => {
     if (token) fetchPayments();
-  }, [token, paymentStatus]);
+  }, [token, paymentStatus, startDate, endDate]);
 
   const handleExportCSV = () => {
     const rows = [
@@ -154,6 +159,20 @@ export default function AdminVendorPaymentsPage() {
               <option value="pending">Pending</option>
               <option value="failed">Failed</option>
             </select>
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-gray-500">From</span>
+              <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)}
+                className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+              <span className="text-xs text-gray-500">To</span>
+              <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
+                className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+              {(startDate || endDate) && (
+                <button type="button" onClick={() => { setStartDate(''); setEndDate(''); }}
+                  className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
+                  Clear
+                </button>
+              )}
+            </div>
             <button onClick={fetchPayments} className="px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white rounded-lg text-sm font-semibold">
               Search
             </button>
@@ -169,7 +188,7 @@ export default function AdminVendorPaymentsPage() {
             <table className="w-full text-sm">
               <thead className="bg-gray-50">
                 <tr>
-                  {['#', 'Booking No', 'Vendor', 'Customer', 'Service', 'Total', 'Platform Fee + GST', 'Vendor Payout', 'Payment', 'Paid At', 'Settlement', 'Actions'].map((h) => (
+                  {['Sr. No.', 'Booking No', 'Vendor', 'Customer', 'Service', 'Total', 'Platform Fee + GST', 'Vendor Payout', 'Payment', 'Paid At', 'Settlement', 'Actions'].map((h) => (
                     <th key={h} className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">{h}</th>
                   ))}
                 </tr>

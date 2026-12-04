@@ -27,6 +27,16 @@ export default function AdminBookings() {
     cancelled: 0
   });
   const [statusFilter, setStatusFilter] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      const st = qs.get('status');
+      if (st) setStatusFilter(st);
+    }
+  }, []);
   const [sourceFilter, setSourceFilter] = useState('all'); // 'all' | 'owner' | 'ambassador'
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBooking, setSelectedBooking] = useState(null);
@@ -82,7 +92,7 @@ export default function AdminBookings() {
 
   useEffect(() => {
     fetchBookings();
-  }, [currentPage, itemsPerPage, statusFilter, sourceFilter, selectedVenue, searchQuery, selectedStatsVenue, selectedVenueType]);
+  }, [currentPage, itemsPerPage, statusFilter, sourceFilter, selectedVenue, searchQuery, selectedStatsVenue, selectedVenueType, startDate, endDate]);
 
   useEffect(() => {
     if (token && activeMainTab === 'cancellations') fetchCancellations();
@@ -117,7 +127,9 @@ export default function AdminBookings() {
         ...(selectedVenue && { venue: selectedVenue._id }),
         ...(searchQuery && { search: searchQuery }),
         ...(selectedStatsVenue && { statsVenue: selectedStatsVenue._id }),
-        ...(selectedVenueType && selectedVenueType !== 'all' && { venueType: selectedVenueType })
+        ...(selectedVenueType && selectedVenueType !== 'all' && { venueType: selectedVenueType }),
+        ...(startDate && { startDate }),
+        ...(endDate && { endDate })
       });
 
       const response = await fetch(
@@ -319,6 +331,8 @@ export default function AdminBookings() {
       if (selectedStatsVenue) params.set('statsVenue', selectedStatsVenue._id);
       if (selectedVenueType && selectedVenueType !== 'all') params.set('venueType', selectedVenueType);
       if (sourceFilter && sourceFilter !== 'all') params.set('source', sourceFilter);
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
 
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/bookings?${params}`, {
         headers: { Authorization: `Bearer ${token}` }
@@ -498,6 +512,7 @@ export default function AdminBookings() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-600">
+                      <th className="px-4 py-3 text-left">Sr. No.</th>
                       <th className="px-4 py-3 text-left">Booking #</th>
                       <th className="px-4 py-3 text-left">Venue</th>
                       <th className="px-4 py-3 text-left">Customer</th>
@@ -512,8 +527,8 @@ export default function AdminBookings() {
                   </thead>
                   <tbody>
                     {cancellations.length === 0 ? (
-                      <tr><td colSpan={10} className="px-4 py-10 text-center text-gray-400">No cancellations found</td></tr>
-                    ) : cancellations.map(c => {
+                      <tr><td colSpan={11} className="px-4 py-10 text-center text-gray-400">No cancellations found</td></tr>
+                    ) : cancellations.map((c, idx) => {
                       const refund = c.refundDetails;
                       const refundBadge = !refund ? null
                         : refund.refundStatus === 'processed' ? 'bg-green-100 text-green-700'
@@ -521,6 +536,7 @@ export default function AdminBookings() {
                         : 'bg-yellow-100 text-yellow-700';
                       return (
                         <tr key={c._id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
+                          <td className="px-4 py-3 text-xs font-semibold text-gray-500">{idx + 1}</td>
                           <td className="px-4 py-3 font-mono text-xs text-gray-700">{c.bookingNumber}</td>
                           <td className="px-4 py-3 text-gray-800 font-semibold">{c.venue?.businessName || '—'}</td>
                           <td className="px-4 py-3">
@@ -929,6 +945,37 @@ export default function AdminBookings() {
             </select>
           </div>
 
+          {/* Custom Date Range */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-medium text-gray-500">From</span>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => { setStartDate(e.target.value); setCurrentPage(1); }}
+                className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-medium text-gray-500">To</span>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => { setEndDate(e.target.value); setCurrentPage(1); }}
+                className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
+            {(startDate || endDate) && (
+              <button
+                type="button"
+                onClick={() => { setStartDate(''); setEndDate(''); setCurrentPage(1); }}
+                className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg"
+              >
+                Clear Dates
+              </button>
+            )}
+          </div>
+
           {/* Export Button */}
           <button
             onClick={exportToCSV}
@@ -947,7 +994,7 @@ export default function AdminBookings() {
           <table className="w-full">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">S.No</th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Sr. No.</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Booking #</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Venue</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Customer</th>

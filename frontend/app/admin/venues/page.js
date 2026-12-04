@@ -10,14 +10,14 @@ import PermissionGuard from '@/components/admin/PermissionGuard';
 import {
   Building2, Eye, Search, Filter, Download,
   ChevronDown, ChevronLeft, ChevronRight, Award, User, Loader2,
-  Edit3, Check, X, Pencil, Sparkles, Calendar, Shield, Plus
+  Edit3, Check, X, Pencil, Sparkles, Calendar, Shield, Plus, CheckCircle2, Info
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { normalizeCustomGST, normalizeCustomPlatformFee } from '@/lib/venuePricing';
 import { downloadVenuePDF } from '@/utils/generateVenuePDF';
 
 const LIMIT = 12;
-const DEFAULT_CUSTOM_PLATFORM_FEE = { enabled: false, feeType: 'fixed', feeValue: 0, percentage: 0, platformCGSTRate: 9, platformSGSTRate: 9 };
+const DEFAULT_CUSTOM_PLATFORM_FEE = { enabled: false, feeType: 'fixed', feeValue: 0, platformCGSTRate: 9, platformSGSTRate: 9 };
 const DEFAULT_CUSTOM_GST = { enabled: false, rate: 18, cgstRate: 9, sgstRate: 9, hsnCode: '9973' };
 
 const getAdminCreatorName = (venue) => {
@@ -35,6 +35,7 @@ export default function AdminVenues() {
   const [venues, setVenues] = useState([]);
   const [stats, setStats] = useState({ total: 0, approved: 0, pending: 0, rejected: 0, resubmitted: 0, suspended: 0 });
   const [statusFilter, setStatusFilter] = useState('all');
+  const [verifiedFilter, setVerifiedFilter] = useState('all'); // 'all' | 'verified' | 'info'
   const [venueTypeFilter, setVenueTypeFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all'); // 'all' | 'owner' | 'ambassador'
   const [venueTypes, setVenueTypes] = useState([]);
@@ -157,6 +158,7 @@ export default function AdminVenues() {
     try {
       const params = new URLSearchParams({ page: 1, limit: 10000 });
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (verifiedFilter !== 'all') params.set('verified', verifiedFilter);
       if (venueTypeFilter !== 'all') params.set('venueType', venueTypeFilter);
       if (sourceFilter !== 'all') params.set('source', sourceFilter);
       if (searchQuery) params.set('search', searchQuery);
@@ -169,18 +171,21 @@ export default function AdminVenues() {
       const data = await res.json();
       if (!data.success) { toast.error('Export failed'); return; }
       const allVenues = data.venues;
-      const headers = ['S.No','Venue Name','SKU','Source','Ambassador Name','Ambassador Phone','Owner Name','Owner Email','Owner Phone','City','Area','State','Capacity','Food Type','Total Bookings','Rating','Total Earnings','Status'];
+      const headers = ['Sr. No.','Venue ID','Venue Name','Source','Ambassador Name','Ambassador Phone','Owner ID','Owner Name','Owner Email','Owner Phone','City','Area','State','Total Bookings','Total Earnings','Status','Verification'];
       const rows = allVenues.map((v, i) => [
-        i+1, v.businessName||'N/A', v.sku||'N/A',
+        i+1,
+        v.venueId || `RM-VEN-${String(v._id).slice(-6).toUpperCase()}`,
+        v.businessName||'N/A',
         v.listingSource === 'ambassador' || v.ambassador ? 'Ambassador' : (v.listingSource === 'admin' || v.addedByAdmin || getAdminCreatorName(v)) ? `Admin Added (${getAdminCreatorName(v) || 'Admin'})` : 'Direct Owner',
         v.ambassador?.name || 'N/A',
         v.ambassador?.phone || 'N/A',
+        v.owner?.userId || (v.owner?._id ? `RM-${String(v.owner._id).slice(-8).toUpperCase()}` : 'N/A'),
         v.owner?.name||'N/A', v.owner?.email||'N/A', v.owner?.phone||'N/A',
         v.location?.city||'N/A', v.location?.area||'N/A', v.location?.state||'N/A',
-        v.capacity||'N/A', v.foodType || 'Veg', v.totalBookings||0,
-        v.rating ? `${v.rating}/5` : 'N/A',
+        v.totalBookings||0,
         v.totalEarnings ? `₹${v.totalEarnings}` : '₹0',
-        v.status||'N/A'
+        v.status||'N/A',
+        v.isVerified ? 'Verified' : 'Info'
       ]);
       const csv = [headers.join(','), ...rows.map(r => r.map(c => `"${c}"`).join(','))].join('\n');
       const link = document.createElement('a');
@@ -197,6 +202,7 @@ export default function AdminVenues() {
     try {
       const params = new URLSearchParams({ page, limit: LIMIT });
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (verifiedFilter !== 'all') params.set('verified', verifiedFilter);
       if (venueTypeFilter !== 'all') params.set('venueType', venueTypeFilter);
       if (sourceFilter !== 'all') params.set('source', sourceFilter);
       if (searchQuery) params.set('search', searchQuery);
@@ -218,7 +224,7 @@ export default function AdminVenues() {
     } finally {
       setLoading(false);
     }
-  }, [token, statusFilter, venueTypeFilter, sourceFilter, searchQuery, dateFilter, startDate, endDate, getDateRange]);
+  }, [token, statusFilter, verifiedFilter, venueTypeFilter, sourceFilter, searchQuery, dateFilter, startDate, endDate, getDateRange]);
 
   const fetchPlatformSettings = async () => {
     try {
@@ -234,13 +240,21 @@ export default function AdminVenues() {
 
   const fetchVenueTypes = async () => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues/types`);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`);
       const data = await res.json();
-      if (data.success) setVenueTypes(data.types || []);
+      if (data.success) setVenueTypes(data.venueTypes || data.types || []);
     } catch (e) {
       console.error('Failed to fetch venue types', e);
     }
   };
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      const st = qs.get('status');
+      if (st) setStatusFilter(st);
+    }
+  }, []);
 
   useEffect(() => {
     if (token) { fetchPlatformSettings(); fetchVenueTypes(); }
@@ -248,7 +262,7 @@ export default function AdminVenues() {
 
   useEffect(() => {
     if (token) { setCurrentPage(1); fetchVenues(1); }
-  }, [token, statusFilter, venueTypeFilter, sourceFilter, searchQuery, dateFilter, startDate, endDate]);
+  }, [token, statusFilter, verifiedFilter, venueTypeFilter, sourceFilter, searchQuery, dateFilter, startDate, endDate]);
 
   // Debounced search
   useEffect(() => {
@@ -471,6 +485,12 @@ export default function AdminVenues() {
                 <option value="rejected">Rejected</option>
                 <option value="suspended">Suspended</option>
               </select>
+              <select value={verifiedFilter} onChange={(e) => setVerifiedFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white text-sm font-medium">
+                <option value="all">All Verification</option>
+                <option value="verified">Verified ✓</option>
+                <option value="info">Info Only ℹ</option>
+              </select>
               <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}
                 className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white text-sm font-medium">
                 <option value="all">All Sources</option>
@@ -515,7 +535,7 @@ export default function AdminVenues() {
         <div className="mb-4 px-4 py-2.5 bg-gradient-to-r from-amber-50 to-primary-50 dark:from-slate-800 dark:to-slate-800/80 border border-amber-200/80 dark:border-slate-700 rounded-xl flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200 font-medium">
             <span className="p-1 bg-amber-500 text-white rounded-lg"><Sparkles className="w-3.5 h-3.5" /></span>
-            <span><strong>Pro Tip:</strong> Double-click on <strong>Venue Name</strong>, <strong>City</strong>, <strong>Capacity</strong>, <strong>Food Type</strong>, or <strong>Status</strong> to quick edit inline, or click <strong>Quick Edit</strong> button for full venue controls!</span>
+            <span><strong>Pro Tip:</strong> Double-click on <strong>Venue Name</strong>, <strong>City</strong>, or <strong>Status</strong> to quick edit inline, or click <strong>Quick Edit</strong> button for full venue controls!</span>
           </div>
         </div>
 
@@ -525,8 +545,8 @@ export default function AdminVenues() {
             <table className="w-full">
               <thead className="bg-gray-50 border-b border-gray-200">
                 <tr>
-                  {['S.No','Venue','Owner','Location','Capacity','Food Type','Bookings','Rating','Earnings','Status','Actions'].map(h => (
-                    <th key={h} className={`px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase ${['Bookings','Rating','Earnings'].includes(h) ? 'bg-yellow-50' : ''}`}>
+                  {['Sr. No.','Venue','Owner','Location','Bookings','Earnings','Status','Actions'].map(h => (
+                    <th key={h} className={`px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase ${['Bookings','Earnings'].includes(h) ? 'bg-yellow-50' : ''}`}>
                       {h === 'Earnings' ? (
                         <div className="flex items-center gap-1" title="Owner earnings (excluding platform fee & GST)">
                           {h}
@@ -539,9 +559,9 @@ export default function AdminVenues() {
               </thead>
               <tbody className="divide-y divide-gray-200">
                 {loading ? (
-                  <tr><td colSpan="11" className="px-6 py-8 text-center text-gray-500">Loading...</td></tr>
+                  <tr><td colSpan="8" className="px-6 py-8 text-center text-gray-500">Loading...</td></tr>
                 ) : venues.length === 0 ? (
-                  <tr><td colSpan="11" className="px-6 py-8 text-center text-gray-500">No venues found</td></tr>
+                  <tr><td colSpan="8" className="px-6 py-8 text-center text-gray-500">No venues found</td></tr>
                 ) : venues.map((venue, index) => (
                   <tr key={venue._id} className="hover:bg-gray-50/80 transition-colors group">
                     <td className="px-4 py-3 text-xs font-semibold text-gray-700">{(currentPage - 1) * LIMIT + index + 1}</td>
@@ -588,9 +608,9 @@ export default function AdminVenues() {
                             <div className="mt-1 flex flex-wrap items-center gap-1.5">
                               <span 
                                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold bg-gray-100 text-gray-700 border border-gray-200"
-                                title={`Venue ID: ${venue._id} | SKU: ${venue.sku || 'N/A'}`}
+                                title={`Venue ID: ${venue.venueId || venue._id} | Slug: ${venue.sku || 'N/A'}`}
                               >
-                                ID: {venue.sku || venue._id}
+                                ID: {venue.venueId || `RM-VEN-${String(venue._id).slice(-6).toUpperCase()}`}
                               </span>
                               {(() => {
                                 const isAmb = venue.listingSource === 'ambassador' || venue.ambassador;
@@ -636,8 +656,8 @@ export default function AdminVenues() {
                       <p className="text-xs font-medium text-dark-800">{venue.owner?.name || 'N/A'}</p>
                       <p className="text-xs text-gray-500">{venue.owner?.email || 'N/A'}</p>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-[10px] text-gray-500 font-semibold bg-gray-100 px-1 py-0.5 rounded border border-gray-200" title={`Owner/Vendor ID: ${venue.owner?._id || venue.owner || 'N/A'}`}>
-                          ID: {venue.owner?._id ? String(venue.owner._id).slice(-6).toUpperCase() : (venue.sku || 'N/A')}
+                        <span className="font-mono text-[10px] text-gray-600 font-semibold bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200" title={`Owner ID: ${venue.owner?.userId || venue.owner?._id || 'N/A'}`}>
+                          ID: {venue.owner?.userId || (venue.owner?._id ? `RM-${String(venue.owner._id).slice(-8).toUpperCase()}` : 'N/A')}
                         </span>
                         {venue.owner?.phone && (
                           <span className="text-[11px] text-gray-500 font-medium">
@@ -687,74 +707,10 @@ export default function AdminVenues() {
                       )}
                     </td>
 
-                    {/* Capacity - Inline editable */}
-                    <td className="px-4 py-3" onDoubleClick={() => startInlineEdit(venue, 'capacity')}>
-                      {inlineEdit.venueId === venue._id && inlineEdit.field === 'capacity' ? (
-                        <div className="flex items-center gap-1 min-w-[90px]">
-                          <input
-                            type="number"
-                            autoFocus
-                            value={inlineEdit.value}
-                            onChange={(e) => setInlineEdit({ ...inlineEdit, value: e.target.value })}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleInlineSave(venue._id, 'capacity');
-                              if (e.key === 'Escape') setInlineEdit({ venueId: null, field: null, value: '' });
-                            }}
-                            className="w-20 px-2 py-1 text-xs border-2 border-primary-500 rounded bg-white font-medium"
-                          />
-                          <button
-                            onClick={() => handleInlineSave(venue._id, 'capacity')}
-                            disabled={inlineSaving}
-                            className="p-1 bg-green-500 hover:bg-green-600 text-white rounded text-xs"
-                          >
-                            <Check className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="group/edit cursor-pointer" title="Double click to edit capacity">
-                          <span className="text-xs font-medium text-gray-700 hover:text-primary-600 flex items-center gap-1">
-                            {venue.capacity} guests
-                            <Pencil className="w-2.5 h-2.5 text-gray-400 opacity-0 group-hover/edit:opacity-100 transition-opacity" />
-                          </span>
-                        </div>
-                      )}
-                    </td>
-
-                    {/* Food Type - Inline editable */}
-                    <td className="px-4 py-3" onDoubleClick={() => startInlineEdit(venue, 'foodType')}>
-                      {inlineEdit.venueId === venue._id && inlineEdit.field === 'foodType' ? (
-                        <select
-                          autoFocus
-                          value={inlineEdit.value}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setInlineEdit({ ...inlineEdit, value: val });
-                            handleInlineSave(venue._id, 'foodType', val);
-                          }}
-                          onBlur={() => setInlineEdit({ venueId: null, field: null, value: '' })}
-                          className="px-2 py-1 text-xs border-2 border-primary-500 rounded bg-white font-semibold"
-                        >
-                          <option value="Veg">Pure Veg</option>
-                          <option value="Non-Veg">Non-Veg</option>
-                          <option value="Both">Both</option>
-                        </select>
-                      ) : (
-                        <div className="group/edit cursor-pointer" title="Double click to change food type">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100 hover:border-emerald-300">
-                            {venue.foodType || 'Veg'}
-                            <Pencil className="w-2.5 h-2.5 text-emerald-600 opacity-0 group-hover/edit:opacity-100 transition-opacity" />
-                          </span>
-                        </div>
-                      )}
-                    </td>
-
                     {/* Bookings */}
                     <td className="px-4 py-3 bg-yellow-50">
                       <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-blue-100 text-blue-700 font-bold text-xs">{venue.totalBookings || 0}</span>
                     </td>
-
-                    {/* Rating */}
-                    <td className="px-4 py-3 bg-yellow-50 text-xs font-semibold text-amber-600">{venue.rating ? `${venue.rating}/5` : 'N/A'}</td>
 
                     {/* Earnings */}
                     <td className="px-4 py-3 bg-yellow-50">
@@ -796,6 +752,17 @@ export default function AdminVenues() {
                             {venue.status}
                             <Pencil className="w-2.5 h-2.5 opacity-0 group-hover/edit:opacity-100 transition-opacity" />
                           </span>
+                          <div className="mt-1">
+                            {venue.isVerified ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200">
+                                <CheckCircle2 className="w-2.5 h-2.5" /> Verified
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-700 border border-blue-200">
+                                <Info className="w-2.5 h-2.5" /> Info
+                              </span>
+                            )}
+                          </div>
                           {venue.isBookingStopped && (
                             <div className="mt-1">
                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">

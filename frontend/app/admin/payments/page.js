@@ -41,6 +41,23 @@ export default function AdminPayments() {
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
 
+  // Payment Initiated / Follow-up Leads Tab
+  const [activeView, setActiveView] = useState('transactions'); // 'transactions' | 'attempts' | 'withdrawals'
+  const [attempts, setAttempts] = useState([]);
+  const [attemptsLoading, setAttemptsLoading] = useState(false);
+  const [attemptsSummary, setAttemptsSummary] = useState({ initiated: 0, failed: 0, cancelled: 0, paid: 0, recoveredViaWebhook: 0, pendingFollowUp: 0 });
+  const [attemptTypeFilter, setAttemptTypeFilter] = useState('all');
+  const [attemptStatusFilter, setAttemptStatusFilter] = useState('all');
+  const [attemptSearch, setAttemptSearch] = useState('');
+  const [attemptPage, setAttemptPage] = useState(1);
+  const [attemptTotalPages, setAttemptTotalPages] = useState(1);
+
+  // Owner Wallet Withdrawal Requests Tab
+  const [withdrawals, setWithdrawals] = useState([]);
+  const [wdLoading, setWdLoading] = useState(false);
+  const [wdSummary, setWdSummary] = useState({ pendingCount: 0, pendingAmount: 0, paidCount: 0, paidAmount: 0 });
+  const [wdStatusFilter, setWdStatusFilter] = useState('all');
+
   const currentYear = new Date().getFullYear();
   const years = Array.from({ length: 5 }, (_, i) => currentYear - i);
   // FY options: e.g. "2024-25"
@@ -50,6 +67,111 @@ export default function AdminPayments() {
   });
 
   useEffect(() => { if (token && showAnalytics) fetchAnalytics(); }, [token, analyticsPeriod, showAnalytics]);
+
+  const fetchPaymentAttempts = async (pNum = 1) => {
+    if (!token) return;
+    setAttemptsLoading(true);
+    try {
+      const params = new URLSearchParams();
+      params.set('page', pNum);
+      params.set('limit', 20);
+      if (attemptTypeFilter !== 'all') params.set('type', attemptTypeFilter);
+      if (attemptStatusFilter !== 'all') params.set('status', attemptStatusFilter);
+      if (attemptSearch.trim()) params.set('search', attemptSearch.trim());
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/payment-attempts?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.success) {
+        setAttempts(data.attempts || []);
+        setAttemptTotalPages(data.totalPages || 1);
+        if (data.summary) setAttemptsSummary(data.summary);
+      }
+    } catch (err) {
+      console.error('Fetch payment attempts error:', err);
+      toast.error('Failed to load payment attempts');
+    } finally {
+      setAttemptsLoading(false);
+    }
+  };
+
+  const handleUpdateFollowUp = async (id, followUpStatus) => {
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/payment-attempts/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ followUpStatus })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setAttempts((prev) => prev.map((a) => (a._id === id ? { ...a, followUpStatus } : a)));
+        toast.success('Follow-up status updated');
+      }
+    } catch {
+      toast.error('Failed to update follow-up');
+    }
+  };
+
+  useEffect(() => {
+    if (token && activeView === 'attempts') {
+      fetchPaymentAttempts(attemptPage);
+    }
+  }, [token, activeView, attemptPage, attemptTypeFilter, attemptStatusFilter, attemptSearch]);
+
+  const fetchWithdrawals = async () => {
+    if (!token) return;
+    setWdLoading(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/withdrawals?status=${wdStatusFilter}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.success) {
+        setWithdrawals(data.withdrawals || []);
+        if (data.summary) setWdSummary(data.summary);
+      }
+    } catch {
+      toast.error('Failed to load withdrawal requests');
+    } finally {
+      setWdLoading(false);
+    }
+  };
+
+  const handleProcessWithdrawal = async (wdId, nextStatus) => {
+    let transactionRef = '';
+    let rejectionReason = '';
+    if (nextStatus === 'paid') {
+      const ref = prompt('Enter Bank / UPI UTR / Transaction Reference (optional):', '');
+      if (ref === null) return;
+      transactionRef = ref;
+    } else if (nextStatus === 'rejected') {
+      const reason = prompt('Enter rejection reason for owner:', '');
+      if (!reason || !reason.trim()) return;
+      rejectionReason = reason.trim();
+    }
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/withdrawals/${wdId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ status: nextStatus, transactionRef, rejectionReason })
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || 'Withdrawal updated');
+        fetchWithdrawals();
+      } else {
+        toast.error(data.message || 'Failed to update');
+      }
+    } catch {
+      toast.error('Error processing withdrawal');
+    }
+  };
+
+  useEffect(() => {
+    if (token && activeView === 'withdrawals') {
+      fetchWithdrawals();
+    }
+  }, [token, activeView, wdStatusFilter]);
 
   // Fetch payments when page changes
   useEffect(() => {
@@ -284,6 +406,361 @@ export default function AdminPayments() {
   return (
     <AdminLayout title="Payments Management" subtitle={`Showing ${filteredPayments.length} transactions`}>
       <PermissionGuard permission="payments">
+        {/* View Switcher Tabs */}
+        <div className="flex flex-wrap items-center gap-2 mb-5">
+          <button
+            type="button"
+            onClick={() => setActiveView('transactions')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold border transition-all ${
+              activeView === 'transactions'
+                ? 'bg-primary-600 text-white border-primary-600 shadow-sm'
+                : 'bg-white text-gray-700 border-gray-200 hover:border-primary-400'
+            }`}
+          >
+            Transactions &amp; Bookings
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView('attempts')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-2 ${
+              activeView === 'attempts'
+                ? 'bg-primary-600 text-white border-primary-600 shadow-sm'
+                : 'bg-white text-gray-700 border-gray-200 hover:border-primary-400'
+            }`}
+          >
+            <span>Payment Initiated / Follow-up Leads</span>
+            {attemptsSummary.pendingFollowUp > 0 && (
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                activeView === 'attempts' ? 'bg-white text-primary-700' : 'bg-amber-100 text-amber-800'
+              }`}>
+                {attemptsSummary.pendingFollowUp}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView('withdrawals')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-2 ${
+              activeView === 'withdrawals'
+                ? 'bg-primary-600 text-white border-primary-600 shadow-sm'
+                : 'bg-white text-gray-700 border-gray-200 hover:border-primary-400'
+            }`}
+          >
+            <span>Owner Withdrawal Requests</span>
+            {wdSummary.pendingCount > 0 && (
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                activeView === 'withdrawals' ? 'bg-white text-primary-700' : 'bg-emerald-100 text-emerald-800'
+              }`}>
+                {wdSummary.pendingCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {activeView === 'withdrawals' ? (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="bg-amber-50 rounded-xl border border-amber-200 p-3">
+                <p className="text-[11px] text-amber-700 font-semibold">Pending Requests</p>
+                <p className="text-2xl font-black text-amber-800">{wdSummary.pendingCount}</p>
+              </div>
+              <div className="bg-orange-50 rounded-xl border border-orange-200 p-3">
+                <p className="text-[11px] text-orange-700 font-semibold">Pending Amount</p>
+                <p className="text-2xl font-black text-orange-800">₹{Number(wdSummary.pendingAmount || 0).toLocaleString('en-IN')}</p>
+              </div>
+              <div className="bg-emerald-50 rounded-xl border border-emerald-200 p-3">
+                <p className="text-[11px] text-emerald-700 font-semibold">Total Paid Count</p>
+                <p className="text-2xl font-black text-emerald-800">{wdSummary.paidCount}</p>
+              </div>
+              <div className="bg-teal-50 rounded-xl border border-teal-200 p-3">
+                <p className="text-[11px] text-teal-700 font-semibold">Total Paid Amount</p>
+                <p className="text-2xl font-black text-teal-800">₹{Number(wdSummary.paidAmount || 0).toLocaleString('en-IN')}</p>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl border border-gray-200 p-4 flex items-center justify-between gap-3 flex-wrap">
+              <select
+                value={wdStatusFilter}
+                onChange={e => setWdStatusFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-200 rounded-lg text-xs font-semibold"
+              >
+                <option value="all">All Status</option>
+                <option value="pending">Pending</option>
+                <option value="approved">Approved</option>
+                <option value="paid">Paid</option>
+                <option value="rejected">Rejected</option>
+              </select>
+              <button
+                type="button"
+                onClick={fetchWithdrawals}
+                className="px-3 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh
+              </button>
+            </div>
+
+            <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 uppercase font-bold">
+                  <tr>
+                    <th className="px-4 py-3">Request ID</th>
+                    <th className="px-4 py-3">Owner</th>
+                    <th className="px-4 py-3 text-right">Amount</th>
+                    <th className="px-4 py-3">Bank / UPI Details</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">UTR / Reason</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {wdLoading ? (
+                    <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-400">Loading withdrawals...</td></tr>
+                  ) : withdrawals.length === 0 ? (
+                    <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-400">No withdrawal requests found.</td></tr>
+                  ) : (
+                    withdrawals.map((w) => (
+                      <tr key={w._id} className="hover:bg-gray-50">
+                        <td className="px-4 py-3 font-mono font-bold text-primary-700">{w.requestNumber}</td>
+                        <td className="px-4 py-3">
+                          <p className="font-bold text-gray-900">{w.user?.name || 'Owner'}</p>
+                          <p className="text-[11px] text-gray-500">{w.user?.phone || w.user?.email || ''}</p>
+                        </td>
+                        <td className="px-4 py-3 text-right font-black text-gray-900">₹{Number(w.amount || 0).toLocaleString('en-IN')}</td>
+                        <td className="px-4 py-3 text-[11px] text-gray-600">
+                          {w.bankSnapshot?.accountNumber && <div>A/C: {w.bankSnapshot.accountNumber} ({w.bankSnapshot.ifsc})</div>}
+                          {w.bankSnapshot?.upiId && <div>UPI: {w.bankSnapshot.upiId}</div>}
+                          {w.bankSnapshot?.accountHolderName && <div className="text-gray-400">{w.bankSnapshot.accountHolderName}</div>}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            w.status === 'paid' ? 'bg-emerald-100 text-emerald-700' :
+                            w.status === 'approved' ? 'bg-blue-100 text-blue-700' :
+                            w.status === 'rejected' ? 'bg-red-100 text-red-700' :
+                            'bg-amber-100 text-amber-700'
+                          }`}>
+                            {w.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-[11px] text-gray-500">
+                          {w.transactionRef || w.rejectionReason || w.adminNote || '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                          {['pending', 'approved'].includes(w.status) && (
+                            <>
+                              {w.status === 'pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleProcessWithdrawal(w._id, 'approved')}
+                                  className="px-2.5 py-1 rounded-lg bg-blue-100 text-blue-700 hover:bg-blue-200 font-bold text-[11px]"
+                                >
+                                  Approve
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleProcessWithdrawal(w._id, 'paid')}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 font-bold text-[11px]"
+                              >
+                                Mark Paid
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleProcessWithdrawal(w._id, 'rejected')}
+                                className="px-2.5 py-1 rounded-lg bg-red-100 text-red-700 hover:bg-red-200 font-bold text-[11px]"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : activeView === 'attempts' ? (
+          <div className="space-y-5">
+            {/* Summary Cards */}
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              <div className="bg-amber-50 rounded-xl border border-amber-200 p-3">
+                <p className="text-[11px] text-amber-700 font-semibold">Initiated (Drop-off)</p>
+                <p className="text-2xl font-black text-amber-800">{attemptsSummary.initiated}</p>
+              </div>
+              <div className="bg-orange-50 rounded-xl border border-orange-200 p-3">
+                <p className="text-[11px] text-orange-700 font-semibold">Cancelled</p>
+                <p className="text-2xl font-black text-orange-800">{attemptsSummary.cancelled}</p>
+              </div>
+              <div className="bg-red-50 rounded-xl border border-red-200 p-3">
+                <p className="text-[11px] text-red-700 font-semibold">Failed</p>
+                <p className="text-2xl font-black text-red-800">{attemptsSummary.failed}</p>
+              </div>
+              <div className="bg-emerald-50 rounded-xl border border-emerald-200 p-3">
+                <p className="text-[11px] text-emerald-700 font-semibold">Paid</p>
+                <p className="text-2xl font-black text-emerald-800">{attemptsSummary.paid}</p>
+              </div>
+              <div className="bg-indigo-50 rounded-xl border border-indigo-200 p-3">
+                <p className="text-[11px] text-indigo-700 font-semibold">Webhook Recovered</p>
+                <p className="text-2xl font-black text-indigo-800">{attemptsSummary.recoveredViaWebhook}</p>
+              </div>
+            </div>
+
+            {/* Filters */}
+            <div className="bg-white rounded-xl border border-gray-200 p-4 flex flex-wrap items-center gap-3">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search user name, phone, email, plan, venue, order ID..."
+                  value={attemptSearch}
+                  onChange={(e) => { setAttemptSearch(e.target.value); setAttemptPage(1); }}
+                  className="w-full pl-9 pr-3 py-2 border border-gray-200 rounded-lg text-xs outline-none focus:ring-2 focus:ring-primary-500"
+                />
+              </div>
+              <select
+                value={attemptTypeFilter}
+                onChange={(e) => { setAttemptTypeFilter(e.target.value); setAttemptPage(1); }}
+                className="px-3 py-2 border border-gray-200 rounded-lg text-xs font-semibold"
+              >
+                <option value="all">All Types</option>
+                <option value="subscription">Subscriptions</option>
+                <option value="venue_booking">Venue Bookings</option>
+                <option value="service_booking">Vendor / Service Bookings</option>
+              </select>
+              <select
+                value={attemptStatusFilter}
+                onChange={(e) => { setAttemptStatusFilter(e.target.value); setAttemptPage(1); }}
+                className="px-3 py-2 border border-gray-200 rounded-lg text-xs font-semibold"
+              >
+                <option value="all">All Attempt Status</option>
+                <option value="initiated">Initiated (Not Paid)</option>
+                <option value="cancelled">Cancelled</option>
+                <option value="failed">Failed</option>
+                <option value="paid">Paid</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => fetchPaymentAttempts(attemptPage)}
+                className="px-3 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh
+              </button>
+            </div>
+
+            {/* Table */}
+            <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 uppercase font-bold">
+                  <tr>
+                    <th className="px-4 py-3">Date / Time</th>
+                    <th className="px-4 py-3">User / Owner</th>
+                    <th className="px-4 py-3">Type &amp; Item</th>
+                    <th className="px-4 py-3 text-right">Amount</th>
+                    <th className="px-4 py-3">Attempt Status</th>
+                    <th className="px-4 py-3">Order / Sub ID</th>
+                    <th className="px-4 py-3">Follow-Up</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {attemptsLoading ? (
+                    <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-400">Loading attempts...</td></tr>
+                  ) : attempts.length === 0 ? (
+                    <tr><td colSpan={7} className="px-4 py-8 text-center text-gray-400">No payment attempts found.</td></tr>
+                  ) : (
+                    attempts.map((a) => {
+                      const u = a.user || a.userSnapshot || {};
+                      return (
+                        <tr key={a._id} className="hover:bg-gray-50">
+                          <td className="px-4 py-3 whitespace-nowrap text-gray-600">
+                            {new Date(a.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                          </td>
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-gray-900">{u.name || a.userSnapshot?.name || 'Guest'}</p>
+                            <p className="text-[11px] text-gray-500">{u.phone || a.userSnapshot?.phone || '—'}</p>
+                            <p className="text-[10px] text-gray-400">{u.email || a.userSnapshot?.email || ''}</p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase mb-1 ${
+                              a.type === 'subscription' ? 'bg-purple-100 text-purple-700' :
+                              a.type === 'venue_booking' ? 'bg-blue-100 text-blue-700' :
+                              'bg-amber-100 text-amber-700'
+                            }`}>
+                              {a.type.replace('_', ' ')}
+                            </span>
+                            <p className="font-semibold text-gray-800">{a.targetTitle || '—'}</p>
+                          </td>
+                          <td className="px-4 py-3 text-right font-black text-gray-900">
+                            ₹{Number(a.amount || 0).toLocaleString('en-IN')}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              a.status === 'paid' ? 'bg-emerald-100 text-emerald-700' :
+                              a.status === 'failed' ? 'bg-red-100 text-red-700' :
+                              a.status === 'cancelled' ? 'bg-orange-100 text-orange-700' :
+                              'bg-amber-100 text-amber-700'
+                            }`}>
+                              {a.status}
+                            </span>
+                            {a.recoveredViaWebhook && (
+                              <span className="ml-1 inline-block px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[9px] font-bold">
+                                Webhook Recovered
+                              </span>
+                            )}
+                            {a.failureReason && (
+                              <p className="text-[10px] text-red-500 mt-0.5 max-w-[180px] truncate" title={a.failureReason}>
+                                {a.failureReason}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[10px] text-gray-500">
+                            {a.razorpayOrderId || a.razorpaySubscriptionId || '—'}
+                            {a.razorpayPaymentId && <div className="text-emerald-600">{a.razorpayPaymentId}</div>}
+                          </td>
+                          <td className="px-4 py-3">
+                            <select
+                              value={a.followUpStatus || 'pending'}
+                              onChange={(e) => handleUpdateFollowUp(a._id, e.target.value)}
+                              className="px-2 py-1 border border-gray-200 rounded-lg text-[11px] font-semibold bg-white"
+                            >
+                              <option value="pending">Pending</option>
+                              <option value="contacted">Contacted</option>
+                              <option value="converted">Converted</option>
+                              <option value="closed">Closed</option>
+                            </select>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {attemptTotalPages > 1 && (
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={attemptPage <= 1}
+                  onClick={() => setAttemptPage((p) => p - 1)}
+                  className="px-3 py-1.5 border rounded-lg text-xs font-bold disabled:opacity-50"
+                >
+                  Prev
+                </button>
+                <span className="text-xs font-semibold text-gray-600">Page {attemptPage} / {attemptTotalPages}</span>
+                <button
+                  type="button"
+                  disabled={attemptPage >= attemptTotalPages}
+                  onClick={() => setAttemptPage((p) => p + 1)}
+                  className="px-3 py-1.5 border rounded-lg text-xs font-bold disabled:opacity-50"
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+        <>
         {/* Stats Cards */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
           <div className="bg-white rounded-lg shadow-soft border border-gray-100 p-3 min-w-0">
@@ -369,7 +846,7 @@ export default function AdminPayments() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 text-xs text-gray-500 uppercase">
-                  <th className="px-4 py-2.5 text-left">#</th>
+                  <th className="px-4 py-2.5 text-left">Sr. No.</th>
                   <th className="px-4 py-2.5 text-left">Venue</th>
                   <th className="px-4 py-2.5 text-center">Bookings</th>
                   <th className="px-4 py-2.5 text-center">Confirmed</th>
@@ -528,7 +1005,7 @@ export default function AdminPayments() {
           <table className="w-full">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase">S.No</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Sr. No.</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Payment ID</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Customer</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Venue</th>
@@ -543,7 +1020,7 @@ export default function AdminPayments() {
             <tbody className="divide-y divide-gray-200">
               {filteredPayments.length === 0 ? (
                 <tr>
-                  <td colSpan="9" className="px-6 py-8 text-center text-gray-500">
+                  <td colSpan="10" className="px-6 py-8 text-center text-gray-500">
                     No payments found
                   </td>
                 </tr>
@@ -1221,6 +1698,8 @@ export default function AdminPayments() {
           }}
         />
       )}
+        </>
+        )}
       </PermissionGuard>
     </AdminLayout>
   );

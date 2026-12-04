@@ -6,6 +6,7 @@ import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import { Tag, Plus, X, CheckCircle, XCircle, Trash2, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 
@@ -20,6 +21,8 @@ export default function AdminCoupons() {
   const [coupons, setCoupons] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY);
   const [saving, setSaving] = useState(false);
@@ -93,7 +96,8 @@ export default function AdminCoupons() {
   };
 
   const filtered = coupons.filter(c =>
-    c.code?.toLowerCase().includes(search.toLowerCase())
+    (!search || c.code?.toLowerCase().includes(search.toLowerCase()) || c.venue?.businessName?.toLowerCase().includes(search.toLowerCase())) &&
+    matchesDateRange(c.expiryDate || c.createdAt, startDate, endDate)
   );
 
   const getStatusBadge = (c) => {
@@ -116,18 +120,55 @@ export default function AdminCoupons() {
         <>
 
         {/* Header */}
-        <div className="flex items-center justify-between mb-6">
-          <div className="relative flex-1 max-w-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input type="text" placeholder="Search by code..." value={search}
+            <input type="text" placeholder="Search by code or venue..." value={search}
               onChange={e => setSearch(e.target.value)}
               className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500" />
           </div>
-          <button onClick={() => setShowForm(p => !p)}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-gray-500">From</span>
+            <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            <span className="text-xs text-gray-500">To</span>
+            <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            {(startDate || endDate) && (
+              <button type="button" onClick={() => { setStartDate(''); setEndDate(''); }}
+                className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
+                Clear
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => downloadCsv(
+                'admin-coupons',
+                ['Sr. No.', 'Code', 'Venue', 'Applies To', 'Discount Type', 'Discount Value', 'Min Booking', 'Used', 'Max Uses', 'Expiry Date', 'Active'],
+                filtered.map((c, i) => [
+                  i + 1,
+                  c.code || '',
+                  c.venue?.businessName || 'All Venues',
+                  c.appliesTo || 'total',
+                  c.discountType || '',
+                  c.discountValue || 0,
+                  c.minBookingAmount || 0,
+                  c.usedCount || 0,
+                  c.maxUses ?? 'Unlimited',
+                  c.expiryDate ? new Date(c.expiryDate).toLocaleDateString('en-IN') : '',
+                  c.isActive ? 'Yes' : 'No',
+                ])
+              )}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold"
+            >
+              Export CSV
+            </button>
+            <button onClick={() => setShowForm(p => !p)}
             className="flex items-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-semibold transition-colors">
             {showForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
             {showForm ? 'Cancel' : 'New Coupon'}
           </button>
+          </div>
         </div>
 
         {/* Create Form */}
@@ -206,6 +247,7 @@ export default function AdminCoupons() {
             <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-100">
               <tr>
+                <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Sr. No.</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Code</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Venue</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Applies To</th>
@@ -219,11 +261,12 @@ export default function AdminCoupons() {
             </thead>
             <tbody className="divide-y divide-gray-50">
               {loading ? (
-                <tr><td colSpan={8} className="text-center py-12 text-gray-400">Loading...</td></tr>
+                <tr><td colSpan={10} className="text-center py-12 text-gray-400">Loading...</td></tr>
               ) : filtered.length === 0 ? (
-                <tr><td colSpan={8} className="text-center py-12 text-gray-400">No coupons yet. Create one above.</td></tr>
-              ) : filtered.map(c => (
+                <tr><td colSpan={10} className="text-center py-12 text-gray-400">No coupons yet. Create one above.</td></tr>
+              ) : filtered.map((c, idx) => (
                 <tr key={c._id} className="hover:bg-gray-50 transition-colors">
+                  <td className="px-4 py-3 text-xs font-semibold text-gray-500">{idx + 1}</td>
                   <td className="px-4 py-3">
                     <span className="flex items-center gap-1.5 font-black text-primary-600 tracking-wider text-sm">
                       <Tag className="w-3.5 h-3.5" />{c.code}

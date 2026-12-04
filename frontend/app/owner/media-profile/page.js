@@ -5,6 +5,8 @@ import { useAuthStore } from '@/lib/store';
 import OwnerLayout from '@/components/owner/OwnerLayout';
 import Link from 'next/link';
 import ReelModal from '@/components/media/ReelModal';
+import { shareItem } from '@/lib/share';
+import { LazyVideoThumbnail, LazyImage } from '@/components/common/LazyMedia';
 import {
   Grid,
   Film,
@@ -30,7 +32,8 @@ import {
   TrendingUp,
   BarChart3,
   Copy,
-  Check
+  Check,
+  BadgeCheck
 } from 'lucide-react';
 
 export default function OwnerMediaProfilePage() {
@@ -48,6 +51,27 @@ export default function OwnerMediaProfilePage() {
   const [showEditBioModal, setShowEditBioModal] = useState(false);
   const [activePost, setActivePost] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [followModalType, setFollowModalType] = useState(null); // 'followers' | 'following' | null
+  const [followModalList, setFollowModalList] = useState([]);
+  const [followModalLoading, setFollowModalLoading] = useState(false);
+
+  const openFollowListModal = async (type) => {
+    setFollowModalType(type);
+    setFollowModalLoading(true);
+    setFollowModalList([]);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/media-profile/owner/${type}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFollowModalList(type === 'followers' ? (data.followers || []) : (data.following || []));
+      }
+    } catch (_) {
+    } finally {
+      setFollowModalLoading(false);
+    }
+  };
   const [feedback, setFeedback] = useState({ error: '', success: '' });
 
   // Create Post Form States
@@ -355,10 +379,13 @@ export default function OwnerMediaProfilePage() {
     }
   };
 
-  const shareWhatsApp = () => {
+  const handleShareProfile = () => {
     if (selectedVenue && publicUrl) {
-      const text = `Check out our media profile on RentalMeet! Photos, videos, and direct bookings for ${selectedVenue.businessName}: ${publicUrl}`;
-      window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank');
+      shareItem({
+        title: selectedVenue.businessName || 'RentalMeet Venue',
+        text: `Check out our media profile on RentalMeet! Photos, videos, and direct bookings for ${selectedVenue.businessName}:`,
+        url: publicUrl
+      });
     }
   };
 
@@ -402,157 +429,183 @@ export default function OwnerMediaProfilePage() {
           </div>
         )}
 
-        {/* 1. SOCIAL MEDIA STYLE PROFILE HEADER (IMAGE 1) */}
-        <div className="bg-[#0f172a] text-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-800 space-y-6 relative overflow-hidden">
-          {/* Top Bar with actions */}
-          <div className="flex items-center justify-between border-b border-slate-800/80 pb-4">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Venue Media Profile</span>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-primary-500/20 text-primary-300 border border-primary-500/30">
-                {profile?.subscriptionPlan || 'Starter'}
-              </span>
-            </div>
+        {/* 1. INSTAGRAM-STYLE WHITE PROFILE HEADER */}
+        <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-3xl shadow-sm border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+          <div className="h-1.5 w-full bg-gradient-to-r from-primary-500 via-orange-500 to-emerald-500" />
 
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleOpenCreateModal}
-                className="px-3.5 py-1.5 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-md active:scale-95 transition-all"
-              >
-                <Plus className="w-4 h-4" />
-                Upload Media
-              </button>
-
-              <button
-                onClick={shareWhatsApp}
-                title="Share on WhatsApp"
-                className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs transition-all"
-              >
-                <Share2 className="w-4 h-4 text-green-400" />
-              </button>
-            </div>
-          </div>
-
-          {/* Profile Identity Row */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden bg-slate-800 border-2 border-slate-700 shadow-md flex-shrink-0">
-              {profile?.profilePhoto ? (
-                <img
-                  src={profile.profilePhoto}
-                  alt={profile.businessName}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-slate-500">
-                  <ImageIcon className="w-8 h-8" />
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-1.5 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl sm:text-2xl font-black text-white">
-                  {profile?.businessName || selectedVenue?.businessName}
-                </h1>
-                {profile?.isVerified && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-400 bg-sky-950/60 border border-sky-800/60 px-2 py-0.5 rounded-full">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    Verified Venue Owner
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5 text-xs text-slate-400 font-medium">
-                <MapPin className="w-3.5 h-3.5 text-slate-500" />
-                <span>
-                  {profile?.location?.city || selectedVenue?.location?.city || 'Location'},{' '}
-                  {profile?.location?.state || selectedVenue?.location?.state || 'India'}
+          <div className="p-5 sm:p-8 space-y-6">
+            {/* Top Bar with actions */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Venue Media Profile</span>
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70">
+                  {profile?.subscriptionPlan || 'Starter'}
                 </span>
               </div>
 
-              {/* Bio */}
-              <p className="text-xs text-slate-300 leading-relaxed max-w-2xl pt-1">
-                {profile?.bio || 'Add a bio to attract customers and describe your venue!'}
-              </p>
-            </div>
-          </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleOpenCreateModal}
+                  className="px-3.5 py-2 bg-gradient-to-r from-primary-500 to-primary-600 hover:from-primary-600 hover:to-primary-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm shadow-primary-500/20 active:scale-95 transition-all"
+                >
+                  <Plus className="w-4 h-4" />
+                  Upload Media
+                </button>
 
-          {/* Primary Stats: Posts | Followers | Following */}
-          <div className="grid grid-cols-3 gap-2 bg-slate-800/50 p-3 sm:p-4 rounded-2xl border border-slate-800 text-center">
-            <div>
-              <p className="text-lg sm:text-2xl font-black text-white">{profile?.stats?.posts || 0}</p>
-              <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">Posts</p>
+                <button
+                  onClick={handleShareProfile}
+                  title="Share Profile"
+                  className="p-2 bg-primary-50 hover:bg-primary-100 dark:bg-primary-950/50 dark:hover:bg-primary-900/50 text-primary-600 border border-primary-200/80 dark:border-primary-800/60 rounded-xl text-xs transition-all"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <div>
-              <p className="text-lg sm:text-2xl font-black text-white">{profile?.stats?.followers || 0}</p>
-              <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">Followers</p>
-            </div>
-            <div>
-              <p className="text-lg sm:text-2xl font-black text-white">{profile?.stats?.following || 0}</p>
-              <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">Following</p>
-            </div>
-          </div>
 
-          {/* Action Buttons: Edit Profile | Share Profile */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-            <button
-              onClick={() => setShowEditBioModal(true)}
-              className="py-2.5 px-4 bg-white/10 hover:bg-white/15 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 border border-white/10 transition-all"
-            >
-              <Edit3 className="w-4 h-4" />
-              Edit Bio &amp; Profile
-            </button>
+            {/* Profile Identity Row (Instagram Header) */}
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 sm:gap-8">
+              <div className="shrink-0">
+                <div className="p-[3px] rounded-full bg-gradient-to-tr from-primary-500 via-orange-500 to-emerald-500 shadow-sm">
+                  <div className="p-[3px] rounded-full bg-white dark:bg-slate-900">
+                    <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800">
+                      {profile?.profilePhoto ? (
+                        <img
+                          src={profile.profilePhoto}
+                          alt={profile.businessName}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-slate-400">
+                          <ImageIcon className="w-8 h-8" />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
 
-            <button
-              onClick={copyShareLink}
-              className="py-2.5 px-4 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 shadow-md transition-all"
-            >
-              {copied ? <Check className="w-4 h-4 text-green-300" /> : <Copy className="w-4 h-4" />}
-              {copied ? 'Link Copied!' : 'Share Profile Link'}
-            </button>
+              <div className="space-y-3 flex-1 w-full min-w-0">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+                      {profile?.businessName || selectedVenue?.businessName}
+                    </h1>
+                    {profile?.isVerified && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 px-2 py-0.5 rounded-full">
+                        <BadgeCheck className="w-3.5 h-3.5 text-sky-500" />
+                        Verified Venue
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 font-medium">
+                    <MapPin className="w-3.5 h-3.5 text-primary-600" />
+                    <span>
+                      {profile?.location?.city || selectedVenue?.location?.city || 'Location'},{' '}
+                      {profile?.location?.state || selectedVenue?.location?.state || 'India'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Primary Stats: Posts | Followers | Following */}
+                <div className="grid grid-cols-3 gap-2 bg-slate-50/80 dark:bg-slate-800/60 p-3 rounded-2xl border border-slate-100 dark:border-slate-800 text-center">
+                  <div>
+                    <p className="text-lg sm:text-xl font-black text-slate-900 dark:text-white">{profile?.stats?.posts || 0}</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">Posts</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openFollowListModal('followers')}
+                    className="rounded-xl hover:bg-white dark:hover:bg-slate-800 py-0.5 transition-colors cursor-pointer"
+                  >
+                    <p className="text-lg sm:text-xl font-black text-slate-900 dark:text-white">{profile?.stats?.followers || 0}</p>
+                    <p className="text-[11px] text-primary-600 dark:text-primary-400 font-semibold">Followers</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openFollowListModal('following')}
+                    className="rounded-xl hover:bg-white dark:hover:bg-slate-800 py-0.5 transition-colors cursor-pointer"
+                  >
+                    <p className="text-lg sm:text-xl font-black text-slate-900 dark:text-white">{profile?.stats?.following || 0}</p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold">Following</p>
+                  </button>
+                </div>
+
+                {/* Bio */}
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                  {profile?.bio || 'Add a bio to attract customers and describe your venue!'}
+                </p>
+              </div>
+            </div>
+
+            {/* Action Buttons: Edit Profile | Share Profile */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <button
+                onClick={() => setShowEditBioModal(true)}
+                className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-xl text-xs font-bold flex items-center justify-center gap-2 border border-slate-200/80 dark:border-slate-700 transition-all"
+              >
+                <Edit3 className="w-4 h-4 text-primary-600" />
+                Edit Bio &amp; Profile
+              </button>
+
+              <button
+                onClick={copyShareLink}
+                className="py-2.5 px-4 bg-primary-50 hover:bg-primary-100 dark:bg-primary-950/40 dark:hover:bg-primary-900/40 text-primary-700 dark:text-primary-300 border border-primary-200 dark:border-primary-800/60 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all"
+              >
+                {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                {copied ? 'Link Copied!' : 'Share Profile Link'}
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* 2. ANALYTICS METRICS BAR (IMAGE 1 & 4) */}
-        <div className="grid grid-cols-3 gap-4 bg-white dark:bg-slate-900 p-4 sm:p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm text-center">
-          <div className="space-y-1">
-            <div className="inline-flex p-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600">
-              <Eye className="w-4 h-4" />
+        {/* 2. ENGAGEMENT METRICS STRIP (CLEAN WHITE) */}
+        <div className="grid grid-cols-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 divide-x divide-slate-100 dark:divide-slate-800 shadow-sm py-4 text-center">
+          <div className="space-y-1 px-2">
+            <div className="inline-flex items-center gap-1.5 text-xs text-slate-500 font-semibold">
+              <span className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600">
+                <Eye className="w-3.5 h-3.5" />
+              </span>
+              <span>Total Views</span>
             </div>
             <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white">
               {(profile?.stats?.views || 0).toLocaleString('en-IN')}
             </p>
-            <p className="text-[11px] text-slate-500 font-semibold">Total Views</p>
           </div>
 
-          <div className="space-y-1">
-            <div className="inline-flex p-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600">
-              <Heart className="w-4 h-4" />
+          <div className="space-y-1 px-2">
+            <div className="inline-flex items-center gap-1.5 text-xs text-slate-500 font-semibold">
+              <span className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600">
+                <Heart className="w-3.5 h-3.5" />
+              </span>
+              <span>Total Likes</span>
             </div>
             <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white">
               {(profile?.stats?.likes || 0).toLocaleString('en-IN')}
             </p>
-            <p className="text-[11px] text-slate-500 font-semibold">Total Likes</p>
           </div>
 
-          <div className="space-y-1">
-            <div className="inline-flex p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600">
-              <Calendar className="w-4 h-4" />
+          <div className="space-y-1 px-2">
+            <div className="inline-flex items-center gap-1.5 text-xs text-slate-500 font-semibold">
+              <span className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600">
+                <Calendar className="w-3.5 h-3.5" />
+              </span>
+              <span>Enquiries Generated</span>
             </div>
             <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white">
               {(profile?.stats?.enquiries || 0).toLocaleString('en-IN')}
             </p>
-            <p className="text-[11px] text-slate-500 font-semibold">Enquiries Generated</p>
           </div>
         </div>
 
-        {/* Section Header: My Media & Public Profile Pill (Exact Match to Image 1) */}
-        <div className="flex items-center justify-between px-2 pt-2">
-          <h3 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">My Media</h3>
+        {/* Section Header: My Media & Public Profile Pill */}
+        <div className="flex items-center justify-between px-1 pt-1">
+          <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">My Media</h3>
           {selectedVenue?.sku && (
             <Link
               href={`/venues/${selectedVenue.sku}/media`}
               target="_blank"
-              className="px-4 py-1.5 bg-[#00ba51] hover:bg-[#009e44] text-white text-xs font-bold rounded-full shadow-sm flex items-center gap-1.5 transition-all"
+              className="px-4 py-1.5 bg-[#00ba51] hover:bg-[#00a347] text-white text-xs font-bold rounded-full shadow-sm flex items-center gap-1.5 transition-all"
             >
               <span>Public Profile</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -560,15 +613,15 @@ export default function OwnerMediaProfilePage() {
           )}
         </div>
 
-        {/* 3. TABS: Posts | Videos | Photos | Analytics (IMAGE 2) */}
-        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        {/* 3. TABS: Posts | Videos | Photos | Analytics */}
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
           <div className="flex items-center justify-around border-b border-slate-100 dark:border-slate-800 text-xs font-bold">
             <button
               onClick={() => setActiveTab('posts')}
               className={`flex-1 py-4 flex items-center justify-center gap-2 border-b-2 transition-all ${
                 activeTab === 'posts'
-                  ? 'border-primary-600 text-primary-600 dark:text-primary-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                  ? 'border-primary-600 text-primary-600 dark:text-primary-400 bg-primary-50/40 dark:bg-primary-950/20'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               <Grid className="w-4 h-4" />
@@ -579,20 +632,20 @@ export default function OwnerMediaProfilePage() {
               onClick={() => setActiveTab('videos')}
               className={`flex-1 py-4 flex items-center justify-center gap-2 border-b-2 transition-all ${
                 activeTab === 'videos'
-                  ? 'border-primary-600 text-primary-600 dark:text-primary-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                  ? 'border-primary-600 text-primary-600 dark:text-primary-400 bg-primary-50/40 dark:bg-primary-950/20'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               <Film className="w-4 h-4" />
-              <span>Videos</span>
+              <span>Reels</span>
             </button>
 
             <button
               onClick={() => setActiveTab('photos')}
               className={`flex-1 py-4 flex items-center justify-center gap-2 border-b-2 transition-all ${
                 activeTab === 'photos'
-                  ? 'border-primary-600 text-primary-600 dark:text-primary-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                  ? 'border-primary-600 text-primary-600 dark:text-primary-400 bg-primary-50/40 dark:bg-primary-950/20'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               <ImageIcon className="w-4 h-4" />
@@ -603,8 +656,8 @@ export default function OwnerMediaProfilePage() {
               onClick={() => setActiveTab('analytics')}
               className={`flex-1 py-4 flex items-center justify-center gap-2 border-b-2 transition-all ${
                 activeTab === 'analytics'
-                  ? 'border-primary-600 text-primary-600 dark:text-primary-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                  ? 'border-primary-600 text-primary-600 dark:text-primary-400 bg-primary-50/40 dark:bg-primary-950/20'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               <BarChart3 className="w-4 h-4" />
@@ -698,42 +751,40 @@ export default function OwnerMediaProfilePage() {
               /* POSTS / VIDEOS / PHOTOS GRID */
               <div>
                 {loading ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 animate-pulse">
+                  <div className="grid grid-cols-3 gap-1.5 sm:gap-3 animate-pulse">
                     {[1, 2, 3, 4, 5, 6].map((i) => (
-                      <div key={i} className="aspect-square bg-slate-200 dark:bg-slate-800 rounded-2xl" />
+                      <div key={i} className="aspect-[4/5] bg-slate-100 dark:bg-slate-800 rounded-xl sm:rounded-2xl" />
                     ))}
                   </div>
                 ) : posts.length === 0 ? (
-                  <div className="text-center py-12 space-y-3">
-                    <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
+                  <div className="text-center py-14 space-y-3">
+                    <div className="w-14 h-14 rounded-full bg-primary-50 dark:bg-primary-950/40 border border-primary-100 dark:border-primary-800/50 text-primary-600 flex items-center justify-center mx-auto">
                       <Camera className="w-6 h-6" />
                     </div>
-                    <p className="text-sm font-bold text-slate-700 dark:text-slate-300">No media posts yet</p>
+                    <p className="text-sm font-bold text-slate-800 dark:text-slate-200">No media posts yet</p>
                     <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                      Click "+ Upload Media" to showcase your venue's setups, halls, lighting, and events!
+                      Click "+ Upload Media" to showcase your venue&apos;s setups, halls, lighting, and events!
                     </p>
                     <button
                       onClick={handleOpenCreateModal}
-                      className="px-4 py-2 bg-primary-600 hover:bg-primary-500 text-white font-bold text-xs rounded-xl shadow-sm"
+                      className="px-4 py-2 bg-gradient-to-r from-primary-500 to-primary-600 hover:from-primary-600 hover:to-primary-700 text-white font-bold text-xs rounded-xl shadow-sm"
                     >
                       Upload First Post
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                  <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
                     {posts.map((post) => (
                       <div
                         key={post._id}
                         onClick={() => setActivePost(post)}
-                        className="group relative aspect-[9/16] rounded-2xl overflow-hidden bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm cursor-pointer transition-all hover:shadow-xl hover:-translate-y-0.5"
+                        className="group relative aspect-[4/5] rounded-xl sm:rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-800 shadow-xs cursor-pointer transition-all hover:shadow-lg"
                       >
                         {post.mediaType === 'video' ? (
                           <div className="relative w-full h-full">
-                            <video
-                              src={post.mediaUrl}
-                              className="w-full h-full object-cover"
-                              muted
-                              playsInline
+                            <LazyVideoThumbnail
+                              post={post}
+                              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                             />
                             <div className="absolute top-2.5 right-2.5 p-1.5 bg-black/60 backdrop-blur-md rounded-lg text-white">
                               <Film className="w-3.5 h-3.5" />
@@ -741,7 +792,7 @@ export default function OwnerMediaProfilePage() {
                           </div>
                         ) : (
                           <div className="relative w-full h-full">
-                            <img
+                            <LazyImage
                               src={post.mediaUrl}
                               alt={post.title || 'Venue post'}
                               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
@@ -1196,12 +1247,90 @@ export default function OwnerMediaProfilePage() {
               sku: selectedVenue?.sku || profile?.sku
             }}
             token={token}
+            canViewStats={true}
             onClose={() => setActivePost(null)}
             onSelectPost={(p) => setActivePost(p)}
-            onToggleLike={() => {}}
-            onToggleSave={() => {}}
-            onAddComment={() => {}}
+            onPostUpdated={(updatedPost) => {
+              setActivePost(updatedPost);
+              setPosts((prev) => prev.map((item) => (item._id === updatedPost._id ? updatedPost : item)));
+            }}
           />
+        )}
+
+        {/* 7. FOLLOWERS / FOLLOWING DIRECTORY MODAL */}
+        {followModalType && (
+          <div
+            className="fixed inset-0 z-[130] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setFollowModalType(null)}
+          >
+            <div
+              className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 max-h-[80vh] flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+                <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
+                  {followModalType === 'followers' ? 'Venue Followers' : 'Accounts Following'} ({followModalList.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setFollowModalType(null)}
+                  className="text-slate-400 hover:text-slate-600"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+                {followModalLoading ? (
+                  <p className="text-xs text-slate-400 text-center py-8">Loading...</p>
+                ) : followModalList.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-8">
+                    {followModalType === 'followers'
+                      ? 'No followers yet.'
+                      : 'Not following any venue profiles yet.'}
+                  </p>
+                ) : followModalType === 'followers' ? (
+                  followModalList.map((f) => (
+                    <div key={f._id} className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+                      <img
+                        src={f.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(f.name)}&background=random`}
+                        alt={f.name}
+                        className="w-9 h-9 rounded-full object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{f.name}</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {f.venueName ? `Followed ${f.venueName}` : f.role}
+                        </p>
+                      </div>
+                      <span className="text-[10px] text-slate-400 shrink-0">
+                        {f.followedAt ? new Date(f.followedAt).toLocaleDateString('en-IN') : ''}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  followModalList.map((f) => (
+                    <Link
+                      key={f._id}
+                      href={f.sku ? `/venues/${f.sku}/media` : '/venues'}
+                      className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 hover:border-primary-300 transition-colors"
+                    >
+                      <img
+                        src={f.image || '/logo.png'}
+                        alt={f.businessName}
+                        className="w-9 h-9 rounded-xl object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{f.businessName}</p>
+                        <p className="text-[11px] text-slate-400 truncate">{f.city}</p>
+                      </div>
+                      <ExternalLink className="w-3.5 h-3.5 text-primary-600 shrink-0" />
+                    </Link>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
         )}
 
       </div>

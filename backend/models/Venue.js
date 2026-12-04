@@ -77,6 +77,14 @@ const venueSchema = new mongoose.Schema({
     index: true,
     immutable: true // Permanent SKU: once created, it cannot be modified to avoid broken SEO links
   },
+  // Auto-generated human-readable Venue ID (e.g. RM-VEN-2026-0001)
+  venueId: {
+    type: String,
+    unique: true,
+    sparse: true,
+    index: true,
+    immutable: true
+  },
   
   // STEP 1: Basic Information
   businessName: {
@@ -89,6 +97,10 @@ const venueSchema = new mongoose.Schema({
     required: true,
     trim: true
     // No enum - accepts any venue type name from VenueType collection
+  }],
+  venueTypeIds: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'VenueType'
   }],
   foodType: {
     type: String,
@@ -188,11 +200,6 @@ const venueSchema = new mongoose.Schema({
     area: { type: String, default: '' },
     pincode: { type: String, default: '' },
     googleMapLink: { type: String, default: '' },
-    parkingAvailability: {
-      type: String,
-      enum: ['Free', 'Paid', 'Limited', 'None'],
-      default: 'None'
-    },
     parkingDetails: {
       type: { type: String, enum: ['Free', 'Paid', 'Limited', 'None'], default: 'None' },
       carsCapacity: { type: Number, default: 0 },
@@ -389,12 +396,6 @@ const venueSchema = new mongoose.Schema({
       default: 9,
       min: 0,
       max: 100
-    },
-    percentage: {
-      type: Number,
-      default: 5,
-      min: 0,
-      max: 100
     }
   },
   
@@ -445,10 +446,6 @@ const venueSchema = new mongoose.Schema({
       type: String,
       default: '1 Day'
     },
-    blackoutDates: [{
-      date: Date,
-      reason: String
-    }],
     confirmationHours: {
       type: Number,
       default: 3,
@@ -756,7 +753,14 @@ const calculateVenueProfileCompletion = (venue = {}) => {
   );
   if (hasPricing) score += 25;
 
-  const imgCount = venue.images?.length || 0;
+  const validImages = Array.isArray(venue.images)
+    ? venue.images.filter((img) => {
+        const u = typeof img === 'string' ? img.trim() : String(img?.url || '').trim();
+        return Boolean(u && u !== '/her-img2.jpg' && u !== '/hero-img.jpg');
+      })
+    : [];
+  const imgCount = validImages.length;
+  const hasPhotos = imgCount >= 1;
   if (imgCount >= 1) score += 5;
   if (imgCount >= 3) score += 5;
   if (imgCount >= 5) score += 5;
@@ -774,13 +778,13 @@ const calculateVenueProfileCompletion = (venue = {}) => {
 
   let profileCompletion = Math.min(100, Math.max(0, score));
 
-  // Strict Rule: If pricing is NOT configured, profile completion cannot exceed 65% so it can NEVER reach 70%
-  if (!hasPricing) {
+  // Strict Rule: Pricing AND at least 1 photo are mandatory; without them completion is capped at 65% and cannot be Verified
+  if (!hasPricing || !hasPhotos) {
     profileCompletion = Math.min(65, profileCompletion);
   }
 
-  // Strict Rule: Verified is strictly dependent on profile completion score >= 70 AND pricing configured. No bypass fallback!
-  const isVerified = Boolean(hasPricing && profileCompletion >= 70);
+  // Strict Rule: Verified requires pricing configured + at least 1 photo + profileCompletion >= 70
+  const isVerified = Boolean(hasPricing && hasPhotos && profileCompletion >= 70);
 
   return { profileCompletion, isVerified };
 };
@@ -792,6 +796,18 @@ venueSchema.pre('save', async function (next) {
   if (!this.sku) {
     const baseSKU = generateSKU(this.businessName, this.location?.city || '');
     this.sku = await ensureUniqueSKU(baseSKU);
+  }
+
+  // Generate permanent sequential Venue ID (RM-VEN-YEAR-XXXX) if missing
+  if (!this.venueId) {
+    try {
+      const Counter = require('./Counter');
+      const year = new Date().getFullYear();
+      const seq = await Counter.getNextSequence(`venue_${year}`);
+      this.venueId = `RM-VEN-${year}-${String(seq).padStart(4, '0')}`;
+    } catch (idErr) {
+      this.venueId = `RM-VEN-${Date.now().toString().slice(-6)}`;
+    }
   }
 
   // Calculate profile completion score (0-100%) and verified flag automatically
@@ -841,6 +857,7 @@ venueSchema.index({ owner: 1 });
 venueSchema.index({ status: 1 });
 venueSchema.index({ 'location.city': 1 });
 venueSchema.index({ venueType: 1 });
+venueSchema.index({ venueTypeIds: 1 });
 venueSchema.index({ foodType: 1 });
 
 // 1. Primary Public Browse Index (Verified First -> Profile Score -> Newest)
@@ -887,12 +904,22 @@ venueSchema.index(
 
 // 8. Rating & Newest Sort Indexes (avoids blocking in-memory SORT)
 venueSchema.index(
-  { status: 1, isActive: 1, isVerified: -1, averageRating: -1, createdAt: -1 },
+  { status: 1, isActive: 1, isVerified: -1, rating: -1, reviewCount: -1, createdAt: -1 },
   { name: 'idx_venues_browse_rating' }
 );
 venueSchema.index(
   { status: 1, isActive: 1, isVerified: -1, createdAt: -1 },
   { name: 'idx_venues_browse_newest' }
 );
+
+// Auto-invalidate venue discovery cache on any write mutation
+const invalidateVenueCache = () => {
+  try {
+    require('../utils/cache').delByPrefix('venues:');
+  } catch {}
+};
+['save', 'findOneAndUpdate', 'updateOne', 'updateMany', 'deleteOne', 'findOneAndDelete'].forEach((hook) => {
+  venueSchema.post(hook, invalidateVenueCache);
+});
 
 module.exports = mongoose.model('Venue', venueSchema);

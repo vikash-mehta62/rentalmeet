@@ -8,12 +8,13 @@ import { categoryIconMap } from '@/data/serviceData';
 import { useAuthStore } from '@/lib/store';
 import { trackCustomEvent } from '@/lib/analytics';
 import { useFavorites } from '@/lib/favorites';
+import { shareItem } from '@/lib/share';
 import ServiceQuotationModal from '@/components/service/ServiceQuotationModal';
 import {
   ArrowLeft, MapPin, BadgeCheck, Package, FileText,
   Plus, Minus, Download, ChevronLeft, ChevronRight,
   Clock, Globe, Instagram, Facebook, Star, X, CheckCircle2, Share2,
-  PauseCircle,
+  PauseCircle, Info, Briefcase,
   Heart
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -339,37 +340,11 @@ export default function ServiceDetailPage() {
 
   const handleShareService = async () => {
     const shareUrl = typeof window !== 'undefined' ? window.location.href : `${process.env.NEXT_PUBLIC_SITE_URL || ''}/other-services/${id}`;
-    const shareData = {
+    await shareItem({
       title: svc?.title || 'RentalMeet Service',
       text: `Check out this service on RentalMeet: ${svc?.title || ''}`,
       url: shareUrl
-    };
-
-    if (navigator.share) {
-      try {
-        await navigator.share(shareData);
-      } catch (err) {
-        // User cancelled share — no error toast needed
-        if (err?.name !== 'AbortError') {
-          // Fallback to clipboard if share fails for other reasons
-          try {
-            await navigator.clipboard.writeText(shareUrl);
-            toast.success('Service link copied to clipboard');
-          } catch {
-            toast.error('Unable to share service');
-          }
-        }
-      }
-      return;
-    }
-
-    // Fallback for browsers without Web Share API
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      toast.success('Service link copied to clipboard');
-    } catch {
-      toast.error('Unable to copy service link');
-    }
+    });
   };
 
   // Build booking payload for API
@@ -456,7 +431,13 @@ export default function ServiceDetailPage() {
       const orderRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/create-order`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ amount: finalTotal, bookingType: 'service' })
+        body: JSON.stringify({
+          amount: finalTotal,
+          bookingType: 'service',
+          targetTitle: svc?.title || 'Vendor Service Booking',
+          targetId: svc?._id || '',
+          bookingPayload: buildBookingPayload({ status: 'pending', paymentStatus: 'paid', amount: finalTotal })
+        })
       });
       const orderData = await orderRes.json();
       if (!orderData.success) {
@@ -527,6 +508,18 @@ export default function ServiceDetailPage() {
         },
         modal: {
           ondismiss: () => {
+            if (token) {
+              fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({
+                  attemptId: orderData.attemptId,
+                  razorpayOrderId: orderData.order?.id,
+                  status: 'cancelled',
+                  failureReason: 'User closed Razorpay checkout'
+                })
+              }).catch(() => {});
+            }
             trackCustomEvent('payment_failed', { serviceId: svc._id, amount: finalTotal, reason: 'cancelled' }, 'conversion');
             toast.error('Payment cancelled');
             setSubmitting(false);
@@ -535,6 +528,20 @@ export default function ServiceDetailPage() {
       };
 
       const rzp = new window.Razorpay(options);
+      rzp.on('payment.failed', (resp) => {
+        if (token) {
+          fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({
+              attemptId: orderData.attemptId,
+              razorpayOrderId: orderData.order?.id,
+              status: 'failed',
+              failureReason: resp?.error?.description || 'Payment failed'
+            })
+          }).catch(() => {});
+        }
+      });
       rzp.open();
     } catch (e) {
       console.error(e);
@@ -633,7 +640,14 @@ export default function ServiceDetailPage() {
                 </div>
                 <div className="flex flex-wrap gap-4 text-sm text-gray-500 mb-4">
                   <span className="flex items-center gap-1"><MapPin className="w-4 h-4 text-primary-500" />{[svc.city, svc.state].filter(Boolean).join(', ') || '—'}</span>
-                  <span className="flex items-center gap-1 text-green-600"><BadgeCheck className="w-4 h-4" />Verified Vendor</span>
+                  {svc.isVerified ? (
+                    <span className="flex items-center gap-1 text-green-600 font-semibold"><BadgeCheck className="w-4 h-4" />Verified Vendor</span>
+                  ) : (
+                    <span className="flex items-center gap-1 text-amber-700 font-semibold"><Info className="w-4 h-4" />Info Listed</span>
+                  )}
+                  {Number(svc.experienceYears) > 0 && (
+                    <span className="flex items-center gap-1 text-slate-700 font-semibold"><Briefcase className="w-4 h-4 text-primary-500" />{svc.experienceYears}+ Years Experience</span>
+                  )}
                   {svc.vendor?.companyName && <span className="text-gray-400">{svc.vendor.companyName}</span>}
                 </div>
                 {svc.description && <p className="text-gray-600 leading-relaxed mb-4">{svc.description}</p>}
@@ -865,9 +879,14 @@ export default function ServiceDetailPage() {
                       </p>
                     )}
                     {svc.isBookingStopped && (
-                      <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold flex items-center gap-2">
-                        <PauseCircle className="w-4 h-4 flex-shrink-0 text-rose-600" />
-                        <span>Online bookings are temporarily paused for this service.</span>
+                      <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-start gap-2">
+                        <PauseCircle className="w-4 h-4 flex-shrink-0 text-rose-600 mt-0.5" />
+                        <div>
+                          <p className="font-bold">Online Bookings Paused</p>
+                          <p className="text-[11px] text-rose-600 mt-0.5">
+                            {svc.stopBookingReason || 'Online bookings are temporarily paused for this service.'}
+                          </p>
+                        </div>
                       </div>
                     )}
                   </div>

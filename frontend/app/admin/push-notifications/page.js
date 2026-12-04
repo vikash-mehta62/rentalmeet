@@ -654,7 +654,8 @@ export default function PushNotificationsAdmin() {
                   <table className="w-full text-left text-sm border-collapse">
                     <thead>
                       <tr className="border-b border-gray-100 text-gray-400 font-semibold text-xs bg-gray-50/60 uppercase">
-                        <th className="py-3.5 px-4 rounded-l-xl">Target</th>
+                        <th className="py-3.5 px-4 rounded-l-xl">Sr. No.</th>
+                        <th className="py-3.5 px-4">Target</th>
                         <th className="py-3.5 px-4">Title</th>
                         <th className="py-3.5 px-4">Message</th>
                         <th className="py-3.5 px-4">Image</th>
@@ -666,11 +667,12 @@ export default function PushNotificationsAdmin() {
                     <tbody className="divide-y divide-gray-100">
                       {manualHistory.length === 0 ? (
                         <tr>
-                          <td colSpan="7" className="py-8 text-center text-gray-400 text-xs">No notification history found</td>
+                          <td colSpan="8" className="py-8 text-center text-gray-400 text-xs">No notification history found</td>
                         </tr>
                       ) : (
-                        manualHistory.map((item) => (
+                        manualHistory.map((item, idx) => (
                           <tr key={item._id} className="hover:bg-gray-50/40 transition-all text-xs text-gray-600">
+                            <td className="py-4 px-4 font-semibold text-gray-500">{idx + 1}</td>
                             <td className="py-4 px-4">
                               <span className="px-2.5 py-1 bg-amber-50 text-amber-800 font-bold rounded-lg uppercase tracking-wider text-[10px]">
                                 {item.data?.targetType === 'topic' ? `Topic: ${item.data?.targetTopic}` : item.data?.targetType || 'all'}
@@ -772,7 +774,8 @@ export default function PushNotificationsAdmin() {
                     <table className="w-full text-left text-sm border-collapse">
                       <thead>
                         <tr className="border-b border-gray-100 text-gray-400 font-semibold text-xs bg-gray-50/60 uppercase">
-                          <th className="py-3 px-4 rounded-l-xl">Topic Name</th>
+                          <th className="py-3 px-4 rounded-l-xl">Sr. No.</th>
+                          <th className="py-3 px-4">Topic Name</th>
                           <th className="py-3 px-4">Topic Slug (FCM)</th>
                           <th className="py-3 px-4">Description</th>
                           <th className="py-3 px-4">Subscribers</th>
@@ -782,11 +785,12 @@ export default function PushNotificationsAdmin() {
                       <tbody className="divide-y divide-gray-100">
                         {topics.length === 0 ? (
                           <tr>
-                            <td colSpan="5" className="py-8 text-center text-gray-400 text-xs">No topics created yet</td>
+                            <td colSpan="6" className="py-8 text-center text-gray-400 text-xs">No topics created yet</td>
                           </tr>
                         ) : (
-                          topics.map((topic) => (
+                          topics.map((topic, idx) => (
                             <tr key={topic._id} className="hover:bg-gray-50/40 transition-all text-xs text-gray-600">
+                              <td className="py-4 px-4 font-semibold text-gray-500">{idx + 1}</td>
                               <td className="py-4 px-4 font-bold text-gray-900">{topic.name}</td>
                               <td className="py-4 px-4">
                                 <span className="font-mono bg-gray-100 text-gray-700 px-2 py-0.5 rounded text-[11px]">{topic.slug}</span>

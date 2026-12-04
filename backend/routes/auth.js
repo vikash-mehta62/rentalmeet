@@ -1,5 +1,5 @@
 const express = require('express');
-const { register, login, getMe, updateProfile, changePassword, deleteAccount, deactivateAccount, uploadKYC, employeeSelfUpdate, getReferrerByCode, forgotPassword, resetPassword, sendEmailOtp, verifyEmailOtp, sendPhoneOtp, verifyPhoneOtp } = require('../controllers/authController');
+const { register, login, getMe, updateProfile, updateDashboardPreferences, changePassword, deleteAccount, deactivateAccount, uploadKYC, employeeSelfUpdate, getReferrerByCode, forgotPassword, resetPassword, sendEmailOtp, verifyEmailOtp, sendPhoneOtp, verifyPhoneOtp } = require('../controllers/authController');
 const { protect } = require('../middleware/auth');
 const { upload } = require('../middleware/upload');
 
@@ -16,6 +16,7 @@ router.post('/reset-password', resetPassword);
 router.get('/referrer/:code', getReferrerByCode);
 router.get('/me', protect, getMe);
 router.put('/update-profile', protect, updateProfile);
+router.put('/dashboard-preferences', protect, updateDashboardPreferences);
 router.put('/change-password', protect, changePassword);
 router.delete('/delete-account', protect, deleteAccount);
 router.put('/deactivate-account', protect, deactivateAccount);

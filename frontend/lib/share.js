@@ -31,7 +31,13 @@ export async function shareItem({ title, text, url }) {
     }
   }
 
-  // Fallback: Copy to clipboard
+  // Fallback 1: Open unified multi-app Share Sheet modal if mounted
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('rm-open-share-sheet', { detail: shareData }));
+    return { success: true, method: 'sheet' };
+  }
+
+  // Fallback 2: Copy to clipboard
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(shareUrl);

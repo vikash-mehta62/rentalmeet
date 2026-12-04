@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAuthStore } from '@/lib/store';
+import ListFilterBar from '@/components/common/ListFilterBar';
+import { downloadCsv } from '@/lib/csvExport';
 import VendorLayout from '@/components/vendor/VendorLayout';
 import toast from 'react-hot-toast';
 import {
@@ -199,6 +201,8 @@ export default function VendorPayments() {
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [selectedBooking, setSelectedBooking] = useState(null);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const LIMIT = 20;
 
   const fetchPayments = useCallback(async (pg = 1) => {
@@ -207,6 +211,8 @@ export default function VendorPayments() {
     try {
       const params = new URLSearchParams({ page: pg, limit: LIMIT });
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor/payments?${params}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -219,9 +225,9 @@ export default function VendorPayments() {
       }
     } catch { toast.error('Failed to load payments'); }
     finally { setLoading(false); }
-  }, [token, statusFilter]);
+  }, [token, statusFilter, startDate, endDate]);
 
-  useEffect(() => { setPage(1); fetchPayments(1); }, [statusFilter]);
+  useEffect(() => { setPage(1); fetchPayments(1); }, [statusFilter, startDate, endDate]);
   useEffect(() => { fetchPayments(page); }, [page]);
 
   useEffect(() => {
@@ -259,29 +265,47 @@ export default function VendorPayments() {
           ))}
         </div>
 
-        {/* Filters */}
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 mb-5 flex flex-wrap gap-3 items-center">
-          <div className="relative flex-1 min-w-[180px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input
-              value={searchInput}
-              onChange={e => setSearchInput(e.target.value)}
-              placeholder="Search booking, customer, service..."
-              className="w-full pl-9 pr-3 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-            />
-          </div>
-          <select
-            value={statusFilter}
-            onChange={e => setStatusFilter(e.target.value)}
-            className="px-3 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 bg-white"
-          >
-            <option value="all">All Payments</option>
-            <option value="paid">Paid</option>
-            <option value="pending">Pending</option>
-            <option value="failed">Failed</option>
-          </select>
-          <span className="text-xs text-gray-400 ml-auto">{total} bookings</span>
-        </div>
+        <ListFilterBar
+          search={searchInput}
+          onSearchChange={setSearchInput}
+          searchPlaceholder="Search booking, customer, service..."
+          filters={[
+            {
+              key: 'status',
+              label: 'Payment',
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: [
+                { value: 'all', label: 'All Payments' },
+                { value: 'paid', label: 'Paid' },
+                { value: 'pending', label: 'Pending' },
+                { value: 'failed', label: 'Failed' },
+              ],
+            },
+          ]}
+          startDate={startDate}
+          endDate={endDate}
+          onStartDateChange={setStartDate}
+          onEndDateChange={setEndDate}
+          onReset={() => { setSearchInput(''); setSearch(''); setStatusFilter('all'); setStartDate(''); setEndDate(''); }}
+          onExportCsv={() => downloadCsv(
+            'vendor-payments',
+            ['Sr. No.', 'Booking #', 'Customer', 'Phone', 'Service', 'Event Date', 'Amount', 'Payment Status', 'Booking Status', 'Settlement'],
+            filtered.map((b, i) => [
+              (page - 1) * LIMIT + i + 1,
+              b.bookingNumber || '',
+              b.customerInfo?.name || '',
+              b.customerInfo?.phone || '',
+              b.serviceSnapshot?.title || b.service?.title || '',
+              b.eventDate ? new Date(b.eventDate).toLocaleDateString('en-IN') : '',
+              b.pricing?.total ?? b.amount ?? 0,
+              b.paymentStatus || '',
+              b.status || '',
+              b.settlementStatus || 'unsettled',
+            ])
+          )}
+          totalCount={total}
+        />
 
         {/* Table */}
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
@@ -302,14 +326,15 @@ export default function VendorPayments() {
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 border-b border-gray-100">
                     <tr>
-                      {['Booking #', 'Customer', 'Service', 'Event Date', 'Amount', 'Payment', 'Booking Status', 'Settlement', ''].map(h => (
-                        <th key={h} className="px-4 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">{h}</th>
+                      {['Sr. No.', 'Booking #', 'Customer', 'Service', 'Event Date', 'Amount', 'Payment', 'Booking Status', 'Settlement', ''].map((h, idx) => (
+                        <th key={h || idx} className="px-4 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-50">
-                    {filtered.map(b => (
+                    {filtered.map((b, idx) => (
                       <tr key={b._id} className="hover:bg-gray-50 transition-colors">
+                        <td className="px-4 py-3 text-xs font-semibold text-gray-500">{(page - 1) * LIMIT + idx + 1}</td>
                         <td className="px-4 py-3">
                           <code className="text-xs font-mono text-primary-600 bg-primary-50 px-1.5 py-0.5 rounded">
                             {b.bookingNumber}

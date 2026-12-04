@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/store';
 import OwnerLayout from '@/components/owner/OwnerLayout';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import EnquiryDetailModal from '@/components/enquiry/EnquiryDetailModal';
 import {
   Calendar, CheckCircle2, Clock, MapPin, IndianRupee,
@@ -20,6 +21,8 @@ export default function OwnerEnquiries() {
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState('all');
   const [searchInput, setSearchInput] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [selectedEnquiry, setSelectedEnquiry] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
 
@@ -64,8 +67,11 @@ export default function OwnerEnquiries() {
         e.venue?.businessName?.toLowerCase().includes(q)
       );
     }
+    if (startDate || endDate) {
+      list = list.filter(e => matchesDateRange(e.createdAt, startDate, endDate));
+    }
     setFilteredEnquiries(list);
-  }, [filterStatus, searchInput, enquiries]);
+  }, [filterStatus, searchInput, startDate, endDate, enquiries]);
 
   const handleStatusUpdate = async (id, newStatus) => {
     setUpdatingId(id);
@@ -148,6 +154,33 @@ export default function OwnerEnquiries() {
                 {st}
               </button>
             ))}
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 border border-gray-200 rounded-xl bg-gray-50">
+              <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="bg-transparent text-xs outline-none" title="From Date" />
+              <span className="text-xs text-gray-400">to</span>
+              <input type="date" value={endDate} min={startDate || undefined} onChange={e => setEndDate(e.target.value)} className="bg-transparent text-xs outline-none" title="To Date" />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                downloadCsv(
+                  `owner-enquiries-${new Date().toISOString().split('T')[0]}.csv`,
+                  ['Sr. No.', 'Enquiry #', 'Customer', 'Phone', 'Venue', 'Status', 'Created At'],
+                  filteredEnquiries.map((e, i) => [
+                    i + 1,
+                    e.enquiryNumber || '',
+                    e.customerDetails?.name || '',
+                    e.customerDetails?.phone || '',
+                    e.venue?.businessName || '',
+                    e.status || 'pending',
+                    e.createdAt ? new Date(e.createdAt).toLocaleDateString('en-IN') : ''
+                  ])
+                );
+                toast.success('Enquiries exported to CSV');
+              }}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+            >
+              Export CSV
+            </button>
           </div>
         </div>
 
@@ -162,7 +195,7 @@ export default function OwnerEnquiries() {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredEnquiries.map((enq) => {
+            {filteredEnquiries.map((enq, enqIdx) => {
               const bd = enq.bookingDetails || {};
               const cd = enq.customerDetails || {};
               const cleanPhone = (cd.phone || '').replace(/\D/g, '');
@@ -173,6 +206,7 @@ export default function OwnerEnquiries() {
                     {/* Header */}
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <div>
+                        <span className="text-[11px] font-bold text-primary-700 bg-primary-50 px-2 py-0.5 rounded mr-1.5">Sr. No. {enqIdx + 1}</span>
                         <span className="text-[11px] font-mono font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded">
                           #{enq.enquiryNumber}
                         </span>

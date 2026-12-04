@@ -34,6 +34,8 @@ export default function AdminRevenuePage() {
   const [stats, setStats] = useState({ totalRevenue: 0 });
   const [expenseSummary, setExpenseSummary] = useState({ totalExpenditure: 0, totalRecords: 0 });
   const [liabilitySummary, setLiabilitySummary] = useState({ totalAmount: 0, totalPaid: 0, totalPending: 0 });
+  const [subSummary, setSubSummary] = useState({ count: 0, baseAmount: 0, gstAmount: 0, totalRevenue: 0 });
+  const [subRecords, setSubRecords] = useState([]);
 
   // Pagination states
   const [payments, setPayments] = useState([]);
@@ -97,7 +99,7 @@ export default function AdminRevenuePage() {
       payQuery.append('page', currentPage);
       payQuery.append('limit', '10');
 
-      const [paymentRes, expenseRes, liabilityRes] = await Promise.all([
+      const [paymentRes, expenseRes, liabilityRes, subRes] = await Promise.all([
         fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/payments?${payQuery.toString()}`, {
           headers: { Authorization: `Bearer ${token}` }
         }),
@@ -106,12 +108,16 @@ export default function AdminRevenuePage() {
         }),
         fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/liabilities${rangeParams}`, {
           headers: { Authorization: `Bearer ${token}` }
+        }),
+        fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/subscriptions/revenue-summary${rangeParams}`, {
+          headers: { Authorization: `Bearer ${token}` }
         })
       ]);
 
       const data = await paymentRes.json();
       const expenseData = await expenseRes.json();
       const liabilityData = await liabilityRes.json();
+      const subData = await subRes.json().catch(() => ({}));
       if (data.success) {
         setStats(data.stats || { totalRevenue: 0 });
         setPayments(data.payments || []);
@@ -119,6 +125,8 @@ export default function AdminRevenuePage() {
         setTotalRecords(data.total || 0);
         setExpenseSummary(expenseData?.summary || { totalExpenditure: 0, totalRecords: 0 });
         setLiabilitySummary(liabilityData?.summary || { totalAmount: 0, totalPaid: 0, totalPending: 0 });
+        setSubSummary(subData?.summary || { count: 0, baseAmount: 0, gstAmount: 0, totalRevenue: 0 });
+        setSubRecords(subData?.subscriptions || []);
       } else {
         toast.error('Revenue data load failed');
       }
@@ -130,11 +138,24 @@ export default function AdminRevenuePage() {
   };
 
   const revenue = useMemo(() => {
-    const payment = stats.totalPlatformRevenue || 0;
+    const bookingRevenue = stats.totalPlatformRevenue || 0;
+    const subscriptionRevenue = subSummary.totalRevenue || 0;
+    const subscriptionBase = subSummary.baseAmount || 0;
+    const subscriptionGST = subSummary.gstAmount || 0;
+    const payment = bookingRevenue + subscriptionRevenue;
     const expenditure = expenseSummary.totalExpenditure || 0;
     const liabilities = liabilitySummary.totalAmount || 0;  // total liability (not just pending)
-    return { payment, expenditure, liabilities, grossProfit: payment - expenditure - liabilities };
-  }, [stats, expenseSummary, liabilitySummary]);
+    return {
+      bookingRevenue,
+      subscriptionRevenue,
+      subscriptionBase,
+      subscriptionGST,
+      payment,
+      expenditure,
+      liabilities,
+      grossProfit: payment - expenditure - liabilities
+    };
+  }, [stats, expenseSummary, liabilitySummary, subSummary]);
 
   const handleExportCSV = async () => {
     try {
@@ -166,12 +187,16 @@ export default function AdminRevenuePage() {
         ['Generated:', new Date().toLocaleString('en-IN')],
         [],
         ['Summary Metrics'],
-        ['Total Platform Fee (Excl. GST)', stats.totalPlatformFee || 0],
-        ['Total Platform GST', stats.totalPlatformGST || 0],
-        ['Total Platform Revenue (Incl. GST)', revenue.payment],
+        ['Booking Platform Fee (Excl. GST)', stats.totalPlatformFee || 0],
+        ['Booking Platform GST', stats.totalPlatformGST || 0],
+        ['Booking Platform Revenue (Incl. GST)', revenue.bookingRevenue],
+        ['Subscription Revenue (Excl. GST)', revenue.subscriptionBase],
+        ['Subscription GST', revenue.subscriptionGST],
+        ['Total Subscription Revenue (Incl. GST)', revenue.subscriptionRevenue],
+        ['Combined Total Platform Revenue', revenue.payment],
         ['Total Expenditure', revenue.expenditure],
         ['Total Liabilities', revenue.liabilities],
-        ['Gross Profit', revenue.grossProfit],
+        ['Gross Profit (Bookings + Subscriptions - Exp - Liab)', revenue.grossProfit],
         [],
         ['Detailed Revenue Statement (All Bookings)'],
         [
@@ -287,7 +312,21 @@ export default function AdminRevenuePage() {
           </div>
         ) : (
           <div className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+              <StatCard
+                title="Booking Revenue"
+                value={fmtRs(revenue.bookingRevenue)}
+                note={`Fee: ${fmtRs(stats.totalPlatformFee || 0)} · GST: ${fmtRs(stats.totalPlatformGST || 0)}`}
+                icon={IndianRupee}
+                tone="bg-blue-50 border-blue-100 text-blue-700"
+              />
+              <StatCard
+                title="Subscription Revenue"
+                value={fmtRs(revenue.subscriptionRevenue)}
+                note={`${subSummary.count || 0} plans · Base: ${fmtRs(revenue.subscriptionBase)} · GST: ${fmtRs(revenue.subscriptionGST)}`}
+                icon={TrendingUp}
+                tone="bg-indigo-50 border-indigo-100 text-indigo-700"
+              />
               <StatCard
                 title="Expenditure"
                 value={fmtRs(revenue.expenditure)}
@@ -303,19 +342,57 @@ export default function AdminRevenuePage() {
                 tone="bg-orange-50 border-orange-100 text-orange-700"
               />
               <StatCard
-                title="Platform Revenue"
-                value={fmtRs(revenue.payment)}
-                note={`Platform Fee: ${fmtRs(stats.totalPlatformFee || 0)} · GST: ${fmtRs(stats.totalPlatformGST || 0)}`}
-                icon={IndianRupee}
-                tone="bg-blue-50 border-blue-100 text-blue-700"
-              />
-              <StatCard
                 title="Gross Profit"
                 value={fmtRs(revenue.grossProfit)}
-                note="Revenue − Expenditure − Liabilities"
+                note={`Combined (${fmtRs(revenue.payment)}) − Exp − Liab`}
                 icon={TrendingUp}
                 tone="bg-emerald-50 border-emerald-100 text-emerald-700"
               />
+            </div>
+
+            {/* Subscription Revenue Summary Table */}
+            <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+              <div className="p-5 border-b border-gray-100 flex items-center justify-between">
+                <div>
+                  <h3 className="font-bold text-gray-950 text-lg">Subscription Revenue &amp; Profit</h3>
+                  <p className="text-xs text-gray-500 mt-1">Paid venue owner subscriptions included in Gross Profit</p>
+                </div>
+                <span className="px-3 py-1 bg-indigo-50 text-indigo-700 text-xs font-bold rounded-full">
+                  {subSummary.count || 0} Subscriptions · {fmtRs(revenue.subscriptionRevenue)}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-gray-50 border-b border-gray-100 text-gray-600 font-semibold uppercase">
+                    <tr>
+                      <th className="px-5 py-3">Date</th>
+                      <th className="px-5 py-3">Owner</th>
+                      <th className="px-5 py-3">Plan</th>
+                      <th className="px-5 py-3">Source</th>
+                      <th className="px-5 py-3 text-right">Base</th>
+                      <th className="px-5 py-3 text-right">GST</th>
+                      <th className="px-5 py-3 text-right">Total Paid</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 text-gray-700">
+                    {subRecords.length === 0 ? (
+                      <tr><td colSpan={7} className="px-5 py-8 text-center text-gray-400">No paid subscriptions in this period</td></tr>
+                    ) : (
+                      subRecords.slice(0, 15).map((s) => (
+                        <tr key={s._id} className="hover:bg-gray-50">
+                          <td className="px-5 py-3 whitespace-nowrap">{new Date(s.createdAt).toLocaleDateString('en-IN')}</td>
+                          <td className="px-5 py-3 font-semibold">{s.owner?.name || 'Owner'} <span className="text-gray-400">{s.owner?.userId ? `(${s.owner.userId})` : ''}</span></td>
+                          <td className="px-5 py-3 capitalize font-bold">{s.plan} ({s.billingCycle})</td>
+                          <td className="px-5 py-3 uppercase text-[10px] font-bold">{s.source || 'razorpay'}</td>
+                          <td className="px-5 py-3 text-right">{fmtRs(s.amount || 0)}</td>
+                          <td className="px-5 py-3 text-right">{fmtRs(s.taxAmount || 0)}</td>
+                          <td className="px-5 py-3 text-right font-black text-indigo-700">{fmtRs(s.totalAmount ?? s.amount ?? 0)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             {/* Platform Fee & GST Statement Table */}
@@ -334,7 +411,7 @@ export default function AdminRevenuePage() {
                 <table className="w-full text-left text-sm border-collapse">
                   <thead className="bg-gray-50 border-b border-gray-100 text-gray-600 font-semibold text-xs uppercase tracking-wide">
                     <tr>
-                      <th className="px-6 py-4">S.No</th>
+                      <th className="px-6 py-4">Sr. No.</th>
                       <th className="px-6 py-4">Type</th>
                       <th className="px-6 py-4">Booking No</th>
                       <th className="px-6 py-4">Date</th>

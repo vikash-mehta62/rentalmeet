@@ -23,5 +23,8 @@ _map['Photography & Video'] = _map['Photography'];
 _map['Decoration & Flowers'] = _map['Decor & Floral'];
 _map['Entertainment & Music'] = _map['Entertainment'];
 _map['Security Services'] = _map['Security'];
+_map['Security & Bouncer'] = _map['Security'];
+_map['Celebrity / Artist'] = _map['Celebrity'];
+_map['Logistic & Support'] = _map['Logistics & Support'];
 
 export const categoryIconMap = _map;

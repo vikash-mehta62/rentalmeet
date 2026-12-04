@@ -22,11 +22,15 @@ export default function HeroSlidesPage() {
     isActive: true,
     mediaType: 'image', // 'image' | 'video'
     videoUrl: '',
+    mobileVideoUrl: '',
+    mobileImage: '',
     imageOpacity: 100, // 0 - 100%
     overlayOpacity: 50 // 0 - 100%
   });
   const [mediaFile, setMediaFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
+  const [mobileMediaFile, setMobileMediaFile] = useState(null);
+  const [mobilePreviewUrl, setMobilePreviewUrl] = useState('');
 
   useEffect(() => {
     if (token) {
@@ -61,6 +65,15 @@ export default function HeroSlidesPage() {
     }
   };
 
+  const handleMobileMediaChange = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setMobileMediaFile(file);
+      const url = URL.createObjectURL(file);
+      setMobilePreviewUrl(url);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     
@@ -91,6 +104,9 @@ export default function HeroSlidesPage() {
     formDataToSend.append('mediaType', formData.mediaType);
     formDataToSend.append('videoUrl', formData.videoUrl || '');
     formDataToSend.append('video', formData.videoUrl || '');
+    formDataToSend.append('mobileVideoUrl', formData.mobileVideoUrl || '');
+    formDataToSend.append('mobileVideo', formData.mobileVideoUrl || '');
+    formDataToSend.append('mobileImage', formData.mobileImage || '');
     formDataToSend.append('imageOpacity', formData.imageOpacity ?? 100);
     formDataToSend.append('overlayOpacity', formData.overlayOpacity ?? 50);
     
@@ -100,6 +116,14 @@ export default function HeroSlidesPage() {
         formDataToSend.append('video', mediaFile);
       } else {
         formDataToSend.append('image', mediaFile);
+      }
+    }
+
+    if (mobileMediaFile) {
+      if (formData.mediaType === 'video') {
+        formDataToSend.append('mobileVideo', mobileMediaFile);
+      } else {
+        formDataToSend.append('mobileImage', mobileMediaFile);
       }
     }
 
@@ -152,11 +176,15 @@ export default function HeroSlidesPage() {
       isActive: slide.isActive ?? true,
       mediaType: slide.mediaType || (slide.video ? 'video' : 'image'),
       videoUrl: slide.video || '',
+      mobileVideoUrl: slide.mobileVideo || '',
+      mobileImage: slide.mobileImage || '',
       imageOpacity: slide.imageOpacity !== undefined ? slide.imageOpacity : 100,
       overlayOpacity: slide.overlayOpacity !== undefined ? slide.overlayOpacity : 50
     });
     setPreviewUrl(slide.mediaType === 'video' ? slide.video : (slide.image || slide.video || ''));
+    setMobilePreviewUrl(slide.mediaType === 'video' ? (slide.mobileVideo || '') : (slide.mobileImage || ''));
     setMediaFile(null);
+    setMobileMediaFile(null);
     setShowModal(true);
   };
 
@@ -196,11 +224,15 @@ export default function HeroSlidesPage() {
       isActive: true,
       mediaType: 'image',
       videoUrl: '',
+      mobileVideoUrl: '',
+      mobileImage: '',
       imageOpacity: 100,
       overlayOpacity: 50
     });
     setMediaFile(null);
     setPreviewUrl('');
+    setMobileMediaFile(null);
+    setMobilePreviewUrl('');
     setEditingSlide(null);
   };
 
@@ -402,54 +434,109 @@ export default function HeroSlidesPage() {
                   </div>
                 </div>
 
+                {/* Size Recommendation Banner */}
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-900 space-y-1">
+                  <p className="font-bold">Recommended Size &amp; Ratio:</p>
+                  <p>• <strong>Desktop ({formData.mediaType === 'video' ? 'Video' : 'Image'}):</strong> <strong>1920 × 1080 px</strong> (16:9 Landscape) — Min 1280 × 720 px</p>
+                  <p>• <strong>Mobile Optional ({formData.mediaType === 'video' ? 'Vertical Video' : 'Vertical Image'}):</strong> <strong>1080 × 1920 px</strong> (9:16 Portrait) — Min 720 × 1280 px</p>
+                  <p className="text-[11px] text-blue-700">Agar mobile media upload nahi karenge to desktop media automatically center-crop ke saath mobile par chalega.</p>
+                </div>
+
                 {/* Media File Upload & Input */}
                 {formData.mediaType === 'image' ? (
-                  <div className="bg-gray-50 p-4 rounded-lg border border-gray-200">
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Upload Image {!editingSlide && !previewUrl && <span className="text-red-500">*</span>}
-                    </label>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleMediaChange}
-                      className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-primary-50 file:text-primary-700 hover:file:bg-primary-100"
-                    />
-                  </div>
-                ) : (
-                  <div className="bg-gray-50 p-4 rounded-lg border border-gray-200 space-y-3">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                        Upload Video File (MP4, WebM, MOV)
+                  <div className="space-y-3">
+                    <div className="bg-gray-50 p-4 rounded-lg border border-gray-200">
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Desktop Image (1920 × 1080 px) {!editingSlide && !previewUrl && <span className="text-red-500">*</span>}
                       </label>
                       <input
                         type="file"
-                        accept="video/*"
+                        accept="image/*"
                         onChange={handleMediaChange}
                         className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-primary-50 file:text-primary-700 hover:file:bg-primary-100"
                       />
                     </div>
-                    <div className="relative">
-                      <div className="absolute inset-0 flex items-center">
-                        <div className="w-full border-t border-gray-200"></div>
-                      </div>
-                      <div className="relative flex justify-center text-xs uppercase">
-                        <span className="bg-gray-50 px-2 text-gray-400 font-semibold">Or enter Video URL</span>
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-gray-600 mb-1">
-                        Video Direct URL
+                    <div className="bg-gray-50 p-4 rounded-lg border border-dashed border-gray-300">
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Mobile Image — Optional (1080 × 1920 px / 9:16)
                       </label>
                       <input
-                        type="url"
-                        placeholder="https://example.com/banner-video.mp4"
-                        value={formData.videoUrl}
-                        onChange={(e) => {
-                          setFormData({ ...formData, videoUrl: e.target.value });
-                          if (e.target.value) setPreviewUrl(e.target.value);
-                        }}
-                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-white"
+                        type="file"
+                        accept="image/*"
+                        onChange={handleMobileMediaChange}
+                        className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
                       />
+                      {mobilePreviewUrl && (
+                        <p className="text-[11px] text-emerald-700 mt-1 font-medium">Mobile image selected</p>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="bg-gray-50 p-4 rounded-lg border border-gray-200 space-y-3">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                          Desktop Video File — 1920 × 1080 px (MP4, WebM, MOV)
+                        </label>
+                        <input
+                          type="file"
+                          accept="video/*"
+                          onChange={handleMediaChange}
+                          className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-primary-50 file:text-primary-700 hover:file:bg-primary-100"
+                        />
+                      </div>
+                      <div className="relative">
+                        <div className="absolute inset-0 flex items-center">
+                          <div className="w-full border-t border-gray-200"></div>
+                        </div>
+                        <div className="relative flex justify-center text-xs uppercase">
+                          <span className="bg-gray-50 px-2 text-gray-400 font-semibold">Or enter Desktop Video URL</span>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">
+                          Desktop Video Direct URL
+                        </label>
+                        <input
+                          type="url"
+                          placeholder="https://example.com/desktop-banner-1920x1080.mp4"
+                          value={formData.videoUrl}
+                          onChange={(e) => {
+                            setFormData({ ...formData, videoUrl: e.target.value });
+                            if (e.target.value) setPreviewUrl(e.target.value);
+                          }}
+                          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="bg-indigo-50/40 p-4 rounded-lg border border-dashed border-indigo-200 space-y-3">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                          Mobile Video File (Optional — 1080 × 1920 px Portrait 9:16)
+                        </label>
+                        <input
+                          type="file"
+                          accept="video/*"
+                          onChange={handleMobileMediaChange}
+                          className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">
+                          Or Mobile Video Direct URL
+                        </label>
+                        <input
+                          type="url"
+                          placeholder="https://example.com/mobile-banner-1080x1920.mp4"
+                          value={formData.mobileVideoUrl}
+                          onChange={(e) => {
+                            setFormData({ ...formData, mobileVideoUrl: e.target.value });
+                            if (e.target.value) setMobilePreviewUrl(e.target.value);
+                          }}
+                          className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-white"
+                        />
+                      </div>
                     </div>
                   </div>
                 )}

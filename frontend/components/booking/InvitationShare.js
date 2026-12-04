@@ -95,7 +95,7 @@ export default function InvitationShare({ booking }) {
       setEventTimeText(timeSlot);
       setGoogleMapsLink(maps);
       setCalendarLink(cal);
-      setParkingDetails(loc.parkingAvailability ? `${loc.parkingAvailability} Parking` : 'Free parking available');
+      setParkingDetails(loc.parkingDetails?.type && loc.parkingDetails.type !== 'None' ? `${loc.parkingDetails.type} Parking` : 'Free parking available');
       setDressCode('Smart Casual / Traditional');
       setSpecialInstructions(booking.customerDetails?.specialRequirements || 'Please show this invitation at the gate.');
       setRsvpDate(rsvp);

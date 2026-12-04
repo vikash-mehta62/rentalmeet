@@ -6,6 +6,8 @@ import VendorLayout from '@/components/vendor/VendorLayout';
 import toast from 'react-hot-toast';
 import { ChevronDown, ChevronUp, Download, Calendar } from 'lucide-react';
 import ServiceBookingDetailModal from '@/components/service/ServiceBookingDetailModal';
+import ListFilterBar from '@/components/common/ListFilterBar';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 
 const STATUS_STYLE = {
   enquiry:   'bg-yellow-100 text-yellow-700',
@@ -22,6 +24,18 @@ export default function VendorBookings() {
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(null);
   const [selectedBooking, setSelectedBooking] = useState(null);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      const st = qs.get('status');
+      if (st) setStatusFilter(st);
+    }
+  }, []);
 
   const fetchBookings = () => {
     if (!token) return;
@@ -167,8 +181,76 @@ export default function VendorBookings() {
         ))}
       </div>
 
+      {(() => {
+        const filteredBookings = bookings.filter((b) => {
+          if (statusFilter !== 'all' && b.status !== statusFilter) return false;
+          if (search) {
+            const q = search.toLowerCase();
+            const hit =
+              b.bookingNumber?.toLowerCase().includes(q) ||
+              b.customerInfo?.name?.toLowerCase().includes(q) ||
+              b.customerInfo?.email?.toLowerCase().includes(q) ||
+              b.customerInfo?.phone?.toLowerCase().includes(q) ||
+              b.serviceSnapshot?.title?.toLowerCase().includes(q) ||
+              b.service?.title?.toLowerCase().includes(q);
+            if (!hit) return false;
+          }
+          if (!matchesDateRange(b.eventDate || b.createdAt, startDate, endDate)) return false;
+          return true;
+        });
+
+        const exportVendorBookingsCsv = () => {
+          downloadCsv(
+            'vendor-service-bookings',
+            ['Sr. No.', 'Booking #', 'Customer', 'Phone', 'Email', 'Service', 'Event Date', 'Status', 'Payment', 'Total'],
+            filteredBookings.map((b, i) => [
+              i + 1,
+              b.bookingNumber || '',
+              b.customerInfo?.name || '',
+              b.customerInfo?.phone || '',
+              b.customerInfo?.email || '',
+              b.serviceSnapshot?.title || b.service?.title || '',
+              b.eventDate ? new Date(b.eventDate).toLocaleDateString('en-IN') : '',
+              b.status || '',
+              b.paymentStatus || '',
+              b.pricing?.total || b.amount || 0,
+            ])
+          );
+        };
+
+        return (
+          <>
+            <ListFilterBar
+              search={search}
+              onSearchChange={setSearch}
+              searchPlaceholder="Search booking #, customer, service..."
+              filters={[
+                {
+                  key: 'status',
+                  label: 'Status',
+                  value: statusFilter,
+                  onChange: setStatusFilter,
+                  options: [
+                    { value: 'all', label: 'All Statuses' },
+                    { value: 'enquiry', label: 'Enquiry' },
+                    { value: 'pending', label: 'Pending' },
+                    { value: 'confirmed', label: 'Confirmed' },
+                    { value: 'completed', label: 'Completed' },
+                    { value: 'cancelled', label: 'Cancelled' },
+                  ],
+                },
+              ]}
+              startDate={startDate}
+              endDate={endDate}
+              onStartDateChange={setStartDate}
+              onEndDateChange={setEndDate}
+              onReset={() => { setSearch(''); setStatusFilter('all'); setStartDate(''); setEndDate(''); }}
+              onExportCsv={exportVendorBookingsCsv}
+              totalCount={filteredBookings.length}
+            />
+
       {/* List */}
-      {bookings.length === 0 ? (
+      {filteredBookings.length === 0 ? (
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-12 text-center">
           <Calendar className="w-14 h-14 text-gray-300 mx-auto mb-3" />
           <h3 className="text-lg font-semibold text-gray-600 mb-2">No bookings yet</h3>
@@ -176,11 +258,12 @@ export default function VendorBookings() {
         </div>
       ) : (
         <div className="space-y-3">
-          {bookings.map(b => (
+          {filteredBookings.map((b, idx) => (
             <div key={b._id} className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
               <div className="flex items-center justify-between p-4 flex-wrap gap-3">
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-gray-100 text-gray-600">Sr. {idx + 1}</span>
                     <code className="text-xs font-mono text-primary-600 bg-primary-50 px-1.5 py-0.5 rounded">{b.bookingNumber || '—'}</code>
                     <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_STYLE[b.status]}`}>{b.status}</span>
                     {b.downloadedAt && <span className="flex items-center gap-1 text-xs text-green-600"><Download className="w-3 h-3" />Downloaded</span>}
@@ -280,6 +363,9 @@ export default function VendorBookings() {
           ))}
         </div>
       )}
+          </>
+        );
+      })()}
     </VendorLayout>
 
     {selectedBooking && (

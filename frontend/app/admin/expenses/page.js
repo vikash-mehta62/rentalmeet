@@ -485,7 +485,7 @@ export default function AdminExpensesPage() {
               <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
                 <table className="w-full text-sm">
                   <thead><tr className="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-600">
-                    <th className="px-4 py-3 text-left">#</th><th className="px-4 py-3 text-left">Date</th><th className="px-4 py-3 text-left">Head</th><th className="px-4 py-3 text-left">Sub Head</th><th className="px-4 py-3 text-right">Amount</th><th className="px-4 py-3 text-left">Added By</th><th className="px-4 py-3 text-left">Remark</th><th className="px-4 py-3 text-left">Actions</th>
+                    <th className="px-4 py-3 text-left">Sr. No.</th><th className="px-4 py-3 text-left">Date</th><th className="px-4 py-3 text-left">Head</th><th className="px-4 py-3 text-left">Sub Head</th><th className="px-4 py-3 text-right">Amount</th><th className="px-4 py-3 text-left">Added By</th><th className="px-4 py-3 text-left">Remark</th><th className="px-4 py-3 text-left">Actions</th>
                   </tr></thead>
                   <tbody>
                     {expenses.length === 0
@@ -526,7 +526,7 @@ export default function AdminExpensesPage() {
               <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
                 <table className="w-full text-sm">
                   <thead><tr className="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-600">
-                    <th className="px-4 py-3 text-left">#</th><th className="px-4 py-3 text-left">Title</th><th className="px-4 py-3 text-center">Status</th><th className="px-4 py-3 text-right">Total</th><th className="px-4 py-3 text-right">Paid</th><th className="px-4 py-3 text-right">Pending</th><th className="px-4 py-3 text-left">Pay By</th><th className="px-4 py-3 text-left">Remark</th><th className="px-4 py-3 text-center">Actions</th>
+                    <th className="px-4 py-3 text-left">Sr. No.</th><th className="px-4 py-3 text-left">Title</th><th className="px-4 py-3 text-center">Status</th><th className="px-4 py-3 text-right">Total</th><th className="px-4 py-3 text-right">Paid</th><th className="px-4 py-3 text-right">Pending</th><th className="px-4 py-3 text-left">Pay By</th><th className="px-4 py-3 text-left">Remark</th><th className="px-4 py-3 text-center">Actions</th>
                   </tr></thead>
                   <tbody>
                     {liabilities.length === 0
@@ -632,7 +632,7 @@ export default function AdminExpensesPage() {
                   <table className="w-full text-left text-sm border-collapse">
                     <thead className="bg-gray-50 border-b border-gray-100 text-gray-600 font-semibold text-xs uppercase tracking-wide">
                       <tr>
-                        <th className="px-6 py-4">S.No</th>
+                        <th className="px-6 py-4">Sr. No.</th>
                         <th className="px-6 py-4">Type</th>
                         <th className="px-6 py-4">Booking No</th>
                         <th className="px-6 py-4">Date</th>

@@ -430,7 +430,7 @@ export async function downloadVenuePDF(venue, platformSettings = null) {
       { label: 'City', value: venue.location?.city || 'N/A', bold: true },
       { label: 'State', value: venue.location?.state || 'N/A' },
       { label: 'Pincode', value: venue.location?.pincode || 'N/A' },
-      { label: 'Parking Facility', value: `${venue.location?.parkingAvailability || venue.location?.parkingType || 'Free'} Parking`, bold: true },
+      { label: 'Parking Facility', value: `${venue.location?.parkingDetails?.type || 'None'} Parking`, bold: true },
       { label: 'Nearest Metro / Train', value: venue.location?.nearestMetro || venue.location?.nearestMetroTrain || 'Not specified' },
       { label: 'Nearest Bus / Auto Stand', value: venue.location?.nearestBusStop || venue.location?.nearestBusAuto || 'Not specified' },
       { label: 'Nearest Railway Station', value: venue.location?.nearestRailway || 'Not specified' },

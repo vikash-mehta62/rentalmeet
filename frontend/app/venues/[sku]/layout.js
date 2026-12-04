@@ -10,9 +10,13 @@ export async function generateMetadata({ params }) {
     const image = venue.images?.[0]?.url || 'https://rentalmeet.com/her-img2.jpg';
     const title = `${venue.businessName} - RentalMeet`;
     const description = `Book ${venue.businessName} in ${venue.location?.city}. Capacity: ${venue.capacity}. ${venue.description?.slice(0, 120) || ''}`;
+    const seoKeywords = Array.isArray(venue.seoKeywords) && venue.seoKeywords.length > 0
+      ? venue.seoKeywords
+      : undefined;
     return {
       title,
       description,
+      ...(seoKeywords ? { keywords: seoKeywords } : {}),
       openGraph: {
         title,
         description,

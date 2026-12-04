@@ -18,8 +18,9 @@ import { getVenueStartingPrice, isVenueVerified, calculateProfileCompletion } fr
 import { DEFAULT_CATEGORY_ITEMS, formatVenueCategoryItems } from '@/lib/venueCategories';
 import { useFavorites, toggleVenueFavorite } from '@/lib/favorites';
 import { shareItem } from '@/lib/share';
+import OptimizedImage from '@/components/common/OptimizedImage';
 
-const LIMIT = 32;
+const LIMIT = 16;
 const DEBOUNCE_MS = 350;
 
 
@@ -98,12 +99,13 @@ function VenueCard({ venue, isFavorite, onToggleFavorite }) {
     <div className="group flex h-full flex-col overflow-hidden rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm transition-all duration-300 hover:shadow-xl hover:-translate-y-1">
       {/* 16:10 Main Image Container */}
       <div className="relative aspect-[16/10] overflow-hidden bg-slate-100 dark:bg-slate-800">
-        <Link href={venueLink}>
-          <img
+        <Link href={venueLink} className="block absolute inset-0">
+          <OptimizedImage
             src={mainImage}
             alt={venue.businessName}
-            loading="lazy"
-            decoding="async"
+            fill
+            quality={65}
+            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
             className="h-full w-full cursor-pointer object-cover transition-transform duration-500 group-hover:scale-105"
           />
         </Link>
@@ -171,12 +173,14 @@ function VenueCard({ venue, isFavorite, onToggleFavorite }) {
       {subImages.length > 0 && (
         <div className="grid grid-cols-4 gap-1 bg-slate-50 dark:bg-slate-800/40 p-1 border-b border-slate-100 dark:border-slate-800">
           {subImages.map((thumbUrl, idx) => (
-            <div key={idx} className="h-10 overflow-hidden rounded bg-slate-200 dark:bg-slate-700">
-              <img
+            <div key={idx} className="relative h-10 overflow-hidden rounded bg-slate-200 dark:bg-slate-700">
+              <OptimizedImage
                 src={thumbUrl}
                 alt=""
-                loading="lazy"
-                className="h-full w-full cursor-pointer object-cover opacity-80 transition-opacity hover:opacity-100"
+                fill
+                quality={45}
+                sizes="96px"
+                className="h-full w-full cursor-pointer object-cover opacity-85 transition-opacity hover:opacity-100"
               />
             </div>
           ))}
@@ -232,10 +236,10 @@ function VenueCard({ venue, isFavorite, onToggleFavorite }) {
             <span className="truncate">Free Wifi</span>
           </div>
           <div className="flex items-center gap-1.5 truncate">
-            {venue.location?.parkingAvailability && venue.location.parkingAvailability !== 'None' ? (
+            {venue.location?.parkingDetails?.type && venue.location.parkingDetails.type !== 'None' ? (
               <>
                 <Car className="h-3.5 w-3.5 text-primary-500 flex-shrink-0" />
-                <span className="truncate">{venue.location.parkingAvailability} Parking</span>
+                <span className="truncate">{venue.location.parkingDetails.type} Parking</span>
               </>
             ) : (
               <>
@@ -357,6 +361,44 @@ function BrowseVenuesContent() {
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const [capacityRange, setCapacityRange] = useState([10, 1000]);
   const [priceRange, setPriceRange] = useState(25000);
+  const [sortBy, setSortBy] = useState('recommended');
+  const [userCoords, setUserCoords] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const saved = sessionStorage.getItem('rm_user_location');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.lat && parsed?.lng) return { lat: parsed.lat, lng: parsed.lng };
+      }
+    } catch {}
+    return null;
+  });
+
+  useEffect(() => {
+    if (userCoords) return;
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      navigator.permissions.query({ name: 'geolocation' }).then((perm) => {
+        if (perm.state === 'granted') {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+            () => {},
+            { maximumAge: 300000, timeout: 4000 }
+          );
+        }
+      }).catch(() => {});
+    }
+  }, []);
+
+  const handleEnableNearMe = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setSortBy('nearest');
+      },
+      () => {}
+    );
+  };
 
   // Global Favorites state & hook
   const { isVenueFav, toggleVenue } = useFavorites();
@@ -430,22 +472,18 @@ function BrowseVenuesContent() {
       if (foodTypeFilter) params.set('foodType', foodTypeFilter);
       if (priceRange && priceRange < 25000) params.set('maxPrice', priceRange);
       if (personsFilter) params.set('capacity', personsFilter);
+      if (sortBy) params.set('sort', sortBy);
+      if (userCoords?.lat && userCoords?.lng) {
+        params.set('lat', String(userCoords.lat));
+        params.set('lng', String(userCoords.lng));
+      }
 
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues?${params}`, { signal: controller.signal, cache: 'no-store' });
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues?${params}`, { signal: controller.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
 
       if (data.success) {
-        const incoming = data.venues || [];
-        // Sort verified venues strictly first, then highest profile score
-        const sorted = [...incoming].sort((a, b) => {
-          const aVer = isVenueVerified(a) ? 1 : 0;
-          const bVer = isVenueVerified(b) ? 1 : 0;
-          if (bVer !== aVer) return bVer - aVer;
-          const aScore = typeof a.profileCompletion === 'number' ? a.profileCompletion : calculateProfileCompletion(a);
-          const bScore = typeof b.profileCompletion === 'number' ? b.profileCompletion : calculateProfileCompletion(b);
-          return bScore - aScore;
-        });
+        const sorted = data.venues || [];
 
         setVenues((prev) => {
           if (reset) return sorted;
@@ -469,7 +507,7 @@ function BrowseVenuesContent() {
         setLoadingMore(false);
       }
     }
-  }, [searchTerm, cityFilter, selectedCategory, foodTypeFilter, priceRange, personsFilter]);
+  }, [searchTerm, cityFilter, selectedCategory, foodTypeFilter, priceRange, personsFilter, sortBy, userCoords]);
 
   useEffect(() => {
     pageRef.current = 1;
@@ -688,11 +726,40 @@ function BrowseVenuesContent() {
                 Loading venues...
               </span>
             ) : (
-              <>Showing <span className="font-bold text-slate-900 dark:text-white">{venues.length}</span> of <span className="font-bold text-slate-900 dark:text-white">{totalVenues}</span> venues</>
+              <>Showing curated venues</>
             )}
           </p>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={handleEnableNearMe}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                userCoords
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:bg-slate-50'
+              }`}
+              title="Use GPS location for nearest venues"
+            >
+              <MapPin className="h-3.5 w-3.5 text-primary-500" />
+              {userCoords ? 'Nearby Active' : 'Nearby'}
+            </button>
+
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer"
+              aria-label="Sort venues"
+            >
+              <option value="recommended">Recommended</option>
+              <option value="nearest">Nearest First</option>
+              <option value="rating">Top Rated</option>
+              <option value="popular">Most Booked</option>
+              <option value="price_asc">Price: Low to High</option>
+              <option value="price_desc">Price: High to Low</option>
+              <option value="newest">Newest</option>
+            </select>
+
             {hasActiveFilters && (
               <button
                 type="button"
@@ -788,7 +855,7 @@ function BrowseVenuesContent() {
         {!loading && !loadingMore && !hasMore && venues.length > 0 && (
           <div className="py-12 mt-8 text-center border-t border-slate-200 dark:border-slate-800">
             <p className="text-sm text-slate-400">
-              You have explored all <span className="font-bold text-slate-700 dark:text-slate-200">{totalVenues}</span> venues
+              You have reached the end of available venues
             </p>
           </div>
         )}

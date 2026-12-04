@@ -667,26 +667,12 @@ function RegisterInner() {
             area: venueData.area?.trim() || selectedCityName,
             pincode: venueData.pincode?.trim() || '000000',
             googleMapLink: venueData.googleMapLink?.trim() || '',
-            parkingAvailability: venueData.parkingType,
             parkingDetails: {
               type: venueData.parkingType,
               carsCapacity: Number(venueData.carsCapacity || 0),
               twoWheelerCapacity: Number(venueData.twoWheelerCapacity || 0),
               carCharges: Number(venueData.carCharges || 0),
               twoWheelerCharges: Number(venueData.twoWheelerCharges || 0)
-            }
-          },
-          parkingDetails: {
-            type: venueData.parkingType,
-            cars: {
-              capacity: Number(venueData.carsCapacity || 0),
-              isChargeable: venueData.parkingType === 'Paid' || Number(venueData.carCharges) > 0,
-              chargePerVehicle: Number(venueData.carCharges || 0)
-            },
-            twoWheelers: {
-              capacity: Number(venueData.twoWheelerCapacity || 0),
-              isChargeable: venueData.parkingType === 'Paid' || Number(venueData.twoWheelerCharges) > 0,
-              chargePerVehicle: Number(venueData.twoWheelerCharges || 0)
             }
           },
           pricing: {
@@ -857,11 +843,11 @@ function RegisterInner() {
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
       <Navbar />
 
-      <main className="w-full pt-[80px]">
-        <div className="flex flex-col lg:flex-row min-h-[calc(100vh-80px)]">
+      <main className="w-full pt-[108px]">
+        <div className="flex flex-col lg:flex-row min-h-[calc(100vh-108px)]">
 
           {/* Left Side: Visual & Content with Photo (Matching Login Page) */}
-          <div className={`w-full lg:w-5/12 xl:w-4/12 ${targetMeta.bg} dark:bg-slate-900 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 p-6 sm:p-8 lg:p-10 flex flex-col justify-between lg:sticky lg:top-[80px] lg:h-[calc(100vh-80px)] lg:overflow-y-auto transition-all duration-500`}>
+          <div className={`w-full lg:w-5/12 xl:w-4/12 ${targetMeta.bg} dark:bg-slate-900 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 p-6 sm:p-8 lg:p-10 flex flex-col justify-between lg:sticky lg:top-[108px] lg:h-[calc(100vh-108px)] lg:overflow-y-auto transition-all duration-500`}>
             <div className="space-y-6">
               <Link
                 href="/"

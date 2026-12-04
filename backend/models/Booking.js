@@ -21,6 +21,17 @@ const bookingSchema = new mongoose.Schema({
     type: Date,
     required: true
   },
+  endDate: {
+    type: Date
+  },
+  daysCount: {
+    type: Number,
+    default: 1,
+    min: 1
+  },
+  bookedDateKeys: [{
+    type: String
+  }],
   startTime: {
     type: String,
     required: true
@@ -98,6 +109,7 @@ const bookingSchema = new mongoose.Schema({
     amenitiesTotal: Number,
     subtotal: Number,
     durationHours: Number,
+    daysCount: Number,
     pricingModel: String,
     perPaxPackage: String,
     guestCount: Number,
@@ -243,7 +255,16 @@ const bookingSchema = new mongoose.Schema({
     refundReason: String
   },
 
-  // Payout Settlement tracking
+  // Wallet & Payout Settlement tracking
+  walletStatus: {
+    type: String,
+    enum: ['pending', 'credited', 'withdrawn'],
+    default: 'pending',
+    index: true
+  },
+  walletCreditedAt: {
+    type: Date
+  },
   settlementStatus: {
     type: String,
     enum: ['unsettled', 'settled', 'failed'],

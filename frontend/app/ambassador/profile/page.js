@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/lib/store';
+import { shareItem } from '@/lib/share';
 import {
   User,
   Mail,
@@ -182,9 +183,12 @@ export default function AmbassadorProfilePage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const shareWhatsApp = () => {
-    const text = `Join the RentalMeet Venue Ambassador Program! Earn ₹100-₹200 per verified venue listing + 25% recurring booking profit share! Apply here using Partner ID ${referralCode}: ${referralLink}`;
-    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank');
+  const handleShareReferral = () => {
+    shareItem({
+      title: 'Join RentalMeet Venue Ambassador Program',
+      text: `Join the RentalMeet Venue Ambassador Program! Earn ₹100-₹200 per verified venue listing + 25% recurring booking profit share! Apply using Partner ID ${referralCode}:`,
+      url: referralLink
+    });
   };
 
   const inputClass =
@@ -286,10 +290,11 @@ export default function AmbassadorProfilePage() {
           </button>
           <button
             type="button"
-            onClick={shareWhatsApp}
-            className="px-4 py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"
+            onClick={handleShareReferral}
+            className="px-4 py-2.5 bg-gradient-to-r from-primary-500 to-primary-600 hover:from-primary-600 hover:to-primary-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs"
           >
-            Share on WhatsApp
+            <Share2 className="w-3.5 h-3.5" />
+            Share Referral
           </button>
         </div>
       </div>

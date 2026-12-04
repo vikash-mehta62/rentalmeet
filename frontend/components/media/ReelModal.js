@@ -2,6 +2,9 @@
 
 import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
+import toast from 'react-hot-toast';
+import { shareItem } from '@/lib/share';
+import { getPostVideoStreamUrl } from '@/components/common/LazyMedia';
 import {
   X,
   Heart,
@@ -11,17 +14,17 @@ import {
   Volume2,
   VolumeX,
   Play,
-  Pause,
   ChevronUp,
   ChevronDown,
   MapPin,
-  Calendar,
   Send,
-  Flag,
-  Sparkles,
   ExternalLink,
-  ShieldCheck
+  ShieldCheck,
+  CornerDownRight,
+  Loader2
 } from 'lucide-react';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
 export default function ReelModal({
   post,
@@ -31,17 +34,32 @@ export default function ReelModal({
   onToggleLike,
   onToggleSave,
   onAddComment,
+  onPostUpdated,
   profile,
-  token
+  token,
+  canViewStats = false
 }) {
+  const showPrivateStats = Boolean(canViewStats || profile?.canViewStats);
+  const [localPost, setLocalPost] = useState(post);
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [showComments, setShowComments] = useState(false);
   const [commentInput, setCommentInput] = useState('');
+  const [replyingToId, setReplyingToId] = useState(null);
+  const [replyInput, setReplyInput] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [showHeartAnim, setShowHeartAnim] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const videoRef = useRef(null);
 
-  const currentIndex = posts.findIndex((p) => p._id === post?._id);
+  useEffect(() => {
+    setLocalPost(post);
+    setReplyingToId(null);
+    setReplyInput('');
+    setIsBuffering(post?.mediaType === 'video');
+  }, [post]);
+
+  const currentIndex = posts.findIndex((p) => p._id === localPost?._id);
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex !== -1 && currentIndex < posts.length - 1;
 
@@ -51,26 +69,30 @@ export default function ReelModal({
     if (videoRef.current) {
       videoRef.current.currentTime = 0;
       videoRef.current.play().catch(() => {
-        // Autoplay policy fallback: mute and play
         setIsMuted(true);
         if (videoRef.current) videoRef.current.muted = true;
         videoRef.current?.play().catch(() => {});
       });
     }
-  }, [post?._id]);
+  }, [localPost?._id]);
 
   // Keyboard navigation (Escape, Up, Down)
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
-      if (e.key === 'ArrowUp' && hasPrev) onSelectPost(posts[currentIndex - 1]);
-      if (e.key === 'ArrowDown' && hasNext) onSelectPost(posts[currentIndex + 1]);
+      if (e.key === 'Escape') onClose?.();
+      if (e.key === 'ArrowUp' && hasPrev) onSelectPost?.(posts[currentIndex - 1]);
+      if (e.key === 'ArrowDown' && hasNext) onSelectPost?.(posts[currentIndex + 1]);
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [currentIndex, hasPrev, hasNext, posts, onClose, onSelectPost]);
 
-  if (!post) return null;
+  if (!localPost) return null;
+
+  const syncPost = (updated) => {
+    setLocalPost(updated);
+    onPostUpdated?.(updated);
+  };
 
   const togglePlay = () => {
     if (!videoRef.current) return;
@@ -90,36 +112,222 @@ export default function ReelModal({
     setIsMuted(videoRef.current.muted);
   };
 
+  const handleLikePost = async () => {
+    if (!token) {
+      toast.error('Please log in to like posts');
+      return;
+    }
+    try {
+      const res = await fetch(`${API_URL}/media-profile/posts/${localPost._id}/like`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.success) {
+        const updated = { ...localPost, isLiked: data.isLiked, likesCount: data.likesCount };
+        syncPost(updated);
+        onToggleLike?.(updated);
+      }
+    } catch {
+      toast.error('Unable to like post');
+    }
+  };
+
+  const handleSavePost = async () => {
+    if (!token) {
+      toast.error('Please log in to save posts');
+      return;
+    }
+    try {
+      const res = await fetch(`${API_URL}/media-profile/posts/${localPost._id}/save`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.success) {
+        const updated = { ...localPost, isSaved: data.isSaved, savesCount: data.savesCount };
+        syncPost(updated);
+        onToggleSave?.(updated);
+      }
+    } catch {
+      toast.error('Unable to save post');
+    }
+  };
+
   const handleDoubleTap = (e) => {
     e.stopPropagation();
     setShowHeartAnim(true);
     setTimeout(() => setShowHeartAnim(false), 900);
-    if (!post.isLiked && onToggleLike) {
-      onToggleLike(post);
+    if (!localPost.isLiked) {
+      handleLikePost();
     }
   };
 
-  const handleShareWhatsApp = (e) => {
+  const handleShare = (e) => {
     e.stopPropagation();
     const url = typeof window !== 'undefined' ? window.location.href : '';
-    const text = `Check out this reel from ${profile?.businessName || post.venue?.businessName || 'RentalMeet'}! ${post.title || ''} 👉 ${url}`;
-    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank');
+    const venueLabel = profile?.businessName || localPost.venue?.businessName || 'RentalMeet';
+    shareItem({
+      title: localPost.title || venueLabel,
+      text: `Check out this reel from ${venueLabel} on RentalMeet! ${localPost.title || ''}`.trim(),
+      url
+    });
   };
 
-  const handleCommentSubmit = (e) => {
+  const handleCommentSubmit = async (e) => {
     e.preventDefault();
-    if (!commentInput.trim() || !onAddComment) return;
-    onAddComment(commentInput.trim());
-    setCommentInput('');
+    const text = commentInput.trim();
+    if (!text) return;
+    if (!token) {
+      toast.error('Please log in to write a comment');
+      return;
+    }
+    try {
+      setSubmitting(true);
+      const res = await fetch(`${API_URL}/media-profile/posts/${localPost._id}/comment`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ comment: text })
+      });
+      const data = await res.json();
+      if (data.success && data.comment) {
+        const updated = {
+          ...localPost,
+          comments: [...(localPost.comments || []), data.comment],
+          commentsCount: data.commentsCount ?? ((localPost.commentsCount || 0) + 1)
+        };
+        syncPost(updated);
+        setCommentInput('');
+        onAddComment?.(text, data.comment);
+      } else {
+        toast.error(data.message || 'Could not post comment');
+      }
+    } catch {
+      toast.error('Error adding comment');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const venueName = profile?.businessName || post.venue?.businessName || 'Venue';
-  const venueLocation = profile?.location?.city || post.venue?.location?.city || post.locationTag || '';
-  const venueSku = profile?.sku || post.venue?.sku || '';
-  const bookingLink = post.bookingUrl || (venueSku ? `/venues/${venueSku}` : '/venues');
+  const handleToggleCommentLike = async (commentId) => {
+    if (!token) {
+      toast.error('Please log in to like comments');
+      return;
+    }
+    try {
+      const res = await fetch(`${API_URL}/media-profile/posts/${localPost._id}/comments/${commentId}/like`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.success) {
+        const updated = {
+          ...localPost,
+          comments: (localPost.comments || []).map((c) =>
+            String(c._id) === String(commentId)
+              ? { ...c, isLiked: data.isLiked, likesCount: data.likesCount }
+              : c
+          )
+        };
+        syncPost(updated);
+      }
+    } catch {
+      toast.error('Failed to like comment');
+    }
+  };
+
+  const handleReplySubmit = async (e, commentId) => {
+    e.preventDefault();
+    const text = replyInput.trim();
+    if (!text) return;
+    if (!token) {
+      toast.error('Please log in to reply');
+      return;
+    }
+    try {
+      setSubmitting(true);
+      const res = await fetch(`${API_URL}/media-profile/posts/${localPost._id}/comments/${commentId}/reply`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ comment: text })
+      });
+      const data = await res.json();
+      if (data.success && data.reply) {
+        const updated = {
+          ...localPost,
+          comments: (localPost.comments || []).map((c) =>
+            String(c._id) === String(commentId)
+              ? { ...c, replies: [...(c.replies || []), data.reply] }
+              : c
+          )
+        };
+        syncPost(updated);
+        setReplyInput('');
+        setReplyingToId(null);
+      } else {
+        toast.error(data.message || 'Could not post reply');
+      }
+    } catch {
+      toast.error('Failed to add reply');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleToggleReplyLike = async (commentId, replyId) => {
+    if (!token) {
+      toast.error('Please log in to like replies');
+      return;
+    }
+    try {
+      const res = await fetch(
+        `${API_URL}/media-profile/posts/${localPost._id}/comments/${commentId}/replies/${replyId}/like`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` }
+        }
+      );
+      const data = await res.json();
+      if (data.success) {
+        const updated = {
+          ...localPost,
+          comments: (localPost.comments || []).map((c) =>
+            String(c._id) === String(commentId)
+              ? {
+                  ...c,
+                  replies: (c.replies || []).map((r) =>
+                    String(r._id) === String(replyId)
+                      ? { ...r, isLiked: data.isLiked, likesCount: data.likesCount }
+                      : r
+                  )
+                }
+              : c
+          )
+        };
+        syncPost(updated);
+      }
+    } catch {
+      toast.error('Failed to like reply');
+    }
+  };
+
+  const venueName = profile?.businessName || localPost.venue?.businessName || 'Venue';
+  const venueLocation = profile?.location?.city || localPost.venue?.location?.city || localPost.locationTag || '';
+  const venueSku = profile?.sku || localPost.venue?.sku || '';
+  const bookingLink = localPost.bookingUrl || (venueSku ? `/venues/${venueSku}` : '/venues');
+  const avatarSrc =
+    typeof profile?.profilePhoto === 'string'
+      ? profile.profilePhoto
+      : profile?.profilePhoto?.url || '/logo.png';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-0 sm:p-4 select-none">
+    <div className="fixed inset-0 z-[150] bg-black/90 backdrop-blur-md flex items-center justify-center p-0 sm:p-4 select-none">
       {/* Close button top-right on desktop */}
       <button
         onClick={onClose}
@@ -133,7 +341,7 @@ export default function ReelModal({
       <div className="hidden lg:flex flex-col gap-3 absolute right-8 top-1/2 -translate-y-1/2 z-40">
         <button
           disabled={!hasPrev}
-          onClick={() => onSelectPost(posts[currentIndex - 1])}
+          onClick={() => onSelectPost?.(posts[currentIndex - 1])}
           className={`p-3 rounded-full bg-white/10 hover:bg-white/20 text-white transition-all backdrop-blur-md ${
             !hasPrev ? 'opacity-30 cursor-not-allowed' : 'active:scale-95'
           }`}
@@ -143,7 +351,7 @@ export default function ReelModal({
         </button>
         <button
           disabled={!hasNext}
-          onClick={() => onSelectPost(posts[currentIndex + 1])}
+          onClick={() => onSelectPost?.(posts[currentIndex + 1])}
           className={`p-3 rounded-full bg-white/10 hover:bg-white/20 text-white transition-all backdrop-blur-md ${
             !hasNext ? 'opacity-30 cursor-not-allowed' : 'active:scale-95'
           }`}
@@ -159,40 +367,54 @@ export default function ReelModal({
         onClick={togglePlay}
         onDoubleClick={handleDoubleTap}
       >
-        {/* Media Render (Video or Photo in 9:16) */}
+        {/* Media Render */}
         <div className="absolute inset-0 w-full h-full bg-black flex items-center justify-center overflow-hidden">
-          {post.mediaType === 'video' ? (
+          {localPost.mediaType === 'video' ? (
             <video
               ref={videoRef}
-              src={post.mediaUrl}
+              key={localPost._id || localPost.mediaUrl}
+              src={getPostVideoStreamUrl(localPost)}
+              poster={localPost.thumbnailUrl || undefined}
               loop
               playsInline
               autoPlay
+              preload="auto"
               muted={isMuted}
+              onWaiting={() => setIsBuffering(true)}
+              onLoadStart={() => setIsBuffering(true)}
+              onCanPlay={() => setIsBuffering(false)}
+              onLoadedData={() => setIsBuffering(false)}
               className="w-full h-full object-cover"
             />
           ) : (
             <img
-              src={post.mediaUrl}
-              alt={post.title || 'Venue Photo'}
+              src={localPost.mediaUrl}
+              alt={localPost.title || 'Venue Photo'}
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover"
             />
           )}
 
-          {/* Dark gradient at bottom and top for readable text */}
           <div className="absolute inset-x-0 bottom-0 h-64 bg-gradient-to-t from-black/90 via-black/40 to-transparent pointer-events-none" />
           <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/60 to-transparent pointer-events-none" />
 
-          {/* Big Play/Pause Indicator on tap */}
-          {!isPlaying && post.mediaType === 'video' && (
+          {isBuffering && localPost.mediaType === 'video' && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
+              <div className="p-3.5 rounded-full bg-black/60 text-white backdrop-blur-md">
+                <Loader2 className="w-7 h-7 animate-spin text-amber-400" />
+              </div>
+            </div>
+          )}
+
+          {!isPlaying && localPost.mediaType === 'video' && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <div className="p-5 rounded-full bg-black/60 text-white backdrop-blur-md animate-scale-up">
+              <div className="p-5 rounded-full bg-black/60 text-white backdrop-blur-md">
                 <Play className="w-12 h-12 fill-white" />
               </div>
             </div>
           )}
 
-          {/* Animated Heart on double tap */}
           {showHeartAnim && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-30">
               <Heart className="w-24 h-24 text-rose-500 fill-rose-500 drop-shadow-2xl animate-ping" />
@@ -205,7 +427,7 @@ export default function ReelModal({
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-full overflow-hidden bg-white/20 border border-white/40 p-0.5">
               <img
-                src={profile?.profilePhoto || '/logo.png'}
+                src={avatarSrc}
                 alt=""
                 className="w-full h-full object-cover rounded-full"
                 onError={(e) => { e.target.src = '/logo.png'; }}
@@ -225,7 +447,7 @@ export default function ReelModal({
           </div>
 
           <div className="flex items-center gap-2">
-            {post.mediaType === 'video' && (
+            {localPost.mediaType === 'video' && (
               <button
                 onClick={toggleMute}
                 className="p-2 rounded-full bg-black/50 text-white backdrop-blur-md hover:bg-black/70 transition-all"
@@ -234,11 +456,10 @@ export default function ReelModal({
                 {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
             )}
-            {/* Close button on mobile */}
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                onClose();
+                onClose?.();
               }}
               className="sm:hidden p-2 rounded-full bg-black/50 text-white backdrop-blur-md"
             >
@@ -247,25 +468,27 @@ export default function ReelModal({
           </div>
         </div>
 
-        {/* Right-Side Floating Action Column (Like, Comment, Share, Save) */}
+        {/* Right-Side Floating Action Column */}
         <div className="relative z-20 self-end pr-3.5 pb-20 flex flex-col items-center gap-5 text-white">
-          {/* Like Button */}
           <button
             onClick={(e) => {
               e.stopPropagation();
-              if (onToggleLike) onToggleLike(post);
+              handleLikePost();
             }}
             className="flex flex-col items-center gap-1 group active:scale-90 transition-transform"
           >
             <div className={`p-3 rounded-full backdrop-blur-md transition-all ${
-              post.isLiked ? 'bg-rose-500/20 text-rose-500' : 'bg-black/40 text-white hover:bg-black/60'
+              localPost.isLiked ? 'bg-rose-500/20 text-rose-500' : 'bg-black/40 text-white hover:bg-black/60'
             }`}>
-              <Heart className={`w-7 h-7 ${post.isLiked ? 'fill-rose-500 text-rose-500' : ''}`} />
+              <Heart className={`w-7 h-7 ${localPost.isLiked ? 'fill-rose-500 text-rose-500' : ''}`} />
             </div>
-            <span className="text-xs font-bold drop-shadow">{(post.likesCount || 0).toLocaleString()}</span>
+            <span className="text-xs font-bold drop-shadow">
+              {showPrivateStats
+                ? (localPost.likesCount || 0).toLocaleString()
+                : (localPost.isLiked ? 'Liked' : 'Like')}
+            </span>
           </button>
 
-          {/* Comment Button */}
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -276,14 +499,13 @@ export default function ReelModal({
             <div className="p-3 rounded-full bg-black/40 text-white hover:bg-black/60 backdrop-blur-md transition-all">
               <MessageCircle className="w-7 h-7" />
             </div>
-            <span className="text-xs font-bold drop-shadow">{(post.commentsCount || 0).toLocaleString()}</span>
+            <span className="text-xs font-bold drop-shadow">{(localPost.commentsCount || localPost.comments?.length || 0).toLocaleString()}</span>
           </button>
 
-          {/* Share via WhatsApp Button */}
           <button
-            onClick={handleShareWhatsApp}
+            onClick={handleShare}
             className="flex flex-col items-center gap-1 group active:scale-90 transition-transform"
-            title="Share on WhatsApp"
+            title="Share"
           >
             <div className="p-3 rounded-full bg-black/40 text-white hover:bg-emerald-600 backdrop-blur-md transition-all">
               <Share2 className="w-7 h-7" />
@@ -291,18 +513,17 @@ export default function ReelModal({
             <span className="text-xs font-bold drop-shadow">Share</span>
           </button>
 
-          {/* Save / Bookmark Button */}
           <button
             onClick={(e) => {
               e.stopPropagation();
-              if (onToggleSave) onToggleSave(post);
+              handleSavePost();
             }}
             className="flex flex-col items-center gap-1 group active:scale-90 transition-transform"
           >
             <div className={`p-3 rounded-full backdrop-blur-md transition-all ${
-              post.isSaved ? 'bg-amber-500/20 text-amber-400' : 'bg-black/40 text-white hover:bg-black/60'
+              localPost.isSaved ? 'bg-amber-500/20 text-amber-400' : 'bg-black/40 text-white hover:bg-black/60'
             }`}>
-              <Bookmark className={`w-7 h-7 ${post.isSaved ? 'fill-amber-400 text-amber-400' : ''}`} />
+              <Bookmark className={`w-7 h-7 ${localPost.isSaved ? 'fill-amber-400 text-amber-400' : ''}`} />
             </div>
             <span className="text-xs font-bold drop-shadow">Save</span>
           </button>
@@ -311,20 +532,19 @@ export default function ReelModal({
         {/* Bottom Caption & Book Venue CTA */}
         <div className="relative z-20 p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
           <div className="space-y-1.5 max-w-[85%]">
-            <h3 className="text-sm font-bold text-white drop-shadow line-clamp-1">{post.title}</h3>
-            {post.caption && (
+            <h3 className="text-sm font-bold text-white drop-shadow line-clamp-1">{localPost.title}</h3>
+            {localPost.caption && (
               <p className="text-xs text-white/90 drop-shadow line-clamp-2 leading-relaxed">
-                {post.caption}
+                {localPost.caption}
               </p>
             )}
-            {post.hashtags && post.hashtags.length > 0 && (
+            {localPost.hashtags && localPost.hashtags.length > 0 && (
               <p className="text-[11px] text-amber-300 font-semibold drop-shadow truncate">
-                {post.hashtags.map(h => h.startsWith('#') ? h : `#${h}`).join(' ')}
+                {localPost.hashtags.map(h => h.startsWith('#') ? h : `#${h}`).join(' ')}
               </p>
             )}
           </div>
 
-          {/* Book This Venue CTA */}
           <div className="flex items-center gap-2 pt-1">
             <Link
               href={bookingLink}
@@ -334,10 +554,9 @@ export default function ReelModal({
               <ExternalLink className="w-3.5 h-3.5" />
             </Link>
 
-            {/* Quick Next Mobile Button */}
             {hasNext && (
               <button
-                onClick={() => onSelectPost(posts[currentIndex + 1])}
+                onClick={() => onSelectPost?.(posts[currentIndex + 1])}
                 className="lg:hidden p-2.5 rounded-xl bg-white/20 text-white backdrop-blur-md hover:bg-white/30"
                 title="Next"
               >
@@ -347,18 +566,17 @@ export default function ReelModal({
           </div>
         </div>
 
-        {/* Slide-Up Comments Panel */}
+        {/* Slide-Up Comments + Replies Panel */}
         {showComments && (
           <div
-            className="absolute inset-x-0 bottom-0 h-[65%] bg-white dark:bg-slate-900 rounded-t-3xl shadow-2xl flex flex-col z-40 animate-slide-up border-t border-slate-200 dark:border-slate-800"
+            className="absolute inset-x-0 bottom-0 h-[72%] bg-white dark:bg-slate-900 rounded-t-3xl shadow-2xl flex flex-col z-40 border-t border-slate-200 dark:border-slate-800"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Comments Header */}
             <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <MessageCircle className="w-4 h-4 text-primary-600" />
                 <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
-                  Comments ({(post.commentsCount || post.comments?.length || 0)})
+                  Comments ({localPost.commentsCount || localPost.comments?.length || 0})
                 </h4>
               </div>
               <button
@@ -369,48 +587,160 @@ export default function ReelModal({
               </button>
             </div>
 
-            {/* Comments List */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
-              {(!post.comments || post.comments.length === 0) ? (
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {(!localPost.comments || localPost.comments.length === 0) ? (
                 <div className="text-center py-10 text-slate-400 text-xs">
                   No comments yet. Be the first to comment!
                 </div>
               ) : (
-                post.comments.map((c, i) => (
-                  <div key={i} className="flex gap-2.5 text-xs">
-                    <div className="w-7 h-7 rounded-full bg-primary-100 text-primary-700 font-bold flex items-center justify-center flex-shrink-0 text-[10px]">
-                      {(c.userName || c.user?.name || 'U')[0].toUpperCase()}
-                    </div>
-                    <div className="flex-1 space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-900 dark:text-white">
-                          {c.userName || c.user?.name || 'Customer'}
-                        </span>
-                        <span className="text-[10px] text-slate-400">
-                          {c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'Recently'}
-                        </span>
+                localPost.comments.map((c, i) => {
+                  const commentId = c._id || i;
+                  const commentLikesCount = c.likesCount ?? (c.likes?.length || 0);
+                  return (
+                    <div key={commentId} className="space-y-2">
+                      <div className="flex gap-2.5 text-xs">
+                        <div className="w-7 h-7 rounded-full bg-primary-100 text-primary-700 font-bold flex items-center justify-center flex-shrink-0 text-[10px]">
+                          {(c.name || c.userName || c.user?.name || 'U')[0].toUpperCase()}
+                        </div>
+                        <div className="flex-1 space-y-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              {c.name || c.userName || c.user?.name || 'Customer'}
+                            </span>
+                            {c.isOwnerComment && (
+                              <span className="px-1.5 py-0.5 rounded bg-primary-100 text-primary-700 text-[9px] font-extrabold uppercase">
+                                Owner
+                              </span>
+                            )}
+                            <span className="text-[10px] text-slate-400">
+                              {c.createdAt ? new Date(c.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'Recently'}
+                            </span>
+                          </div>
+                          <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-[11px]">
+                            {c.comment || c.text}
+                          </p>
+
+                          {/* Comment actions: Like & Reply */}
+                          {c._id && (
+                            <div className="flex items-center gap-4 pt-0.5 text-[11px] font-semibold">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCommentLike(c._id)}
+                                className={`inline-flex items-center gap-1 transition-colors ${
+                                  c.isLiked ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500'
+                                }`}
+                              >
+                                <Heart className={`w-3 h-3 ${c.isLiked ? 'fill-rose-500 text-rose-500' : ''}`} />
+                                <span>
+                                  {showPrivateStats && commentLikesCount > 0
+                                    ? commentLikesCount
+                                    : (c.isLiked ? 'Liked' : 'Like')}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReplyingToId(replyingToId === c._id ? null : c._id);
+                                  setReplyInput('');
+                                }}
+                                className="inline-flex items-center gap-1 text-slate-400 hover:text-primary-600 transition-colors"
+                              >
+                                <CornerDownRight className="w-3 h-3" />
+                                <span>Reply</span>
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Inline Reply Input */}
+                          {replyingToId === c._id && (
+                            <form
+                              onSubmit={(e) => handleReplySubmit(e, c._id)}
+                              className="flex gap-1.5 pt-1.5"
+                            >
+                              <input
+                                type="text"
+                                value={replyInput}
+                                onChange={(e) => setReplyInput(e.target.value)}
+                                placeholder={token ? 'Write a reply...' : 'Login to reply...'}
+                                className="flex-1 px-2.5 py-1.5 text-[11px] bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary-500"
+                                autoFocus
+                              />
+                              <button
+                                type="submit"
+                                disabled={!replyInput.trim() || submitting}
+                                className="px-2.5 py-1.5 bg-primary-600 text-white rounded-lg text-[11px] font-bold disabled:opacity-40"
+                              >
+                                Reply
+                              </button>
+                            </form>
+                          )}
+
+                          {/* Nested Replies */}
+                          {Array.isArray(c.replies) && c.replies.length > 0 && (
+                            <div className="mt-2 pl-3 border-l-2 border-slate-100 dark:border-slate-800 space-y-2">
+                              {c.replies.map((r, rIdx) => {
+                                const replyLikesCount = r.likesCount ?? (r.likes?.length || 0);
+                                return (
+                                  <div key={r._id || rIdx} className="flex gap-2 text-[11px]">
+                                    <div className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 font-bold flex items-center justify-center flex-shrink-0 text-[9px]">
+                                      {(r.name || 'U')[0].toUpperCase()}
+                                    </div>
+                                    <div className="flex-1">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-bold text-slate-800 dark:text-slate-100">
+                                          {r.name}
+                                        </span>
+                                        {r.isOwnerReply && (
+                                          <span className="px-1.5 py-0.5 rounded bg-primary-100 text-primary-700 text-[9px] font-extrabold uppercase">
+                                            Owner
+                                          </span>
+                                        )}
+                                        <span className="text-[9px] text-slate-400">
+                                          {r.createdAt ? new Date(r.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'Now'}
+                                        </span>
+                                      </div>
+                                      <p className="text-slate-600 dark:text-slate-300 mt-0.5">{r.comment}</p>
+                                      {c._id && r._id && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleToggleReplyLike(c._id, r._id)}
+                                          className={`mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold ${
+                                            r.isLiked ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500'
+                                          }`}
+                                        >
+                                          <Heart className={`w-2.5 h-2.5 ${r.isLiked ? 'fill-rose-500 text-rose-500' : ''}`} />
+                                          <span>
+                                            {showPrivateStats && replyLikesCount > 0
+                                              ? replyLikesCount
+                                              : (r.isLiked ? 'Liked' : 'Like')}
+                                          </span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-[11px]">
-                        {c.comment || c.text}
-                      </p>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
 
-            {/* Comment Input */}
             <form onSubmit={handleCommentSubmit} className="p-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex gap-2">
               <input
                 type="text"
-                placeholder={token ? "Write a comment..." : "Login to write a comment..."}
+                placeholder={token ? 'Write a comment...' : 'Login to write a comment...'}
                 value={commentInput}
                 onChange={(e) => setCommentInput(e.target.value)}
                 className="flex-1 px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500"
               />
               <button
                 type="submit"
-                disabled={!commentInput.trim()}
+                disabled={!commentInput.trim() || submitting}
                 className="px-3.5 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-xs font-bold transition-all disabled:opacity-40"
               >
                 <Send className="w-3.5 h-3.5" />

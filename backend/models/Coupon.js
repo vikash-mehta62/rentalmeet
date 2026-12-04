@@ -116,4 +116,15 @@ const couponSchema = new mongoose.Schema({
 couponSchema.index({ code: 1 }, { unique: true, sparse: false });
 couponSchema.index({ venue: 1, isActive: 1, expiryDate: 1 }, { name: 'idx_coupons_venue_active_expiry' });
 
+const invalidateDiscoveryCaches = () => {
+  try {
+    const cache = require('../utils/cache');
+    cache.delByPrefix('venues:');
+    cache.delByPrefix('services:');
+  } catch {}
+};
+['save', 'findOneAndUpdate', 'updateOne', 'deleteOne', 'findOneAndDelete'].forEach((hook) => {
+  couponSchema.post(hook, invalidateDiscoveryCaches);
+});
+
 module.exports = mongoose.model('Coupon', couponSchema);

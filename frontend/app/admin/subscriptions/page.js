@@ -2,7 +2,9 @@
 
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/lib/store';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import AdminLayout from '@/components/admin/AdminLayout';
+import PermissionGuard from '@/components/admin/PermissionGuard';
 import {
   Crown,
   Sparkles,
@@ -29,8 +31,11 @@ import {
   Layers,
   ArrowRight,
   Eye,
-  EyeOff
+  EyeOff,
+  Download,
+  Ban
 } from 'lucide-react';
+import { downloadSubscriptionInvoice } from '@/lib/subscriptionInvoice';
 
 export default function AdminSubscriptionsPage() {
   const { token } = useAuthStore();
@@ -54,12 +59,73 @@ export default function AdminSubscriptionsPage() {
 
   // Manual Assign Modal
   const [showAssignModal, setShowAssignModal] = useState(false);
+  const [ownersList, setOwnersList] = useState([]);
+  const [ownersLoading, setOwnersLoading] = useState(false);
+  const [ownerSearch, setOwnerSearch] = useState('');
   const [assignForm, setAssignForm] = useState({
     ownerId: '',
     plan: 'pro',
-    durationDays: 30
+    billingCycle: 'monthly',
+    durationDays: 30,
+    customVenuesCount: 8,
+    paymentStatus: 'paid',
+    adminNote: ''
   });
   const [assigning, setAssigning] = useState(false);
+  const [cancelModal, setCancelModal] = useState({ open: false, sub: null, reason: '', submitting: false });
+
+  const handleCancelSubscription = async (e) => {
+    e.preventDefault();
+    if (!cancelModal.sub || !cancelModal.reason.trim()) return;
+    setCancelModal((p) => ({ ...p, submitting: true }));
+    setFeedback({ error: '', success: '' });
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/subscriptions/${cancelModal.sub._id}/cancel`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ reason: cancelModal.reason.trim() })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFeedback({ success: data.message || 'Subscription stopped successfully', error: '' });
+        setCancelModal({ open: false, sub: null, reason: '', submitting: false });
+        fetchSubscriptions();
+      } else {
+        setFeedback({ error: data.message || 'Failed to stop subscription', success: '' });
+        setCancelModal((p) => ({ ...p, submitting: false }));
+      }
+    } catch {
+      setFeedback({ error: 'Error stopping subscription', success: '' });
+      setCancelModal((p) => ({ ...p, submitting: false }));
+    }
+  };
+
+  const fetchOwnersList = async () => {
+    if (!token) return;
+    setOwnersLoading(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/subscription-owners`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.owners)) {
+        setOwnersList(data.owners);
+      }
+    } catch (err) {
+      console.error('Fetch owners list error:', err);
+    } finally {
+      setOwnersLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (showAssignModal && token) {
+      fetchOwnersList();
+    }
+  }, [showAssignModal, token]);
 
   // Feedback notifications
   const [feedback, setFeedback] = useState({ error: '', success: '' });
@@ -299,7 +365,16 @@ export default function AdminSubscriptionsPage() {
       if (data.success) {
         setFeedback({ success: data.message, error: '' });
         setShowAssignModal(false);
-        setAssignForm({ ownerId: '', plan: 'pro', durationDays: 30 });
+        setOwnerSearch('');
+        setAssignForm({
+          ownerId: '',
+          plan: 'pro',
+          billingCycle: 'monthly',
+          durationDays: 30,
+          customVenuesCount: 8,
+          paymentStatus: 'paid',
+          adminNote: ''
+        });
         fetchSubscriptions();
       } else {
         setFeedback({ error: data.message || 'Failed to assign plan', success: '' });
@@ -345,6 +420,7 @@ export default function AdminSubscriptionsPage() {
 
   return (
     <AdminLayout title="Subscriptions & Pricing" subtitle="Configure dynamic subscription plans, pricing values, features & monitor active memberships">
+      <PermissionGuard permission="subscriptions">
       <div className="space-y-6 pb-12">
 
         {/* Feedback Alert */}
@@ -445,18 +521,31 @@ export default function AdminSubscriptionsPage() {
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 items-stretch">
-                {plans.map((p) => (
+                {plans.map((p, planIdx) => {
+                  const key = p.planId || p.id;
+                  const isRec = p.isHighlighted || key === 'pro';
+                  const badgeStyle =
+                    key === 'starter'
+                      ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white'
+                      : key === 'pro'
+                      ? 'bg-gradient-to-r from-rose-600 via-primary-600 to-amber-500 text-white ring-2 ring-amber-300/80 shadow-lg'
+                      : key === 'business'
+                      ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
+                      : 'bg-gradient-to-r from-amber-500 to-orange-600 text-white';
+
+                  return (
                   <div
                     key={p._id || p.planId}
                     className={`rounded-3xl p-6 bg-white dark:bg-slate-900 border flex flex-col justify-between shadow-sm relative transition-all ${
-                      p.isHighlighted
-                        ? 'border-2 border-primary-500 shadow-xl ring-2 ring-primary-500/20'
+                      isRec
+                        ? 'border-2 border-primary-500 shadow-xl ring-2 ring-primary-500/25'
                         : 'border-slate-200 dark:border-slate-800'
                     }`}
                   >
                     {/* Highlight Badge */}
                     {p.badge && (
-                      <span className="absolute -top-3 left-6 px-3 py-0.5 bg-gradient-to-r from-primary-600 to-indigo-600 text-white text-[10px] font-black uppercase tracking-wider rounded-full shadow">
+                      <span className={`absolute -top-3 left-6 px-3.5 py-0.5 text-[10px] font-black uppercase tracking-wider rounded-full shadow inline-flex items-center gap-1 ${badgeStyle}`}>
+                        {isRec && <Sparkles className="w-3 h-3 text-amber-200" />}
                         {p.badge}
                       </span>
                     )}
@@ -465,14 +554,14 @@ export default function AdminSubscriptionsPage() {
                       {/* Status & Actions Header */}
                       <div className="flex items-center justify-between pt-1">
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                          p.isActive
+                          p.isActive !== false
                             ? 'bg-green-100 text-green-700 dark:bg-green-950/60 dark:text-green-300'
                             : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
                         }`}>
-                          {p.isActive ? 'Active' : 'Disabled'}
+                          {p.isActive !== false ? 'Active' : 'Disabled'}
                         </span>
 
-                        <span className="text-[11px] font-mono text-slate-400">Order: #{p.displayOrder}</span>
+                        <span className="text-[11px] font-mono text-slate-400">Order: #{p.displayOrder ?? (planIdx + 1)}</span>
                       </div>
 
                       {/* Title & Description */}
@@ -533,7 +622,11 @@ export default function AdminSubscriptionsPage() {
                         </div>
                         <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
                           <span className="text-slate-400">Bookings Quota:</span>
-                          <span className="font-bold">{p.limits?.monthlyOnlineBookings >= 99999 ? 'Unlimited' : `${p.limits?.monthlyOnlineBookings}/mo`}</span>
+                          <span className="font-bold">
+                            {p.limits?.monthlyOnlineBookings == null || p.limits?.monthlyOnlineBookings >= 99999
+                              ? 'Unlimited'
+                              : `${p.limits.monthlyOnlineBookings}/mo`}
+                          </span>
                         </div>
                         <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
                           <span className="text-slate-400">Search Visibility:</span>
@@ -583,7 +676,8 @@ export default function AdminSubscriptionsPage() {
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -657,6 +751,29 @@ export default function AdminSubscriptionsPage() {
                 ))}
               </div>
 
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadCsv(
+                    'admin-subscriptions',
+                    ['Sr. No.', 'Owner', 'Email', 'Phone', 'Plan', 'Billing Cycle', 'Amount', 'Start Date', 'Expiry Date', 'Status'],
+                    subscriptions.map((sub, i) => [
+                      i + 1,
+                      sub.owner?.name || '',
+                      sub.owner?.email || '',
+                      sub.owner?.phone || '',
+                      sub.plan || '',
+                      sub.billingCycle || 'monthly',
+                      sub.totalAmount || sub.amount || 0,
+                      sub.startDate ? new Date(sub.startDate).toLocaleDateString('en-IN') : '',
+                      sub.endDate ? new Date(sub.endDate).toLocaleDateString('en-IN') : '',
+                      sub.status || '',
+                    ])
+                  )}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                >
+                  Export CSV
+                </button>
               <button
                 onClick={fetchSubscriptions}
                 className="p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl"
@@ -664,6 +781,7 @@ export default function AdminSubscriptionsPage() {
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
+              </div>
             </div>
 
             {/* Subscriptions Table */}
@@ -672,42 +790,64 @@ export default function AdminSubscriptionsPage() {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase font-bold border-b border-slate-200 dark:border-slate-800">
                     <tr>
+                      <th className="px-4 py-3.5">Sr. No.</th>
                       <th className="px-4 py-3.5">Owner Details</th>
                       <th className="px-4 py-3.5">Subscription Plan</th>
                       <th className="px-4 py-3.5">Cycle &amp; Amount</th>
+                      <th className="px-4 py-3.5">Payment / Source</th>
                       <th className="px-4 py-3.5">Start Date</th>
                       <th className="px-4 py-3.5">Expiry Date</th>
                       <th className="px-4 py-3.5">Status</th>
+                      <th className="px-4 py-3.5 text-right">Invoice</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {subscribersLoading ? (
                       <tr>
-                        <td colSpan={6} className="text-center py-12 text-slate-400">
+                        <td colSpan={9} className="text-center py-12 text-slate-400">
                           Loading subscriptions...
                         </td>
                       </tr>
                     ) : subscriptions.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="text-center py-12 text-slate-400">
+                        <td colSpan={9} className="text-center py-12 text-slate-400">
                           No subscriptions found in this category.
                         </td>
                       </tr>
                     ) : (
-                      subscriptions.map((sub) => (
+                      subscriptions.map((sub, idx) => (
                         <tr key={sub._id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
+                          <td className="px-4 py-3.5 font-semibold text-slate-500">{idx + 1}</td>
                           <td className="px-4 py-3.5">
                             <p className="font-bold text-slate-900 dark:text-white">{sub.owner?.name || 'Owner'}</p>
+                            {sub.owner?.userId && (
+                              <span className="inline-block text-[10px] font-mono font-bold text-primary-600 bg-primary-50 px-1.5 py-0.5 rounded mt-0.5">
+                                {sub.owner.userId}
+                              </span>
+                            )}
                             <p className="text-[11px] text-slate-400">{sub.owner?.email} • {sub.owner?.phone}</p>
                           </td>
                           <td className="px-4 py-3.5">
                             {getPlanBadge(sub.plan)}
+                            {sub.customVenuesCount ? (
+                              <p className="text-[10px] text-amber-700 font-semibold mt-0.5">{sub.customVenuesCount} Venues</p>
+                            ) : null}
                           </td>
                           <td className="px-4 py-3.5">
                             <p className="font-semibold text-slate-800 dark:text-slate-200">
-                              ₹{sub.totalAmount || sub.amount || 0}
+                              ₹{(sub.totalAmount ?? sub.amount ?? 0).toLocaleString('en-IN')}
                             </p>
                             <p className="text-[10px] text-slate-400 capitalize">{sub.billingCycle || 'Monthly'}</p>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              sub.paymentStatus === 'paid' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'
+                            }`}>
+                              {sub.paymentStatus || 'free'}
+                            </span>
+                            <p className="text-[10px] text-slate-400 mt-0.5">
+                              {sub.source === 'admin' ? 'Admin Assigned' : sub.paymentDetails?.razorpay_payment_id ? `RZP: ${sub.paymentDetails.razorpay_payment_id.slice(-8)}` : 'Standard'}
+                            </p>
                           </td>
                           <td className="px-4 py-3.5 text-slate-600 dark:text-slate-400">
                             {new Date(sub.startDate || sub.createdAt).toLocaleDateString('en-IN', {
@@ -731,10 +871,41 @@ export default function AdminSubscriptionsPage() {
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                               sub.status === 'active'
                                 ? 'bg-green-100 text-green-700 dark:bg-green-950/60 dark:text-green-300'
+                                : sub.status === 'cancelled'
+                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
                                 : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                             }`}>
                               {sub.status}
                             </span>
+                            {sub.cancelReason && (
+                              <p className="text-[10px] text-rose-600 mt-0.5 max-w-[140px] truncate" title={sub.cancelReason}>
+                                {sub.cancelReason}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => downloadSubscriptionInvoice(sub)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-primary-50 text-slate-700 hover:text-primary-700 font-semibold text-[11px] transition-colors"
+                                title="Download Invoice PDF"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                PDF
+                              </button>
+                              {sub.status === 'active' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setCancelModal({ open: true, sub, reason: '', submitting: false })}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white font-semibold text-[11px] transition-colors"
+                                  title="Stop / Cancel Subscription"
+                                >
+                                  <Ban className="w-3.5 h-3.5" />
+                                  Stop
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -1173,52 +1344,207 @@ export default function AdminSubscriptionsPage() {
 
         {/* Modal: Manually Assign Plan */}
         {showAssignModal && (
-          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-scale-up">
-              <h3 className="text-base font-black text-slate-900 dark:text-white">Assign Plan to Venue Owner</h3>
-              <p className="text-xs text-slate-500">Upgrade or assign custom duration for a VIP or partner venue owner.</p>
+          <div className="fixed inset-0 z-[120] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-scale-up max-h-[90vh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white">Assign Plan to Venue Owner</h3>
+                  <p className="text-xs text-slate-500">Search by owner name, venue name, RM ID, email or phone and assign plan.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAssignModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-              <form onSubmit={handleAssignPlan} className="space-y-4 pt-2">
+              <form onSubmit={handleAssignPlan} className="space-y-4 pt-1">
+                {(() => {
+                  const q = ownerSearch.trim().toLowerCase();
+                  const filteredOwners = ownersList.filter((o) => {
+                    if (!q) return true;
+                    return (
+                      o.name?.toLowerCase().includes(q) ||
+                      o.userId?.toLowerCase().includes(q) ||
+                      o.email?.toLowerCase().includes(q) ||
+                      o.phone?.includes(q) ||
+                      o.venueNames?.some((vn) => vn.toLowerCase().includes(q)) ||
+                      o.venueIds?.some((vid) => vid.toLowerCase().includes(q))
+                    );
+                  });
+
+                  return (
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
+                        Search &amp; Select Venue Owner *
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Type owner name, venue name, RM-OWN / RM-VEN ID, email or phone..."
+                        value={ownerSearch}
+                        onChange={(e) => setOwnerSearch(e.target.value)}
+                        className="w-full px-3.5 py-2 mb-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500"
+                      />
+                      {q && (
+                        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                          {filteredOwners.length === 0 ? (
+                            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                              No matching owner or venue found for &quot;{ownerSearch}&quot;.
+                            </span>
+                          ) : (
+                            filteredOwners.slice(0, 6).map((o) => {
+                              const isSelected = assignForm.ownerId === o._id;
+                              return (
+                                <button
+                                  key={o._id}
+                                  type="button"
+                                  onClick={() => setAssignForm((p) => ({ ...p, ownerId: o._id }))}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors text-left ${
+                                    isSelected
+                                      ? 'bg-primary-600 text-white border-primary-600'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-primary-400'
+                                  }`}
+                                >
+                                  {o.name}
+                                  {o.venueNames?.length > 0 ? ` • ${o.venueNames[0]}${o.venueNames.length > 1 ? ` +${o.venueNames.length - 1}` : ''}` : ''}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                      <select
+                        required
+                        value={assignForm.ownerId}
+                        onChange={(e) => setAssignForm((p) => ({ ...p, ownerId: e.target.value }))}
+                        className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold"
+                      >
+                        <option value="">
+                          {ownersLoading
+                            ? 'Loading venue owners...'
+                            : q
+                            ? `-- Select Venue Owner (${filteredOwners.length} match${filteredOwners.length === 1 ? '' : 'es'}) --`
+                            : '-- Select Venue Owner --'}
+                        </option>
+                        {filteredOwners.map((o) => (
+                          <option key={o._id} value={o._id}>
+                            {o.name}
+                            {o.venueNames?.length > 0 ? ` [${o.venueNames.join(', ')}]` : ''}
+                            {o.userId ? ` (${o.userId})` : ''} — {o.phone || o.email}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })()}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
+                      Select Plan *
+                    </label>
+                    <select
+                      value={assignForm.plan}
+                      onChange={(e) => {
+                        const nextPlan = e.target.value;
+                        setAssignForm((p) => ({
+                          ...p,
+                          plan: nextPlan,
+                          billingCycle: nextPlan === 'starter' ? 'free' : p.billingCycle === 'free' ? 'monthly' : p.billingCycle,
+                          durationDays: nextPlan === 'starter' ? 3650 : p.billingCycle === 'annual' ? 365 : 30
+                        }));
+                      }}
+                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold"
+                    >
+                      {plans.map((p) => (
+                        <option key={p.planId} value={p.planId}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
+                      Billing Cycle
+                    </label>
+                    <select
+                      value={assignForm.billingCycle}
+                      disabled={assignForm.plan === 'starter'}
+                      onChange={(e) => {
+                        const cycle = e.target.value;
+                        setAssignForm((p) => ({
+                          ...p,
+                          billingCycle: cycle,
+                          durationDays: cycle === 'annual' ? 365 : 30
+                        }));
+                      }}
+                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold disabled:opacity-50"
+                    >
+                      <option value="monthly">Monthly</option>
+                      <option value="annual">Annual (1 Year)</option>
+                      {assignForm.plan === 'starter' && <option value="free">Free Forever</option>}
+                    </select>
+                  </div>
+                </div>
+
+                {assignForm.plan === 'custom' && (
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
+                      Custom Venue Quota (Min 8 Venues)
+                    </label>
+                    <input
+                      type="number"
+                      min={8}
+                      value={assignForm.customVenuesCount}
+                      onChange={(e) => setAssignForm((p) => ({ ...p, customVenuesCount: Number(e.target.value) || 8 }))}
+                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500"
+                    />
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
+                      Duration (Days)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={assignForm.durationDays}
+                      onChange={(e) => setAssignForm((p) => ({ ...p, durationDays: Number(e.target.value) }))}
+                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
+                      Payment Recording
+                    </label>
+                    <select
+                      value={assignForm.paymentStatus}
+                      disabled={assignForm.plan === 'starter'}
+                      onChange={(e) => setAssignForm((p) => ({ ...p, paymentStatus: e.target.value }))}
+                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold disabled:opacity-50"
+                    >
+                      <option value="paid">Paid (Offline / Received)</option>
+                      <option value="free">Complimentary (Free VIP ₹0)</option>
+                    </select>
+                  </div>
+                </div>
+
                 <div>
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
-                    Venue Owner User ID (MongoDB _id) *
+                    Admin Note / Payment Reference (Optional)
                   </label>
                   <input
                     type="text"
-                    required
-                    placeholder="Owner User ID"
-                    value={assignForm.ownerId}
-                    onChange={(e) => setAssignForm((p) => ({ ...p, ownerId: e.target.value }))}
-                    className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
-                    Select Plan *
-                  </label>
-                  <select
-                    value={assignForm.plan}
-                    onChange={(e) => setAssignForm((p) => ({ ...p, plan: e.target.value }))}
-                    className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold"
-                  >
-                    {plans.map((p) => (
-                      <option key={p.planId} value={p.planId}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
-                    Duration (Days)
-                  </label>
-                  <input
-                    type="number"
-                    value={assignForm.durationDays}
-                    onChange={(e) => setAssignForm((p) => ({ ...p, durationDays: Number(e.target.value) }))}
-                    className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500"
+                    placeholder="e.g. UPI Ref / Bank Transfer / VIP Partner Offer"
+                    value={assignForm.adminNote}
+                    onChange={(e) => setAssignForm((p) => ({ ...p, adminNote: e.target.value }))}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500"
                   />
                 </div>
 
@@ -1232,8 +1558,8 @@ export default function AdminSubscriptionsPage() {
                   </button>
                   <button
                     type="submit"
-                    disabled={assigning}
-                    className="px-5 py-2 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-bold"
+                    disabled={assigning || !assignForm.ownerId}
+                    className="px-5 py-2 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-bold disabled:opacity-50"
                   >
                     {assigning ? 'Assigning...' : 'Assign Plan'}
                   </button>
@@ -1243,7 +1569,80 @@ export default function AdminSubscriptionsPage() {
           </div>
         )}
 
+        {/* Modal: Stop / Cancel Subscription with Reason */}
+        {cancelModal.open && cancelModal.sub && (
+          <div className="fixed inset-0 z-[125] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                    <Ban className="w-4 h-4 text-rose-600" />
+                    Stop / Cancel Subscription
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Owner: <strong>{cancelModal.sub.owner?.name || 'Owner'}</strong> ({cancelModal.sub.plan})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCancelModal({ open: false, sub: null, reason: '', submitting: false })}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleCancelSubscription} className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {['Payment dispute', 'Owner requested cancellation', 'Policy violation', 'Assigned by mistake'].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setCancelModal((p) => ({ ...p, reason: chip }))}
+                      className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 text-[11px] font-semibold border border-slate-200"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
+                    Reason for Stopping Subscription *
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    placeholder="Enter reason why this subscription is being stopped..."
+                    value={cancelModal.reason}
+                    onChange={(e) => setCancelModal((p) => ({ ...p, reason: e.target.value }))}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setCancelModal({ open: false, sub: null, reason: '', submitting: false })}
+                    className="px-4 py-2 text-xs font-bold text-slate-500"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={cancelModal.submitting || !cancelModal.reason.trim()}
+                    className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold disabled:opacity-50"
+                  >
+                    {cancelModal.submitting ? 'Stopping...' : 'Stop Subscription'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
       </div>
+      </PermissionGuard>
     </AdminLayout>
   );
 }

@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/store';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import { Plus, Search, Eye, Pencil, Trash2, BookOpen, Clock, TrendingUp, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -32,6 +33,8 @@ export default function AdminBlogsPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [limit, setLimit] = useState(100);
   const [stats, setStats] = useState({ total: 0, published: 0, draft: 0, views: 0 });
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
     if (token) fetchBlogs();
@@ -107,10 +110,11 @@ export default function AdminBlogsPage() {
   };
 
   const filtered = blogs.filter(b =>
-    !search ||
-    b.title?.toLowerCase().includes(search.toLowerCase()) ||
-    b.category?.toLowerCase().includes(search.toLowerCase()) ||
-    b.slug?.toLowerCase().includes(search.toLowerCase())
+    (!search ||
+      b.title?.toLowerCase().includes(search.toLowerCase()) ||
+      b.category?.toLowerCase().includes(search.toLowerCase()) ||
+      b.slug?.toLowerCase().includes(search.toLowerCase())) &&
+    matchesDateRange(b.publishedAt || b.createdAt, startDate, endDate)
   );
 
   return (
@@ -157,6 +161,40 @@ export default function AdminBlogsPage() {
               </button>
             ))}
           </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs text-gray-500">From</span>
+            <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            <span className="text-xs text-gray-500">To</span>
+            <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            {(startDate || endDate) && (
+              <button type="button" onClick={() => { setStartDate(''); setEndDate(''); }}
+                className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
+                Clear
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => downloadCsv(
+              'admin-blogs',
+              ['Sr. No.', 'Title', 'Slug', 'Category', 'Status', 'Read Time (min)', 'Views', 'Date'],
+              filtered.map((b, i) => [
+                i + 1,
+                b.title || '',
+                b.slug || '',
+                b.category || '',
+                b.status || '',
+                b.readTime || 1,
+                b.views || 0,
+                b.publishedAt ? new Date(b.publishedAt).toLocaleDateString('en-IN') : new Date(b.createdAt).toLocaleDateString('en-IN'),
+              ])
+            )}
+            className="flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold"
+          >
+            Export CSV
+          </button>
           <button
             onClick={() => router.push('/admin/blogs/new')}
             className="flex items-center gap-2 px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white rounded-lg text-sm font-semibold transition-colors ml-auto shadow-sm"
@@ -187,6 +225,7 @@ export default function AdminBlogsPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-600">
+                    <th className="px-4 py-3 text-left">Sr. No.</th>
                     <th className="px-4 py-3 text-left">Title</th>
                     <th className="px-4 py-3 text-left">Category</th>
                     <th className="px-4 py-3 text-left">Status</th>
@@ -197,8 +236,9 @@ export default function AdminBlogsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map(blog => (
+                  {filtered.map((blog, idx) => (
                     <tr key={blog._id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
+                      <td className="px-4 py-3 text-xs font-semibold text-gray-500">{(page - 1) * limit + idx + 1}</td>
                       <td className="px-4 py-3">
                         <div className="font-semibold text-gray-800 line-clamp-1 max-w-[280px]">{blog.title}</div>
                         <div className="text-xs text-gray-400 font-mono">{blog.slug}</div>

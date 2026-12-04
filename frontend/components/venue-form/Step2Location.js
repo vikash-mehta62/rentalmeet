@@ -26,7 +26,10 @@ export default function Step2Location() {
   );
 
   const { register, handleSubmit, setValue, watch, formState: { errors } } = useForm({
-    defaultValues: savedLocation
+    defaultValues: {
+      ...savedLocation,
+      parkingType: savedLocation.parkingDetails?.type || ''
+    }
   });
 
   const [loadingLocation, setLoadingLocation] = useState(false);
@@ -35,14 +38,15 @@ export default function Step2Location() {
     if (!selectedState) { toast.error('State is required'); return; }
     if (!selectedCity) { toast.error('City is required'); return; }
 
+    const { parkingAvailability: _legacyAvail, parkingType, ...cleanLocation } = data;
     setFormData({
       location: {
-        ...data,
+        ...cleanLocation,
         state: selectedState.name,
         stateCode: selectedState.value,
         city: selectedCity.name,
         parkingDetails: {
-          type: data.parkingAvailability,
+          type: parkingType || data.parkingDetails?.type || 'None',
           carsCapacity: Number(data.parkingCarsCapacity || data.parkingDetails?.carsCapacity || 0),
           twoWheelerCapacity: Number(data.parkingTwoWheelerCapacity || data.parkingDetails?.twoWheelerCapacity || 0),
           carCharges: Number(data.parkingCarCharges || data.parkingDetails?.carCharges || 0),
@@ -218,14 +222,14 @@ export default function Step2Location() {
         )}
       </div>
 
-      {/* Parking Availability */}
+      {/* Parking Details */}
       <div className="form-group">
         <label className="flex items-center text-sm font-semibold text-dark-700 mb-2">
           <ParkingCircle className="w-4 h-4 mr-2 text-primary-500" />
           Parking Availability *
         </label>
         <select
-          {...register('parkingAvailability', { required: 'Select parking option' })}
+          {...register('parkingType', { required: 'Select parking option' })}
           className="input-field"
         >
           <option value="">Select parking type</option>
@@ -233,14 +237,14 @@ export default function Step2Location() {
             <option key={option} value={option}>{option}</option>
           ))}
         </select>
-        {errors.parkingAvailability && (
+        {errors.parkingType && (
           <p className="text-error text-sm mt-1 flex items-center">
-            <span className="mr-1">⚠️</span> {errors.parkingAvailability.message}
+            <span className="mr-1">⚠️</span> {errors.parkingType.message}
           </p>
         )}
 
         {/* Dynamic Parking Details */}
-        {(watch('parkingAvailability') === 'Free' || watch('parkingAvailability') === 'Limited') && (
+        {(watch('parkingType') === 'Free' || watch('parkingType') === 'Limited') && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-3 p-3.5 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-700">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">No. of Cars</label>
@@ -267,7 +271,7 @@ export default function Step2Location() {
           </div>
         )}
 
-        {watch('parkingAvailability') === 'Paid' && (
+        {watch('parkingType') === 'Paid' && (
           <div className="mt-3 p-3.5 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>

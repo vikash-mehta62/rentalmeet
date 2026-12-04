@@ -35,6 +35,55 @@ const getDateDayIndex = (date) => {
   return Number.isNaN(parsed.getTime()) ? null : parsed.getDay();
 };
 
+const toDateKey = (value) => {
+  if (!value) return null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const dateOnly = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnly) return trimmed;
+  }
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  // Use local calendar date when time component exists (matches IST client pickers),
+  // or UTC date when stored at exact UTC midnight.
+  const isUtcMidnight = d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0;
+  const year = isUtcMidnight ? d.getUTCFullYear() : d.getFullYear();
+  const month = String((isUtcMidnight ? d.getUTCMonth() : d.getMonth()) + 1).padStart(2, '0');
+  const day = String(isUtcMidnight ? d.getUTCDate() : d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const buildBookingDateSequence = (bookingDate, endDate, bookingType) => {
+  const startKey = toDateKey(bookingDate);
+  if (!startKey) return { daysCount: 1, dateKeys: [], startKey: null, endKey: null };
+
+  const endKeyCandidate = bookingType === 'fullday' && endDate ? toDateKey(endDate) : startKey;
+  const endKey = endKeyCandidate && endKeyCandidate >= startKey ? endKeyCandidate : startKey;
+
+  const [sy, sm, sd] = startKey.split('-').map(Number);
+  const [ey, em, ed] = endKey.split('-').map(Number);
+  const cur = new Date(Date.UTC(sy, sm - 1, sd));
+  const last = new Date(Date.UTC(ey, em - 1, ed));
+
+  const dateKeys = [];
+  let safety = 0;
+  while (cur <= last && safety < 60) {
+    const y = cur.getUTCFullYear();
+    const m = String(cur.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(cur.getUTCDate()).padStart(2, '0');
+    dateKeys.push(`${y}-${m}-${d}`);
+    cur.setUTCDate(cur.getUTCDate() + 1);
+    safety += 1;
+  }
+
+  return {
+    daysCount: Math.max(1, dateKeys.length),
+    dateKeys,
+    startKey,
+    endKey: dateKeys[dateKeys.length - 1] || startKey
+  };
+};
+
 const isWeekendDate = (date) => {
   const day = getDateDayIndex(date);
   return day === 0 || day === 6;
@@ -47,7 +96,7 @@ const normalizeCustomPlatformFee = (customPlatformFee = {}, settings = {}) => {
   const platformSettings = toPlain(settings);
   const feeType = normalizeFeeType(custom.feeType);
   const feeValue = numberOr(
-    custom.feeValue !== undefined ? custom.feeValue : custom.percentage,
+    custom.feeValue,
     feeType === 'percentage' ? 5 : 0
   );
   const platformCGSTRate = numberOr(
@@ -64,8 +113,7 @@ const normalizeCustomPlatformFee = (customPlatformFee = {}, settings = {}) => {
     feeType,
     feeValue,
     platformCGSTRate,
-    platformSGSTRate,
-    percentage: feeType === 'percentage' ? feeValue : 0
+    platformSGSTRate
   };
 };
 
@@ -108,12 +156,14 @@ const getVenuePlatformFeeConfig = (venue, settings, subtotal = 0) => {
   }
 
   // 2. Category-wise / Cost-slab-wise platform fee
-  const slabs = platformSettings.venueCostSlabs || [];
+  const slabs = [...(platformSettings.venueCostSlabs || [])].sort((a, b) => numberOr(a.minCost, 0) - numberOr(b.minCost, 0));
+  const multiplierRule = platformSettings.venueCustomMultiplierRule?.enabled ? platformSettings.venueCustomMultiplierRule : null;
+
   if (Array.isArray(slabs) && slabs.length > 0 && subtotal > 0) {
     const cost = numberOr(subtotal, 0);
     const matchingSlab = slabs.find(slab => {
       const min = numberOr(slab.minCost, 0);
-      const max = slab.maxCost !== null && slab.maxCost !== undefined && slab.maxCost > 0 ? Number(slab.maxCost) : Infinity;
+      const max = slab.maxCost !== null && slab.maxCost !== undefined && slab.maxCost !== '' && Number(slab.maxCost) > 0 ? Number(slab.maxCost) : Infinity;
       return cost >= min && cost <= max;
     });
 
@@ -124,7 +174,8 @@ const getVenuePlatformFeeConfig = (venue, settings, subtotal = 0) => {
         type: normalizeFeeType(matchingSlab.feeType),
         value: numberOr(matchingSlab.feeValue, 5),
         cgstRate: numberOr(matchingSlab.cgst, 9),
-        sgstRate: numberOr(matchingSlab.sgst, 9)
+        sgstRate: numberOr(matchingSlab.sgst, 9),
+        multiplierRule
       };
     }
   }
@@ -140,14 +191,31 @@ const getVenuePlatformFeeConfig = (venue, settings, subtotal = 0) => {
     type,
     value: numberOr(fallbackValue, 5),
     cgstRate: numberOr(platformSettings.platformCGST, 9),
-    sgstRate: numberOr(platformSettings.platformSGST, 9)
+    sgstRate: numberOr(platformSettings.platformSGST, 9),
+    multiplierRule
   };
 };
 
 const calculatePlatformFeeAmount = (subtotal, feeConfig) => {
   const config = feeConfig || { type: 'percentage', value: 0 };
-  if (config.type === 'fixed') return roundMoney(config.value);
-  return roundMoney((numberOr(subtotal, 0) * numberOr(config.value, 0)) / 100);
+  const cost = numberOr(subtotal, 0);
+  const baseFee = config.type === 'fixed'
+    ? roundMoney(config.value)
+    : roundMoney((cost * numberOr(config.value, 0)) / 100);
+
+  let extraMultiplierFee = 0;
+  const rule = config.multiplierRule;
+  if (rule?.enabled && cost > numberOr(rule.thresholdAmount, 0) && numberOr(rule.stepAmount, 0) > 0) {
+    const excess = cost - numberOr(rule.thresholdAmount, 0);
+    const steps = Math.ceil(excess / numberOr(rule.stepAmount, 1000));
+    const mult = numberOr(rule.multiplier, 1);
+    extraMultiplierFee = steps * numberOr(rule.feePerStep, 0) * mult;
+    if (rule.maxCap !== null && rule.maxCap !== undefined && Number(rule.maxCap) > 0) {
+      extraMultiplierFee = Math.min(extraMultiplierFee, Number(rule.maxCap));
+    }
+  }
+
+  return roundMoney(baseFee + extraMultiplierFee);
 };
 
 const getVenueGSTConfig = (venue, settings) => {
@@ -455,6 +523,7 @@ const calculateVenueBookingPrice = ({
   venue,
   settings,
   bookingDate,
+  endDate,
   startTime,
   endTime,
   bookingType,
@@ -467,15 +536,41 @@ const calculateVenueBookingPrice = ({
   perPaxPackage,
   guestCount
 }) => {
-  const durationHours = getDurationHours({
+  const dateSeq = buildBookingDateSequence(bookingDate, endDate, bookingType);
+  const daysCount = bookingType === 'fullday' ? dateSeq.daysCount : 1;
+  const singleDayHours = getDurationHours({
     bookingType,
     startTime,
     endTime,
     fallback: explicitDurationHours
   });
-  const basePrice = basePriceOverride !== undefined
-    ? roundMoney(basePriceOverride)
-    : calculateBasePrice({ venue, bookingType, bookingDate, durationHours, pricingModel, perPaxPackage, guestCount });
+  const durationHours = bookingType === 'fullday' && daysCount > 1
+    ? roundMoney(singleDayHours * daysCount)
+    : singleDayHours;
+
+  let basePrice = 0;
+  if (basePriceOverride !== undefined) {
+    basePrice = roundMoney(basePriceOverride);
+  } else if (bookingType === 'fullday' && daysCount > 1 && dateSeq.dateKeys.length > 0) {
+    basePrice = roundMoney(
+      dateSeq.dateKeys.reduce(
+        (sum, dateKey) =>
+          sum +
+          calculateBasePrice({
+            venue,
+            bookingType,
+            bookingDate: dateKey,
+            durationHours: singleDayHours,
+            pricingModel,
+            perPaxPackage,
+            guestCount
+          }),
+        0
+      )
+    );
+  } else {
+    basePrice = calculateBasePrice({ venue, bookingType, bookingDate, durationHours: singleDayHours, pricingModel, perPaxPackage, guestCount });
+  }
   const amenitiesTotal = calculateAmenitiesTotal(selectedAmenities, venue);
   const subtotal = roundMoney(basePrice + amenitiesTotal);
   const venueGSTConfig = venueGSTConfigOverride || getVenueGSTConfig(venue, settings);
@@ -525,6 +620,8 @@ const calculateVenueBookingPrice = ({
     amenitiesTotal,
     subtotal,
     durationHours,
+    daysCount,
+    bookedDateKeys: dateSeq.dateKeys,
     netSubtotal,
     taxType: venueGSTConfig.taxType || 'GST Extra',
     isTaxIncluded,
@@ -623,6 +720,8 @@ module.exports = {
   calculatePlatformFeeAmount,
   getVenueGSTConfig,
   getDurationHours,
+  toDateKey,
+  buildBookingDateSequence,
   calculateVenueBookingPrice,
   calculateVenueOwnerPayout,
   isOnlineBookingOpen,

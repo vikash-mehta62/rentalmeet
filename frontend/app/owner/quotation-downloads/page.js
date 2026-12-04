@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/lib/store';
 import OwnerLayout from '@/components/owner/OwnerLayout';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import { FileText, Building2, Search, Download, Printer } from 'lucide-react';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
@@ -14,6 +15,8 @@ export default function OwnerQuotationDownloads() {
   const [loading, setLoading] = useState(true);
   const [venueFilter, setVenueFilter] = useState('');
   const [search, setSearch] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [expanded, setExpanded] = useState(null);
 
   useEffect(() => {
@@ -43,14 +46,20 @@ export default function OwnerQuotationDownloads() {
     setLoading(false);
   };
 
-  const filtered = records.filter(r =>
-    !search ||
-    r.customerSnapshot?.name?.toLowerCase().includes(search.toLowerCase()) ||
-    r.customerSnapshot?.email?.toLowerCase().includes(search.toLowerCase()) ||
-    r.customerSnapshot?.phone?.includes(search) ||
-    r.quotationNumber?.toLowerCase().includes(search.toLowerCase()) ||
-    r.customerSnapshot?.eventType?.toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = records.filter(r => {
+    if (startDate || endDate) {
+      if (!matchesDateRange(r.downloadedAt || r.createdAt, startDate, endDate)) return false;
+    }
+    if (!search) return true;
+    const q = search.toLowerCase();
+    return (
+      r.customerSnapshot?.name?.toLowerCase().includes(q) ||
+      r.customerSnapshot?.email?.toLowerCase().includes(q) ||
+      r.customerSnapshot?.phone?.includes(search) ||
+      r.quotationNumber?.toLowerCase().includes(q) ||
+      r.customerSnapshot?.eventType?.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <OwnerLayout title="Quotation Downloads" subtitle="Customers who downloaded or printed quotations for your venues">
@@ -77,6 +86,33 @@ export default function OwnerQuotationDownloads() {
             {venues.map(v => <option key={v._id} value={v._id}>{v.businessName}</option>)}
           </select>
         </div>
+        <div className="flex items-center gap-1.5 px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white">
+          <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="bg-transparent text-xs outline-none" title="From Date" />
+          <span className="text-xs text-gray-400">to</span>
+          <input type="date" value={endDate} min={startDate || undefined} onChange={e => setEndDate(e.target.value)} className="bg-transparent text-xs outline-none" title="To Date" />
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            downloadCsv(
+              `owner-quotations-${new Date().toISOString().split('T')[0]}.csv`,
+              ['Sr. No.', 'Quotation #', 'Action', 'Customer', 'Phone', 'Venue', 'Event', 'Downloaded At'],
+              filtered.map((r, i) => [
+                i + 1,
+                r.quotationNumber || '',
+                r.action || 'pdf',
+                r.customerSnapshot?.name || r.customer?.name || '',
+                r.customerSnapshot?.phone || r.customer?.phone || '',
+                r.venue?.businessName || '',
+                r.customerSnapshot?.eventType || '',
+                r.downloadedAt ? new Date(r.downloadedAt).toLocaleString('en-IN') : ''
+              ])
+            );
+          }}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+        >
+          <Download size={14} /> Export CSV
+        </button>
       </div>
 
       {loading ? (
@@ -98,7 +134,8 @@ export default function OwnerQuotationDownloads() {
                 onClick={() => setExpanded(expanded === i ? null : i)}
               >
                 {/* Quotation number + action badge */}
-                <div className="flex items-center gap-2 min-w-[160px]">
+                <div className="flex items-center gap-2 min-w-[180px]">
+                  <span className="text-xs font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded">{i + 1}</span>
                   <span className="font-mono text-indigo-600 text-xs bg-indigo-50 px-2 py-1 rounded font-semibold">
                     {r.quotationNumber || '—'}
                   </span>

@@ -75,7 +75,13 @@ export default function PayRemainingPage() {
       const orderRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/create-order`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ amount: amountDue, bookingId: booking._id })
+        body: JSON.stringify({
+          amount: amountDue,
+          bookingId: booking._id,
+          bookingType: 'venue',
+          targetTitle: `${booking.venue?.businessName || 'Venue'} (Remaining #${booking.bookingNumber})`,
+          targetId: booking._id
+        })
       });
       const orderData = await orderRes.json();
       if (!orderData.success) {
@@ -124,10 +130,36 @@ export default function PayRemainingPage() {
             setPaying(false);
           }
         },
-        modal: { ondismiss: () => setPaying(false) }
+        modal: {
+          ondismiss: () => {
+            fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({
+                attemptId: orderData.attemptId,
+                razorpayOrderId: orderData.order?.id,
+                status: 'cancelled',
+                failureReason: 'User closed remaining payment checkout'
+              })
+            }).catch(() => {});
+            setPaying(false);
+          }
+        }
       };
 
       const rzp = new window.Razorpay(options);
+      rzp.on('payment.failed', (resp) => {
+        fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            attemptId: orderData.attemptId,
+            razorpayOrderId: orderData.order?.id,
+            status: 'failed',
+            failureReason: resp?.error?.description || 'Payment failed'
+          })
+        }).catch(() => {});
+      });
       rzp.open();
     } catch (err) {
       console.error(err);

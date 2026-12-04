@@ -180,7 +180,13 @@ async function main() {
           area: loc.area,
           pincode: `${randInt(100000, 999999)}`,
           googleMapLink: 'https://maps.google.com',
-          parkingAvailability: rand(['Free', 'Paid', 'Limited']),
+          parkingDetails: {
+            type: rand(['Free', 'Paid', 'Limited']),
+            carsCapacity: 20,
+            twoWheelerCapacity: 40,
+            carCharges: 0,
+            twoWheelerCharges: 0
+          },
         },
         amenities: {
           basic: [

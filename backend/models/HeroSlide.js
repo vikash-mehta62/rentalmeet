@@ -26,7 +26,15 @@ const heroSlideSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  mobileImage: {
+    type: String,
+    default: ''
+  },
   video: {
+    type: String,
+    default: ''
+  },
+  mobileVideo: {
     type: String,
     default: ''
   },

@@ -3,6 +3,8 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
+import ListFilterBar from '@/components/common/ListFilterBar';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import {
   Calendar,
   Building2,
@@ -25,6 +27,8 @@ export default function AmbassadorBookingsPage() {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [totalShareEarnings, setTotalShareEarnings] = useState(0);
 
   const fetchBookings = async () => {
@@ -56,7 +60,8 @@ export default function AmbassadorBookingsPage() {
       b.bookingNumber?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       b.venue?.businessName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       b.customer?.name?.toLowerCase().includes(searchTerm.toLowerCase());
-    return matchesStatus && matchesSearch;
+    const matchesDate = matchesDateRange(b.bookingDate || b.createdAt, startDate, endDate);
+    return matchesStatus && matchesSearch && matchesDate;
   });
 
   const totalBookingVolume = bookings
@@ -131,33 +136,47 @@ export default function AmbassadorBookingsPage() {
         </div>
       </div>
 
-      {/* Filter Bar */}
-      <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row gap-3 items-center justify-between">
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search booking #, venue name..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
-          />
-        </div>
-
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="w-full sm:w-auto px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-medium"
-          >
-            <option value="all">All Bookings</option>
-            <option value="confirmed">Confirmed</option>
-            <option value="completed">Completed</option>
-            <option value="pending">Pending</option>
-            <option value="cancelled">Cancelled</option>
-          </select>
-        </div>
-      </div>
+      <ListFilterBar
+        search={searchTerm}
+        onSearchChange={setSearchTerm}
+        searchPlaceholder="Search booking #, venue, customer..."
+        filters={[
+          {
+            key: 'status',
+            label: 'Status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { value: 'all', label: 'All Bookings' },
+              { value: 'confirmed', label: 'Confirmed' },
+              { value: 'completed', label: 'Completed' },
+              { value: 'pending', label: 'Pending' },
+              { value: 'cancelled', label: 'Cancelled' },
+            ],
+          },
+        ]}
+        startDate={startDate}
+        endDate={endDate}
+        onStartDateChange={setStartDate}
+        onEndDateChange={setEndDate}
+        onReset={() => { setSearchTerm(''); setStatusFilter('all'); setStartDate(''); setEndDate(''); }}
+        onExportCsv={() => downloadCsv(
+          'ambassador-bookings',
+          ['Sr. No.', 'Booking #', 'Venue', 'City', 'Booking Date', 'Customer', 'Booking Value', 'Status', 'Payment Status'],
+          filteredBookings.map((b, i) => [
+            i + 1,
+            b.bookingNumber || b._id,
+            b.venue?.businessName || '',
+            b.venue?.location?.city || '',
+            b.bookingDate ? new Date(b.bookingDate).toLocaleDateString('en-IN') : '',
+            b.customer?.name || b.guestName || '',
+            b.totalAmount || b.amount || 0,
+            b.status || '',
+            b.paymentStatus || '',
+          ])
+        )}
+        totalCount={filteredBookings.length}
+      />
 
       {/* Bookings Table */}
       <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
@@ -177,6 +196,7 @@ export default function AmbassadorBookingsPage() {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider text-[10px]">
                 <tr>
+                  <th className="p-4">Sr. No.</th>
                   <th className="p-4">Booking #</th>
                   <th className="p-4">Venue</th>
                   <th className="p-4">Booking Date</th>
@@ -189,8 +209,9 @@ export default function AmbassadorBookingsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                {filteredBookings.map((b) => (
+                {filteredBookings.map((b, idx) => (
                   <tr key={b._id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                    <td className="p-4 font-bold text-slate-500">{idx + 1}</td>
                     <td className="p-4 font-mono font-bold text-slate-900 dark:text-white">
                       {b.bookingNumber || `#${b._id.slice(-6).toUpperCase()}`}
                     </td>

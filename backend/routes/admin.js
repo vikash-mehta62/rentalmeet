@@ -69,8 +69,8 @@ router.delete('/popup', protect, authorize('admin', 'subadmin'), deleteAdminPopu
 
 // Hero Slides routes (with explicit auth)
 router.get('/hero-slides', protect, authorize('admin'), checkPermission('heroSlides'), getAllHeroSlides);
-router.post('/hero-slides', protect, authorize('admin'), checkPermission('heroSlides'), upload.fields([{ name: 'image', maxCount: 1 }, { name: 'video', maxCount: 1 }, { name: 'media', maxCount: 1 }]), createHeroSlide);
-router.put('/hero-slides/:id', protect, authorize('admin'), checkPermission('heroSlides'), upload.fields([{ name: 'image', maxCount: 1 }, { name: 'video', maxCount: 1 }, { name: 'media', maxCount: 1 }]), updateHeroSlide);
+router.post('/hero-slides', protect, authorize('admin'), checkPermission('heroSlides'), upload.fields([{ name: 'image', maxCount: 1 }, { name: 'video', maxCount: 1 }, { name: 'mobileImage', maxCount: 1 }, { name: 'mobileVideo', maxCount: 1 }, { name: 'media', maxCount: 1 }]), createHeroSlide);
+router.put('/hero-slides/:id', protect, authorize('admin'), checkPermission('heroSlides'), upload.fields([{ name: 'image', maxCount: 1 }, { name: 'video', maxCount: 1 }, { name: 'mobileImage', maxCount: 1 }, { name: 'mobileVideo', maxCount: 1 }, { name: 'media', maxCount: 1 }]), updateHeroSlide);
 router.delete('/hero-slides/:id', protect, authorize('admin'), checkPermission('heroSlides'), deleteHeroSlide);
 
 // Contact Settings routes
@@ -107,9 +107,11 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
     const Venue = require('../models/Venue');
     const Booking = require('../models/Booking');
     const VenueReview = require('../models/VenueReview');
-    const { status, search, venueType, owner, ambassador, source, listingSource, page = 1, limit = 12, export: isExport, startDate, endDate } = req.query;
+    const { status, search, venueType, owner, ambassador, source, listingSource, verified, page = 1, limit = 12, export: isExport, startDate, endDate } = req.query;
     const query = {};
     if (status && status !== 'all') query.status = status;
+    if (verified === 'verified' || verified === 'true') query.isVerified = true;
+    else if (verified === 'info' || verified === 'false') query.isVerified = { $ne: true };
     if (venueType && venueType !== 'all') query.venueType = venueType;
     if (owner) query.owner = owner;
     if (ambassador) query.ambassador = ambassador;
@@ -145,7 +147,8 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
         { businessName: { $regex: search, $options: 'i' } },
         { 'location.city': { $regex: search, $options: 'i' } },
         { 'location.area': { $regex: search, $options: 'i' } },
-        { sku: { $regex: search, $options: 'i' } }
+        { sku: { $regex: search, $options: 'i' } },
+        { venueId: { $regex: search, $options: 'i' } }
       ];
       if (query.$or) {
         query.$and = [{ $or: query.$or }, { $or: searchConditions }];
@@ -157,9 +160,9 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
 
     if (isExport === 'true') {
       const venues = await Venue.find(query)
-        .populate('owner', 'name email phone')
-        .populate('ambassador', 'name email phone referralCode')
-        .populate('addedByAdmin', 'name email role phone')
+        .populate('owner', 'userId name email phone')
+        .populate('ambassador', 'userId name email phone referralCode')
+        .populate('addedByAdmin', 'userId name email role phone')
         .sort('-createdAt');
       
       // Calculate stats for all venues in export
@@ -214,15 +217,31 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [venues, total] = await Promise.all([
       Venue.find(query)
-        .populate('owner', 'name email phone')
-        .populate('ambassador', 'name email phone referralCode')
-        .populate('addedByAdmin', 'name email role phone')
+        .populate('owner', 'userId name email phone')
+        .populate('ambassador', 'userId name email phone referralCode')
+        .populate('addedByAdmin', 'userId name email role phone')
         .sort('-createdAt')
         .skip(skip)
         .limit(parseInt(limit)),
       Venue.countDocuments(query)
     ]);
     
+    // Backfill permanent venueId for any legacy venue in the current page that lacks one
+    await Promise.all(
+      venues
+        .filter((v) => !v.venueId)
+        .map(async (v) => {
+          try {
+            const Counter = require('../models/Counter');
+            const year = (v.createdAt ? new Date(v.createdAt) : new Date()).getFullYear();
+            const seq = await Counter.getNextSequence(`venue_${year}`);
+            const generatedId = `RM-VEN-${year}-${String(seq).padStart(4, '0')}`;
+            await Venue.updateOne({ _id: v._id, venueId: { $exists: false } }, { $set: { venueId: generatedId } });
+            v.venueId = generatedId;
+          } catch (_) {}
+        })
+    );
+
     // Calculate stats for paginated venues
     const venueIds = venues.map(v => v._id);
     
@@ -901,8 +920,17 @@ const VendorProfile = require('../models/VendorProfile');
 // Get all vendors
 router.get('/vendors', protect, authorize('admin'), checkPermission('vendorServices'), async (req, res) => {
   try {
-    const { search, status, page = 1, limit = 12, export: isExport } = req.query;
+    const { search, status, startDate, endDate, page = 1, limit = 12, export: isExport } = req.query;
     const query = { role: 'vendor' };
+    if (startDate || endDate) {
+      query.createdAt = {};
+      if (startDate) query.createdAt.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = end;
+      }
+    }
     if (search) {
       query.$or = [
         { name: { $regex: search, $options: 'i' } },
@@ -1401,11 +1429,17 @@ router.get('/vendor-services/pending', protect, authorize('admin'), checkPermiss
 // Get ALL services (with optional status filter, search, category, source, date range, and pagination)
 router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPermission('vendorServices'), async (req, res) => {
   try {
-    const { status, search, category, source, listingSource, startDate, endDate, page = 1, limit = 10, export: isExport } = req.query;
+    const { status, search, category, source, listingSource, verified, startDate, endDate, page = 1, limit = 10, export: isExport } = req.query;
     const query = {};
     
     if (status && status !== 'all') {
       query.status = status;
+    }
+
+    if (verified === 'verified' || verified === 'true') {
+      query.isVerified = true;
+    } else if (verified === 'info' || verified === 'false') {
+      query.isVerified = { $ne: true };
     }
 
     if (category && category !== 'all') {
@@ -1917,10 +1951,19 @@ router.get('/service-quotation-downloads', protect, authorize('admin'), checkPer
 router.get('/service-bookings', protect, authorize('admin'), checkPermission('serviceBookings'), async (req, res) => {
   try {
     const ServiceBooking = require('../models/ServiceBooking');
-    const { status, search, page = 1, limit = 12, export: isExport } = req.query;
+    const { status, search, startDate, endDate, page = 1, limit = 12, export: isExport } = req.query;
     const baseFilter = { bookingNumber: { $exists: true, $ne: null, $not: /^SQ-/i } };
     const filter = { ...baseFilter };
     if (status && status !== 'all') filter.status = status;
+    if (startDate || endDate) {
+      filter.createdAt = {};
+      if (startDate) filter.createdAt.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        filter.createdAt.$lte = end;
+      }
+    }
     if (search) {
       filter.$or = [
         { bookingNumber: { $regex: search, $options: 'i' } },
@@ -1964,12 +2007,21 @@ router.get('/service-bookings', protect, authorize('admin'), checkPermission('se
 router.get('/vendor-payments', protect, authorize('admin'), checkPermission('vendorPayments'), async (req, res) => {
   try {
     const ServiceBooking = require('../models/ServiceBooking');
-    const { paymentStatus = 'paid', search, page = 1, limit = 10, export: isExport } = req.query;
+    const { paymentStatus = 'paid', search, startDate, endDate, page = 1, limit = 10, export: isExport } = req.query;
 
     const filter = {
       bookingNumber: { $exists: true, $ne: null, $not: /^SQ-/i }
     };
     if (paymentStatus && paymentStatus !== 'all') filter.paymentStatus = paymentStatus;
+    if (startDate || endDate) {
+      filter.createdAt = {};
+      if (startDate) filter.createdAt.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        filter.createdAt.$lte = end;
+      }
+    }
 
     let payments = await ServiceBooking.find(filter)
       .populate('service', 'title category city state')
@@ -2080,14 +2132,20 @@ router.put('/service-bookings/:id/status', protect, authorize('admin'), checkPer
         console.error('Failed to create platform GST liability for service booking:', err);
       }
 
-      // Trigger Automatic Settlement for Service
-      try {
-        const { settleBooking } = require('../utils/settlementHelper');
-        settleBooking(booking._id, 'service').catch(err => {
-          console.error(`[SETTLEMENT] Automatic service settlement hook failed for ${booking.bookingNumber}:`, err);
-        });
-      } catch (settleErr) {
-        console.error(`[SETTLEMENT] Failed to initialize service settlement trigger for ${booking.bookingNumber}:`, settleErr);
+      // Credit Wallet on completion (automatic Razorpay payout runs only when explicitly enabled)
+      booking.walletStatus = 'credited';
+      booking.walletCreditedAt = new Date();
+      await booking.save();
+
+      if (process.env.PLATFORM_AUTO_SETTLEMENT_ENABLED === 'true') {
+        try {
+          const { settleBooking } = require('../utils/settlementHelper');
+          settleBooking(booking._id, 'service').catch(err => {
+            console.error(`[SETTLEMENT] Automatic service settlement hook failed for ${booking.bookingNumber}:`, err);
+          });
+        } catch (settleErr) {
+          console.error(`[SETTLEMENT] Failed to initialize service settlement trigger for ${booking.bookingNumber}:`, settleErr);
+        }
       }
     }
 
@@ -2299,10 +2357,55 @@ router.get('/audit-logs/:id', protect, authorize('admin'), async (req, res) => {
   }
 });
 
+// @desc    Get paid subscription revenue summary & list for Admin Revenue page
+// @route   GET /api/admin/subscriptions/revenue-summary
+router.get('/subscriptions/revenue-summary', protect, authorize('admin', 'subadmin'), async (req, res) => {
+  try {
+    const Subscription = require('../models/Subscription');
+    const { dateFilter, fyYear, from, to } = req.query;
+    const query = { paymentStatus: 'paid' };
+
+    if (dateFilter === 'fy' && fyYear) {
+      const y = parseInt(fyYear, 10);
+      query.createdAt = {
+        $gte: new Date(y, 3, 1),
+        $lte: new Date(y + 1, 2, 31, 23, 59, 59, 999)
+      };
+    } else if (from || to) {
+      query.createdAt = {};
+      if (from) query.createdAt.$gte = new Date(`${from}T00:00:00.000Z`);
+      if (to) query.createdAt.$lte = new Date(`${to}T23:59:59.999Z`);
+    }
+
+    const subs = await Subscription.find(query)
+      .populate('owner', 'name email userId')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const baseAmount = subs.reduce((s, x) => s + Number(x.amount || 0), 0);
+    const gstAmount = subs.reduce((s, x) => s + Number(x.taxAmount || 0), 0);
+    const totalRevenue = subs.reduce((s, x) => s + Number(x.totalAmount ?? x.amount ?? 0), 0);
+
+    res.json({
+      success: true,
+      summary: {
+        count: subs.length,
+        baseAmount,
+        gstAmount,
+        totalRevenue
+      },
+      subscriptions: subs
+    });
+  } catch (error) {
+    console.error('Subscription revenue summary error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
 // ==================== SUBSCRIPTIONS (ADMIN) ====================
 // @desc    Get all owner subscriptions & stats
 // @route   GET /api/admin/subscriptions
-router.get('/subscriptions', protect, authorize('admin', 'subadmin'), async (req, res) => {
+router.get('/subscriptions', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const Subscription = require('../models/Subscription');
     const { plan, status, page = 1, limit = 20 } = req.query;
@@ -2313,7 +2416,8 @@ router.get('/subscriptions', protect, authorize('admin', 'subadmin'), async (req
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [subscriptions, total, allActive] = await Promise.all([
       Subscription.find(filter)
-        .populate('owner', 'name email phone companyName')
+        .populate('owner', 'userId name email phone companyName')
+        .populate('assignedByAdmin', 'name email')
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(parseInt(limit)),
@@ -2326,6 +2430,7 @@ router.get('/subscriptions', protect, authorize('admin', 'subadmin'), async (req
       starterCount: allActive.filter(s => s.plan === 'starter').length,
       proCount: allActive.filter(s => s.plan === 'pro').length,
       businessCount: allActive.filter(s => s.plan === 'business').length,
+      customCount: allActive.filter(s => s.plan === 'custom').length,
       totalRevenue: allActive.reduce((sum, s) => sum + (s.totalAmount || s.amount || 0), 0)
     };
 
@@ -2342,19 +2447,248 @@ router.get('/subscriptions', protect, authorize('admin', 'subadmin'), async (req
   }
 });
 
-// @desc    Admin manually assigns or modifies a subscription
-// @route   POST /api/admin/subscriptions/assign
-router.post('/subscriptions/assign', protect, authorize('admin'), async (req, res) => {
+// @desc    Get all venue owners with their venue names & IDs for subscription assignment
+// @route   GET /api/admin/subscription-owners
+router.get('/subscription-owners', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
-    const Subscription = require('../models/Subscription');
-    const { SUBSCRIPTION_PLANS } = require('../config/subscriptionPlans');
-    const { ownerId, plan, durationDays = 30 } = req.body;
+    const User = require('../models/User');
+    const Venue = require('../models/Venue');
 
-    if (!ownerId || !plan) {
-      return res.status(400).json({ success: false, message: 'Owner ID and Plan are required' });
+    const venues = await Venue.find({})
+      .select('businessName venueId owner')
+      .lean();
+
+    const venuesByOwner = new Map();
+    const venueOwnerIds = [];
+    for (const v of venues) {
+      if (!v.owner) continue;
+      const key = String(v.owner);
+      if (!venuesByOwner.has(key)) {
+        venuesByOwner.set(key, []);
+        venueOwnerIds.push(v.owner);
+      }
+      venuesByOwner.get(key).push({
+        businessName: v.businessName || '',
+        venueId: v.venueId || ''
+      });
     }
 
-    const planConfig = SUBSCRIPTION_PLANS[plan];
+    const users = await User.find({
+      $or: [
+        { role: 'owner' },
+        ...(venueOwnerIds.length > 0 ? [{ _id: { $in: venueOwnerIds } }] : [])
+      ]
+    })
+      .select('_id name userId email phone role')
+      .sort({ name: 1 })
+      .lean();
+
+    const owners = users.map((u) => {
+      const ownerVenues = venuesByOwner.get(String(u._id)) || [];
+      return {
+        ...u,
+        venueNames: ownerVenues.map((v) => v.businessName).filter(Boolean),
+        venueIds: ownerVenues.map((v) => v.venueId).filter(Boolean)
+      };
+    });
+
+    res.json({ success: true, owners });
+  } catch (error) {
+    console.error('Fetch subscription owners error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// @desc    Get payment attempts / initiated checkouts for admin follow-up
+// @route   GET /api/admin/payment-attempts
+router.get('/payment-attempts', protect, authorize('admin', 'subadmin'), checkPermission('payments'), async (req, res) => {
+  try {
+    const PaymentAttempt = require('../models/PaymentAttempt');
+    const { type = 'all', status = 'all', followUpStatus = 'all', search = '', page = 1, limit = 20 } = req.query;
+
+    const query = {};
+    if (type !== 'all') query.type = type;
+    if (status !== 'all') query.status = status;
+    if (followUpStatus !== 'all') query.followUpStatus = followUpStatus;
+
+    if (search.trim()) {
+      const q = search.trim();
+      query.$or = [
+        { 'userSnapshot.name': { $regex: q, $options: 'i' } },
+        { 'userSnapshot.email': { $regex: q, $options: 'i' } },
+        { 'userSnapshot.phone': { $regex: q, $options: 'i' } },
+        { 'userSnapshot.userId': { $regex: q, $options: 'i' } },
+        { targetTitle: { $regex: q, $options: 'i' } },
+        { razorpayOrderId: { $regex: q, $options: 'i' } },
+        { razorpaySubscriptionId: { $regex: q, $options: 'i' } },
+        { razorpayPaymentId: { $regex: q, $options: 'i' } }
+      ];
+    }
+
+    const skip = (parseInt(page, 10) - 1) * parseInt(limit, 10);
+    const [attempts, total, initiatedCount, failedCount, cancelledCount, paidCount, recoveredCount, pendingFollowUpCount] = await Promise.all([
+      PaymentAttempt.find(query)
+        .populate('user', 'name email phone userId role')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(parseInt(limit, 10))
+        .lean(),
+      PaymentAttempt.countDocuments(query),
+      PaymentAttempt.countDocuments({ status: 'initiated' }),
+      PaymentAttempt.countDocuments({ status: 'failed' }),
+      PaymentAttempt.countDocuments({ status: 'cancelled' }),
+      PaymentAttempt.countDocuments({ status: 'paid' }),
+      PaymentAttempt.countDocuments({ recoveredViaWebhook: true }),
+      PaymentAttempt.countDocuments({ status: { $in: ['initiated', 'failed', 'cancelled'] }, followUpStatus: 'pending' })
+    ]);
+
+    res.json({
+      success: true,
+      attempts,
+      total,
+      page: parseInt(page, 10),
+      totalPages: Math.ceil(total / parseInt(limit, 10)) || 1,
+      summary: {
+        initiated: initiatedCount,
+        failed: failedCount,
+        cancelled: cancelledCount,
+        paid: paidCount,
+        recoveredViaWebhook: recoveredCount,
+        pendingFollowUp: pendingFollowUpCount
+      }
+    });
+  } catch (error) {
+    console.error('Get payment attempts error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// @desc    Update follow-up status / note on a payment attempt
+// @route   PUT /api/admin/payment-attempts/:id
+router.put('/payment-attempts/:id', protect, authorize('admin', 'subadmin'), checkPermission('payments'), async (req, res) => {
+  try {
+    const PaymentAttempt = require('../models/PaymentAttempt');
+    const { followUpStatus, followUpNote } = req.body;
+    const update = {};
+    if (['pending', 'contacted', 'converted', 'closed'].includes(followUpStatus)) {
+      update.followUpStatus = followUpStatus;
+    }
+    if (followUpNote !== undefined) {
+      update.followUpNote = String(followUpNote).slice(0, 500);
+    }
+    const attempt = await PaymentAttempt.findByIdAndUpdate(req.params.id, { $set: update }, { new: true });
+    if (!attempt) return res.status(404).json({ success: false, message: 'Attempt not found' });
+    res.json({ success: true, attempt });
+  } catch (error) {
+    console.error('Update payment attempt error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// @desc    List all owner/vendor wallet withdrawal requests
+// @route   GET /api/admin/withdrawals
+router.get('/withdrawals', protect, authorize('admin', 'subadmin'), checkPermission('payments'), async (req, res) => {
+  try {
+    const WithdrawalRequest = require('../models/WithdrawalRequest');
+    const { status = 'all', page = 1, limit = 20 } = req.query;
+    const query = {};
+    if (status !== 'all') query.status = status;
+
+    const skip = (parseInt(page, 10) - 1) * parseInt(limit, 10);
+    const [withdrawals, total, pendingAgg, paidAgg] = await Promise.all([
+      WithdrawalRequest.find(query)
+        .populate('user', 'name email phone userId')
+        .populate('processedBy', 'name email')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(parseInt(limit, 10))
+        .lean(),
+      WithdrawalRequest.countDocuments(query),
+      WithdrawalRequest.aggregate([{ $match: { status: { $in: ['pending', 'approved'] } } }, { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$amount' } } }]),
+      WithdrawalRequest.aggregate([{ $match: { status: 'paid' } }, { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: '$amount' } } }])
+    ]);
+
+    res.json({
+      success: true,
+      withdrawals,
+      total,
+      page: parseInt(page, 10),
+      totalPages: Math.ceil(total / parseInt(limit, 10)) || 1,
+      summary: {
+        pendingCount: pendingAgg[0]?.count || 0,
+        pendingAmount: pendingAgg[0]?.amount || 0,
+        paidCount: paidAgg[0]?.count || 0,
+        paidAmount: paidAgg[0]?.amount || 0
+      }
+    });
+  } catch (error) {
+    console.error('Admin get withdrawals error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// @desc    Approve, Mark Paid, or Reject a withdrawal request
+// @route   PUT /api/admin/withdrawals/:id
+router.put('/withdrawals/:id', protect, authorize('admin', 'subadmin'), checkPermission('payments'), async (req, res) => {
+  try {
+    const WithdrawalRequest = require('../models/WithdrawalRequest');
+    const { status, transactionRef, adminNote, rejectionReason } = req.body;
+    if (!['approved', 'paid', 'rejected'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid withdrawal status' });
+    }
+    const wd = await WithdrawalRequest.findById(req.params.id);
+    if (!wd) return res.status(404).json({ success: false, message: 'Withdrawal request not found' });
+
+    wd.status = status;
+    if (transactionRef !== undefined) wd.transactionRef = String(transactionRef).trim();
+    if (adminNote !== undefined) wd.adminNote = String(adminNote).trim();
+    if (status === 'rejected') {
+      wd.rejectionReason = String(rejectionReason || 'Rejected by administration').trim();
+    }
+    wd.processedBy = req.user._id;
+    wd.processedAt = new Date();
+    await wd.save();
+
+    res.json({ success: true, message: `Withdrawal marked as ${status}`, withdrawal: wd });
+  } catch (error) {
+    console.error('Admin update withdrawal error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// @desc    Admin manually assigns or modifies a subscription
+// @route   POST /api/admin/subscriptions/assign
+router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
+  try {
+    const Subscription = require('../models/Subscription');
+    const SubscriptionPlan = require('../models/SubscriptionPlan');
+    const User = require('../models/User');
+    const { SUBSCRIPTION_PLANS } = require('../config/subscriptionPlans');
+    const {
+      ownerId,
+      plan,
+      durationDays = 30,
+      billingCycle = 'monthly',
+      customVenuesCount,
+      paymentStatus = 'paid',
+      adminNote = ''
+    } = req.body;
+
+    if (!ownerId || !plan) {
+      return res.status(400).json({ success: false, message: 'Venue Owner and Plan are required' });
+    }
+
+    const ownerUser = await User.findById(ownerId).select('name email role');
+    if (!ownerUser) {
+      return res.status(404).json({ success: false, message: 'Selected venue owner not found' });
+    }
+
+    const dbPlan = await SubscriptionPlan.findOne({ planId: plan });
+    const basePlan = SUBSCRIPTION_PLANS[plan];
+    const planConfig = dbPlan
+      ? { ...(basePlan || {}), ...(typeof dbPlan.toObject === 'function' ? dbPlan.toObject() : dbPlan) }
+      : basePlan;
+
     if (!planConfig) {
       return res.status(400).json({ success: false, message: 'Invalid plan' });
     }
@@ -2366,27 +2700,86 @@ router.post('/subscriptions/assign', protect, authorize('admin'), async (req, re
     );
 
     const now = new Date();
+    const resolvedBillingCycle = plan === 'starter' ? 'free' : (billingCycle || planConfig.billingCycle || 'monthly');
+    const resolvedDuration = Number(durationDays) > 0
+      ? Number(durationDays)
+      : (resolvedBillingCycle === 'annual' ? 365 : (planConfig.durationDays || 30));
     const expiryDate = plan === 'starter'
       ? null
-      : new Date(now.getTime() + (durationDays || planConfig.durationDays || 30) * 24 * 60 * 60 * 1000);
+      : new Date(now.getTime() + resolvedDuration * 24 * 60 * 60 * 1000);
+
+    let resolvedCustomVenues = null;
+    let baseAmount = 0;
+    if (plan === 'starter' || paymentStatus === 'free') {
+      baseAmount = 0;
+    } else if (plan === 'custom') {
+      const minV = planConfig.minVenues || 8;
+      resolvedCustomVenues = Math.max(minV, parseInt(customVenuesCount, 10) || minV);
+      const perVenueRate = planConfig.perVenueMonthlyPrice || 90;
+      baseAmount = resolvedBillingCycle === 'annual'
+        ? perVenueRate * 12 * resolvedCustomVenues
+        : perVenueRate * resolvedCustomVenues;
+    } else {
+      baseAmount = resolvedBillingCycle === 'annual'
+        ? (planConfig.annualPrice ?? planConfig.price ?? 0)
+        : (planConfig.price ?? 0);
+    }
+
+    const taxAmount = Math.round(baseAmount * 0.18);
+    const totalAmount = baseAmount + taxAmount;
 
     const subscription = await Subscription.create({
       owner: ownerId,
       subscriptionId: `SUB-ADMIN-${Date.now()}`,
       plan,
-      billingCycle: planConfig.billingCycle,
-      amount: planConfig.price,
-      taxAmount: Math.round(planConfig.price * 0.18),
-      totalAmount: planConfig.price + Math.round(planConfig.price * 0.18),
+      customVenuesCount: resolvedCustomVenues,
+      billingCycle: resolvedBillingCycle,
+      amount: baseAmount,
+      taxAmount,
+      totalAmount,
       status: 'active',
       startDate: now,
       expiryDate,
-      paymentStatus: 'paid'
+      paymentStatus: plan === 'starter' ? 'free' : paymentStatus,
+      source: 'admin',
+      assignedByAdmin: req.user._id,
+      adminNote: String(adminNote || '').trim()
     });
 
     res.json({
       success: true,
-      message: `Subscription plan ${planConfig.name} assigned successfully`,
+      message: `${planConfig.name} assigned to ${ownerUser.name} successfully`,
+      subscription
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// @desc    Admin cancels / stops an active subscription with reason
+// @route   PUT /api/admin/subscriptions/:id/cancel
+router.put('/subscriptions/:id/cancel', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
+  try {
+    const Subscription = require('../models/Subscription');
+    const reason = String(req.body?.reason || '').trim();
+    if (!reason) {
+      return res.status(400).json({ success: false, message: 'Cancellation reason is required' });
+    }
+
+    const subscription = await Subscription.findById(req.params.id);
+    if (!subscription) {
+      return res.status(404).json({ success: false, message: 'Subscription not found' });
+    }
+
+    subscription.status = 'cancelled';
+    subscription.cancelReason = reason;
+    subscription.cancelledAt = new Date();
+    subscription.cancelledByAdmin = req.user._id;
+    await subscription.save();
+
+    res.json({
+      success: true,
+      message: 'Subscription stopped / cancelled successfully',
       subscription
     });
   } catch (error) {
@@ -2397,7 +2790,7 @@ router.post('/subscriptions/assign', protect, authorize('admin'), async (req, re
 // ==================== DYNAMIC SUBSCRIPTION PLANS MANAGER (ADMIN) ====================
 // @desc    Get all subscription plans for admin configuration
 // @route   GET /api/admin/subscription-plans
-router.get('/subscription-plans', protect, authorize('admin', 'subadmin'), async (req, res) => {
+router.get('/subscription-plans', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     await SubscriptionPlan.seedDefaultsIfEmpty();
@@ -2410,7 +2803,7 @@ router.get('/subscription-plans', protect, authorize('admin', 'subadmin'), async
 
 // @desc    Create a new subscription plan
 // @route   POST /api/admin/subscription-plans
-router.post('/subscription-plans', protect, authorize('admin'), async (req, res) => {
+router.post('/subscription-plans', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     const {
@@ -2489,7 +2882,7 @@ router.post('/subscription-plans', protect, authorize('admin'), async (req, res)
 
 // @desc    Update a subscription plan (values, description, services, limits)
 // @route   PUT /api/admin/subscription-plans/:id
-router.put('/subscription-plans/:id', protect, authorize('admin'), async (req, res) => {
+router.put('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     const plan = await SubscriptionPlan.findById(req.params.id);
@@ -2517,56 +2910,44 @@ router.put('/subscription-plans/:id', protect, authorize('admin'), async (req, r
       displayOrder
     } = req.body;
 
-    if (name !== undefined) plan.name = name;
-    if (badge !== undefined) plan.badge = badge;
-    if (subtitle !== undefined) plan.subtitle = subtitle;
-    if (description !== undefined) plan.description = description;
-
-    // Pricing / Plan Value
-    if (regularMonthlyPrice !== undefined) plan.regularMonthlyPrice = Number(regularMonthlyPrice) || 0;
-    if (price !== undefined) {
-      plan.price = Number(price) || 0;
-      plan.offerPrice = Number(price) || 0;
-    }
-    if (regularAnnualPrice !== undefined) plan.regularAnnualPrice = Number(regularAnnualPrice) || 0;
-    if (annualPrice !== undefined) {
-      plan.annualPrice = Number(annualPrice) || 0;
-      plan.annualOfferPrice = Number(annualPrice) || 0;
-    }
-    if (perVenueMonthlyPrice !== undefined) plan.perVenueMonthlyPrice = Number(perVenueMonthlyPrice) || 90;
-    if (minVenues !== undefined) plan.minVenues = Number(minVenues) || 8;
-    if (durationDays !== undefined) plan.durationDays = Number(durationDays) || 30;
-    if (billingCycle !== undefined) plan.billingCycle = billingCycle;
-
-    // Limits
+    const updatedLimits = { ...(plan.limits || {}) };
     if (limits && typeof limits === 'object') {
-      plan.limits = {
-        maxVenues: limits.maxVenues !== undefined ? Number(limits.maxVenues) : plan.limits?.maxVenues,
-        photosPerVenue: limits.photosPerVenue !== undefined ? Number(limits.photosPerVenue) : plan.limits?.photosPerVenue,
-        videosPerVenue: limits.videosPerVenue !== undefined ? Number(limits.videosPerVenue) : plan.limits?.videosPerVenue,
-        monthlyOnlineBookings: limits.monthlyOnlineBookings !== undefined ? Number(limits.monthlyOnlineBookings) : plan.limits?.monthlyOnlineBookings,
-        monthlyOfflineBookings: limits.monthlyOfflineBookings !== undefined ? Number(limits.monthlyOfflineBookings) : plan.limits?.monthlyOfflineBookings,
-        crm: limits.crm !== undefined ? limits.crm : plan.limits?.crm,
-        dashboard: limits.dashboard !== undefined ? limits.dashboard : plan.limits?.dashboard,
-        searchVisibility: limits.searchVisibility !== undefined ? limits.searchVisibility : plan.limits?.searchVisibility
-      };
+      updatedLimits.maxVenues = limits.maxVenues !== undefined ? Number(limits.maxVenues) : plan.limits?.maxVenues;
+      updatedLimits.photosPerVenue = limits.photosPerVenue !== undefined ? Number(limits.photosPerVenue) : plan.limits?.photosPerVenue;
+      updatedLimits.videosPerVenue = limits.videosPerVenue !== undefined ? Number(limits.videosPerVenue) : plan.limits?.videosPerVenue;
+      updatedLimits.monthlyOnlineBookings = limits.monthlyOnlineBookings !== undefined ? Number(limits.monthlyOnlineBookings) : plan.limits?.monthlyOnlineBookings;
+      updatedLimits.monthlyOfflineBookings = limits.monthlyOfflineBookings !== undefined ? Number(limits.monthlyOfflineBookings) : plan.limits?.monthlyOfflineBookings;
+      updatedLimits.crm = limits.crm !== undefined ? limits.crm : plan.limits?.crm;
+      updatedLimits.dashboard = limits.dashboard !== undefined ? limits.dashboard : plan.limits?.dashboard;
+      updatedLimits.searchVisibility = limits.searchVisibility !== undefined ? limits.searchVisibility : plan.limits?.searchVisibility;
     }
 
-    // Features / Services list
-    if (Array.isArray(features)) {
-      plan.features = features.filter(Boolean);
-    }
+    const updatePayload = {
+      ...(name !== undefined && { name }),
+      ...(badge !== undefined && { badge }),
+      ...(subtitle !== undefined && { subtitle }),
+      ...(description !== undefined && { description }),
+      ...(regularMonthlyPrice !== undefined && { regularMonthlyPrice: Number(regularMonthlyPrice) || 0 }),
+      ...(price !== undefined && { price: Number(price) || 0, offerPrice: Number(price) || 0 }),
+      ...(regularAnnualPrice !== undefined && { regularAnnualPrice: Number(regularAnnualPrice) || 0 }),
+      ...(annualPrice !== undefined && { annualPrice: Number(annualPrice) || 0, annualOfferPrice: Number(annualPrice) || 0 }),
+      ...(perVenueMonthlyPrice !== undefined && { perVenueMonthlyPrice: Number(perVenueMonthlyPrice) || 90 }),
+      ...(minVenues !== undefined && { minVenues: Number(minVenues) || 8 }),
+      ...(durationDays !== undefined && { durationDays: Number(durationDays) || 30 }),
+      ...(billingCycle !== undefined && { billingCycle }),
+      limits: updatedLimits,
+      ...(Array.isArray(features) && { features: features.filter(Boolean) }),
+      ...(isActive !== undefined && { isActive: Boolean(isActive) }),
+      ...(isHighlighted !== undefined && { isHighlighted: Boolean(isHighlighted) }),
+      ...(displayOrder !== undefined && { displayOrder: Number(displayOrder) || 0 })
+    };
 
-    if (isActive !== undefined) plan.isActive = Boolean(isActive);
-    if (isHighlighted !== undefined) plan.isHighlighted = Boolean(isHighlighted);
-    if (displayOrder !== undefined) plan.displayOrder = Number(displayOrder) || 0;
-
-    await plan.save();
+    const updatedPlan = await SubscriptionPlan.findByIdAndUpdate(req.params.id, updatePayload);
 
     res.json({
       success: true,
-      message: `Plan "${plan.name}" updated successfully`,
-      plan
+      message: `Plan "${updatedPlan?.name || plan.name}" updated successfully`,
+      plan: updatedPlan || plan
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -2575,7 +2956,7 @@ router.put('/subscription-plans/:id', protect, authorize('admin'), async (req, r
 
 // @desc    Delete a subscription plan
 // @route   DELETE /api/admin/subscription-plans/:id
-router.delete('/subscription-plans/:id', protect, authorize('admin'), async (req, res) => {
+router.delete('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     const plan = await SubscriptionPlan.findById(req.params.id);
@@ -2596,7 +2977,7 @@ router.delete('/subscription-plans/:id', protect, authorize('admin'), async (req
 
 // @desc    Reset all subscription plans to default from Excel configuration
 // @route   POST /api/admin/subscription-plans/reset-defaults
-router.post('/subscription-plans/reset-defaults', protect, authorize('admin'), async (req, res) => {
+router.post('/subscription-plans/reset-defaults', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     await SubscriptionPlan.seedDefaultsIfEmpty(true);
@@ -2614,7 +2995,7 @@ router.post('/subscription-plans/reset-defaults', protect, authorize('admin'), a
 // ==================== MEDIA POSTS MODERATION (ADMIN) ====================
 // @desc    Get all venue media posts for moderation
 // @route   GET /api/admin/media-posts
-router.get('/media-posts', protect, authorize('admin', 'subadmin'), async (req, res) => {
+router.get('/media-posts', protect, authorize('admin', 'subadmin'), checkPermission('mediaPosts'), async (req, res) => {
   try {
     const MediaPost = require('../models/MediaPost');
     const Venue = require('../models/Venue');
@@ -2699,7 +3080,7 @@ router.get('/media-posts', protect, authorize('admin', 'subadmin'), async (req, 
 
 // @desc    Delete/Moderate a media post
 // @route   DELETE /api/admin/media-posts/:id
-router.delete('/media-posts/:id', protect, authorize('admin'), async (req, res) => {
+router.delete('/media-posts/:id', protect, authorize('admin', 'subadmin'), checkPermission('mediaPosts'), async (req, res) => {
   try {
     const MediaPost = require('../models/MediaPost');
     const MediaEngagement = require('../models/MediaEngagement');

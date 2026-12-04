@@ -1,6 +1,15 @@
 const crypto = require('crypto');
 const path = require('path');
-const { S3Client, PutObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, PutObjectCommand, DeleteObjectCommand, HeadObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
+
+let sharp = null;
+try {
+  sharp = require('sharp');
+} catch {
+  sharp = null;
+}
+
+const COMPRESSIBLE_IMAGE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 
 const REQUIRED_S3_ENV = [
   'AWS_REGION',
@@ -93,8 +102,28 @@ const uploadToStorage = async (fileBuffer, folder, options = {}) => {
     throw new Error('No file buffer received for S3 upload.');
   }
 
-  const contentType = detectContentType(fileBuffer, options.contentType);
-  const extension = getSafeExtension(options.originalName, contentType);
+  let uploadBuffer = fileBuffer;
+  let contentType = detectContentType(fileBuffer, options.contentType);
+  let extension = getSafeExtension(options.originalName, contentType);
+
+  // Compress & normalize uploaded photos (max 1600px WebP) so list & gallery images stay lightweight
+  if (sharp && COMPRESSIBLE_IMAGE_TYPES.has(contentType) && !options.skipCompression) {
+    try {
+      const compressed = await sharp(fileBuffer)
+        .rotate()
+        .resize({ width: options.maxWidth || 1600, withoutEnlargement: true })
+        .webp({ quality: options.quality || 82 })
+        .toBuffer();
+      if (compressed.length > 0 && compressed.length < fileBuffer.length) {
+        uploadBuffer = compressed;
+        contentType = 'image/webp';
+        extension = 'webp';
+      }
+    } catch {
+      // Keep original buffer if sharp fails on malformed input
+    }
+  }
+
   const folderPath = sanitizeS3Path(folder || 'general');
   const publicPrefix = sanitizeS3Path(process.env.AWS_S3_PUBLIC_PREFIX || 'public');
   const fileName = `${Date.now()}-${crypto.randomUUID()}.${extension}`;
@@ -103,7 +132,7 @@ const uploadToStorage = async (fileBuffer, folder, options = {}) => {
   const putObjectInput = {
     Bucket: process.env.AWS_S3_BUCKET,
     Key: key,
-    Body: fileBuffer,
+    Body: uploadBuffer,
     ContentType: contentType,
     CacheControl: process.env.AWS_S3_CACHE_CONTROL || 'public, max-age=31536000, immutable'
   };
@@ -122,7 +151,7 @@ const uploadToStorage = async (fileBuffer, folder, options = {}) => {
     public_id: key,
     key,
     format: extension,
-    bytes: fileBuffer.length,
+    bytes: uploadBuffer.length,
     resource_type: contentType.startsWith('image/') ? 'image' : 'raw',
     storage: 's3'
   };
@@ -140,5 +169,8 @@ const deleteFromStorage = async (publicId) => {
 module.exports = {
   uploadToStorage,
   deleteFromStorage,
-  getS3PublicBaseUrl
+  getS3PublicBaseUrl,
+  getS3Client,
+  HeadObjectCommand,
+  GetObjectCommand
 };

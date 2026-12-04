@@ -5,7 +5,22 @@ import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/store';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
-import { Building2, Users, BookOpen, Briefcase, ArrowRight } from 'lucide-react';
+import { Building2, Users, BookOpen, Briefcase, ArrowRight, ClipboardList, UserCheck } from 'lucide-react';
+import CrmAnalyticsCharts from '@/components/dashboard/CrmAnalyticsCharts';
+import DashboardCustomizer, {
+  useDashboardPreferences,
+  DraggableDashboardSection
+} from '@/components/dashboard/DashboardCustomizer';
+
+const ADMIN_DASHBOARD_SECTIONS = [
+  { id: 'venues', label: 'Venues & Online Bookings', description: 'Venue approvals, online bookings, completed, cancelled & quotations' },
+  { id: 'offline_bookings', label: 'Offline Bookings & Online Status Breakdown', description: 'Confirmed, Pending, Tentative, Completed & Offline Revenue' },
+  { id: 'customers', label: 'Customers & Repeat Booking Analytics', description: 'Total customers, active booked users & repeat customers (>1 booking)' },
+  { id: 'vendors', label: 'Vendors & Services', description: 'Registered vendors, services & service bookings' },
+  { id: 'users', label: 'Platform Users', description: 'Total users, owners, customers & vendors' },
+  { id: 'crm_charts', label: 'CRM Analytics Charts', description: '6-month revenue & booking trends across channels + top venues' },
+  { id: 'quick_actions', label: 'Quick Actions', description: 'Direct shortcuts to Manage Venues, Users & Bookings' }
+];
 
 const COLOR_MAP = {
   blue:    'bg-blue-50 border-blue-200 hover:border-blue-400 text-blue-600',
@@ -24,17 +39,18 @@ const COLOR_MAP = {
   amber:   'bg-amber-50 border-amber-200 hover:border-amber-400 text-amber-600',
 };
 
-function StatCard({ label, value, sub, color, href, onClick }) {
+function StatCard({ label, value, sub, color, onClick }) {
   const cls = COLOR_MAP[color] || COLOR_MAP.blue;
   const [bg, border, hoverBorder, textColor] = cls.split(' ');
   return (
     <button
+      type="button"
       onClick={onClick}
       className={`group text-left rounded-xl border p-4 shadow-sm hover:shadow-md transition-all duration-200 hover:-translate-y-0.5 cursor-pointer w-full ${bg} ${border} ${hoverBorder}`}
     >
       <div className="flex items-start justify-between">
         <div>
-          <p className={`text-3xl font-black mb-1 ${textColor}`}>{value}</p>
+          <p className={`text-2xl sm:text-3xl font-black mb-1 ${textColor}`}>{value}</p>
           <p className="text-sm font-bold text-gray-800">{label}</p>
           {sub && <p className="text-xs text-gray-500 mt-0.5">{sub}</p>}
         </div>
@@ -46,7 +62,7 @@ function StatCard({ label, value, sub, color, href, onClick }) {
 
 function Section({ icon: Icon, title, iconColor, children }) {
   return (
-    <div className="mb-6">
+    <div>
       <div className="flex items-center gap-2 mb-3">
         <Icon className={`w-4 h-4 ${iconColor}`} />
         <h2 className="text-sm font-bold text-gray-700 uppercase tracking-wide">{title}</h2>
@@ -60,14 +76,29 @@ export default function AdminDashboard() {
   const { token } = useAuthStore();
   const router = useRouter();
   const [loading, setLoading] = useState(true);
+  const [draggedId, setDraggedId] = useState(null);
   const [stats, setStats] = useState({
     totalVenues: 0, pendingVenues: 0, approvedVenues: 0,
     totalUsers: 0, totalOwners: 0, totalCustomers: 0, totalVendors: 0,
+    uniqueBookedCustomers: 0, repeatCustomers: 0,
     totalBookings: 0, pendingBookings: 0, confirmedBookings: 0, completedBookings: 0, cancelledBookings: 0, cancelledServiceBookings: 0,
     totalRevenue: 0, totalQuotationDownloads: 0, totalServiceQuotationDownloads: 0,
-    totalServiceBookings: 0, serviceBookingEnquiries: 0, confirmedServiceBookings: 0,
-    totalVendorServices: 0, pendingVendorServices: 0, approvedVendorServices: 0
+    totalServiceBookings: 0, serviceBookingEnquiries: 0, confirmedServiceBookings: 0, pendingServiceBookings: 0, completedServiceBookings: 0,
+    totalVendorServices: 0, pendingVendorServices: 0, approvedVendorServices: 0,
+    offlineBookings: { total: 0, confirmed: 0, tentative: 0, completed: 0, cancelled: 0, revenue: 0 },
+    crmCharts: { monthlyTrend: [], onlineVsOffline: [], topVenues: [], topCities: [] }
   });
+
+  const {
+    prefs,
+    isVisible,
+    toggleVisibility,
+    moveSection,
+    reorderSections,
+    resetPreferences,
+    saving,
+    savedNotice
+  } = useDashboardPreferences('admin', ADMIN_DASHBOARD_SECTIONS);
 
   useEffect(() => {
     if (token) fetchDashboardStats();
@@ -79,7 +110,7 @@ export default function AdminDashboard() {
         headers: { Authorization: `Bearer ${token}` }
       });
       const data = await res.json();
-      if (data.success) setStats(data.stats);
+      if (data.success) setStats(prev => ({ ...prev, ...data.stats }));
     } catch (e) {
       console.error(e);
     } finally {
@@ -99,65 +130,156 @@ export default function AdminDashboard() {
     );
   }
 
-  return (
-    <AdminLayout title="Dashboard" subtitle="Overview of your platform">
-      <PermissionGuard permission="dashboard">
+  const offline = stats.offlineBookings || {};
 
-        {/* ── VENUES ─────────────────────────────────────────────────── */}
-        <Section icon={Building2} title="Venues" iconColor="text-blue-500">
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-            <StatCard label="Total Venues"    value={stats.totalVenues}             sub={`${stats.approvedVenues} approved`}   color="blue"   onClick={() => go('/admin/venues')} />
-            <StatCard label="Approved"        value={stats.approvedVenues}          sub="Live on platform"                     color="green"  onClick={() => go('/admin/venues')} />
-            <StatCard label="Pending"         value={stats.pendingVenues}           sub="Awaiting approval"                    color="yellow" onClick={() => go('/admin/venues')} />
-            <StatCard label="Venue Bookings"  value={stats.totalBookings}           sub={`${stats.pendingBookings} pending`}   color="violet" onClick={() => go('/admin/bookings')} />
-            <StatCard label="Completed"       value={stats.completedBookings}       sub="Bookings done"                        color="teal"   onClick={() => go('/admin/bookings')} />
-            <StatCard label="Cancelled"       value={stats.cancelledBookings || 0}  sub="Venue bookings"                       color="red"    onClick={() => go('/admin/bookings')} />
-            <StatCard label="Quotation DLs"   value={stats.totalQuotationDownloads} sub="Downloaded"                           color="indigo" onClick={() => go('/admin/quotation-downloads')} />
-          </div>
-        </Section>
-
-        {/* ── VENDORS ────────────────────────────────────────────────── */}
-        <Section icon={Briefcase} title="Vendors & Services" iconColor="text-purple-500">
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-            <StatCard label="Total Vendors"      value={stats.totalVendors || 0}                   sub="Registered vendors"                           color="purple" onClick={() => go('/admin/vendors')} />
-            <StatCard label="Approved Services"  value={stats.approvedVendorServices}              sub="Live on platform"                             color="green"  onClick={() => go('/admin/vendor-services')} />
-            <StatCard label="Pending Services"   value={stats.pendingVendorServices}               sub="Awaiting approval"                            color="amber"  onClick={() => go('/admin/vendor-services')} />
-            <StatCard label="Service Bookings"   value={stats.totalServiceBookings}                sub={`${stats.serviceBookingEnquiries} enquiries`} color="rose"   onClick={() => go('/admin/service-bookings')} />
-            <StatCard label="Confirmed"          value={stats.confirmedServiceBookings || 0}       sub="Bookings done"                                color="teal"   onClick={() => go('/admin/service-bookings')} />
-            <StatCard label="Cancelled"          value={stats.cancelledServiceBookings || 0}       sub="Service bookings"                             color="red"    onClick={() => go('/admin/service-bookings')} />
-            <StatCard label="Service Quotations" value={stats.totalServiceQuotationDownloads || 0} sub="Downloaded"                                   color="indigo" onClick={() => go('/admin/service-quotation-downloads')} />
-          </div>
-        </Section>
-
-        {/* ── USERS ──────────────────────────────────────────────────── */}
-        <Section icon={Users} title="Users" iconColor="text-emerald-500">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <StatCard label="Total Users" value={stats.totalUsers}     sub="All registered"       color="emerald" onClick={() => go('/admin/users')} />
-            <StatCard label="Owners"      value={stats.totalOwners}    sub="Venue owners"          color="sky"     onClick={() => go('/admin/users')} />
-            <StatCard label="Customers"   value={stats.totalCustomers} sub="Registered customers"  color="pink"    onClick={() => go('/admin/users')} />
-            <StatCard label="Vendors"     value={stats.totalVendors || 0} sub="Service vendors"    color="purple"  onClick={() => go('/admin/vendors')} />
-          </div>
-        </Section>
-
-        {/* ── Quick Actions ───────────────────────────────────────────── */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-          <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wide mb-4">Quick Actions</h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <a href="/admin/venues" className="flex items-center gap-3 p-4 border-2 border-gray-200 rounded-lg hover:border-primary-500 hover:bg-primary-50 transition-all">
-              <Building2 className="w-6 h-6 text-primary-500" />
-              <div><p className="font-semibold text-dark-800">Manage Venues</p><p className="text-xs text-gray-600">Approve or reject venues</p></div>
-            </a>
-            <a href="/admin/users" className="flex items-center gap-3 p-4 border-2 border-gray-200 rounded-lg hover:border-primary-500 hover:bg-primary-50 transition-all">
-              <Users className="w-6 h-6 text-primary-500" />
-              <div><p className="font-semibold text-dark-800">Manage Users</p><p className="text-xs text-gray-600">View and manage all users</p></div>
-            </a>
-            <a href="/admin/bookings" className="flex items-center gap-3 p-4 border-2 border-gray-200 rounded-lg hover:border-primary-500 hover:bg-primary-50 transition-all">
-              <BookOpen className="w-6 h-6 text-primary-500" />
-              <div><p className="font-semibold text-dark-800">View Bookings</p><p className="text-xs text-gray-600">Monitor all bookings</p></div>
-            </a>
-          </div>
+  const sectionRenderers = {
+    venues: () => (
+      <Section icon={Building2} title="Venues" iconColor="text-blue-500">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+          <StatCard label="Total Venues"    value={stats.totalVenues}             sub={`${stats.approvedVenues} approved`}   color="blue"   onClick={() => go('/admin/venues')} />
+          <StatCard label="Approved"        value={stats.approvedVenues}          sub="Live on platform"                     color="green"  onClick={() => go('/admin/venues?status=approved')} />
+          <StatCard label="Pending"         value={stats.pendingVenues}           sub="Awaiting approval"                    color="yellow" onClick={() => go('/admin/venues?status=pending')} />
+          <StatCard label="Venue Bookings"  value={stats.totalBookings}           sub={`${stats.pendingBookings} pending`}   color="violet" onClick={() => go('/admin/bookings')} />
+          <StatCard label="Completed"       value={stats.completedBookings}       sub="Bookings done"                        color="teal"   onClick={() => go('/admin/bookings?status=completed')} />
+          <StatCard label="Cancelled"       value={stats.cancelledBookings || 0}  sub="Venue bookings"                       color="red"    onClick={() => go('/admin/bookings?status=cancelled')} />
+          <StatCard label="Quotation DLs"   value={stats.totalQuotationDownloads} sub="Downloaded"                           color="indigo" onClick={() => go('/admin/quotation-downloads')} />
         </div>
+      </Section>
+    ),
 
+    offline_bookings: () => (
+      <Section icon={ClipboardList} title="Online & Offline Booking Statuses" iconColor="text-orange-500">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+          <StatCard label="Online Confirmed"  value={stats.confirmedBookings || 0} sub="Active online"      color="emerald" onClick={() => go('/admin/bookings?status=confirmed')} />
+          <StatCard label="Online Pending"    value={stats.pendingBookings || 0}   sub="Needs action"       color="amber"   onClick={() => go('/admin/bookings?status=pending')} />
+          <StatCard label="Offline Total"     value={offline.total || 0}           sub={`₹${(offline.revenue || 0).toLocaleString('en-IN')}`} color="orange" onClick={() => go('/admin/offline-bookings')} />
+          <StatCard label="Offline Confirmed" value={offline.confirmed || 0}       sub="Confirmed offline"  color="green"   onClick={() => go('/admin/offline-bookings?status=Confirmed')} />
+          <StatCard label="Offline Tentative" value={offline.tentative || 0}       sub="Tentative holds"    color="yellow"  onClick={() => go('/admin/offline-bookings?status=Tentative')} />
+          <StatCard label="Offline Completed" value={offline.completed || 0}       sub={`${offline.cancelled || 0} cancelled`} color="sky" onClick={() => go('/admin/offline-bookings?status=Completed')} />
+        </div>
+      </Section>
+    ),
+
+    customers: () => (
+      <Section icon={UserCheck} title="Customer & Repeat Booking Insights" iconColor="text-emerald-600">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <StatCard
+            label="Registered Customers"
+            value={stats.totalCustomers || 0}
+            sub="Click to view all customers"
+            color="pink"
+            onClick={() => go('/admin/users?role=customer')}
+          />
+          <StatCard
+            label="Booked Customers"
+            value={stats.uniqueBookedCustomers || 0}
+            sub="Unique customers who booked"
+            color="sky"
+            onClick={() => go('/admin/bookings')}
+          />
+          <StatCard
+            label="Repeat Customers (>1 Booking)"
+            value={stats.repeatCustomers || 0}
+            sub="Customers with multiple bookings"
+            color="emerald"
+            onClick={() => go('/admin/users?role=customer&filter=repeat')}
+          />
+        </div>
+      </Section>
+    ),
+
+    vendors: () => (
+      <Section icon={Briefcase} title="Vendors & Services" iconColor="text-purple-500">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+          <StatCard label="Total Vendors"      value={stats.totalVendors || 0}                   sub="Registered vendors"                           color="purple" onClick={() => go('/admin/vendors')} />
+          <StatCard label="Approved Services"  value={stats.approvedVendorServices}              sub="Live on platform"                             color="green"  onClick={() => go('/admin/vendor-services')} />
+          <StatCard label="Pending Services"   value={stats.pendingVendorServices}               sub="Awaiting approval"                            color="amber"  onClick={() => go('/admin/vendor-services')} />
+          <StatCard label="Service Bookings"   value={stats.totalServiceBookings}                sub={`${stats.serviceBookingEnquiries} enquiries`} color="rose"   onClick={() => go('/admin/service-bookings')} />
+          <StatCard label="Confirmed"          value={stats.confirmedServiceBookings || 0}       sub="Bookings done"                                color="teal"   onClick={() => go('/admin/service-bookings?status=confirmed')} />
+          <StatCard label="Cancelled"          value={stats.cancelledServiceBookings || 0}       sub="Service bookings"                             color="red"    onClick={() => go('/admin/service-bookings?status=cancelled')} />
+          <StatCard label="Service Quotations" value={stats.totalServiceQuotationDownloads || 0} sub="Downloaded"                                   color="indigo" onClick={() => go('/admin/service-quotation-downloads')} />
+        </div>
+      </Section>
+    ),
+
+    users: () => (
+      <Section icon={Users} title="Users" iconColor="text-emerald-500">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <StatCard label="Total Users" value={stats.totalUsers}          sub="All registered"       color="emerald" onClick={() => go('/admin/users')} />
+          <StatCard label="Owners"      value={stats.totalOwners}         sub="Venue owners"         color="sky"     onClick={() => go('/admin/users?role=owner')} />
+          <StatCard label="Customers"   value={stats.totalCustomers}      sub="Registered customers" color="pink"    onClick={() => go('/admin/users?role=customer')} />
+          <StatCard label="Vendors"     value={stats.totalVendors || 0}   sub="Service vendors"      color="purple"  onClick={() => go('/admin/vendors')} />
+        </div>
+      </Section>
+    ),
+
+    crm_charts: () => (
+      <CrmAnalyticsCharts
+        monthlyTrend={stats.crmCharts?.monthlyTrend || []}
+        channelSplit={stats.crmCharts?.onlineVsOffline || []}
+        topEntities={stats.crmCharts?.topVenues || []}
+        topEntityLabel="Top Performing Venues"
+        subtitle="Platform-Wide Online, Offline & Service Bookings"
+      />
+    ),
+
+    quick_actions: () => (
+      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+        <h3 className="text-sm font-bold text-gray-700 uppercase tracking-wide mb-4">Quick Actions</h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <a href="/admin/venues" className="flex items-center gap-3 p-4 border-2 border-gray-200 rounded-lg hover:border-primary-500 hover:bg-primary-50 transition-all">
+            <Building2 className="w-6 h-6 text-primary-500" />
+            <div><p className="font-semibold text-dark-800">Manage Venues</p><p className="text-xs text-gray-600">Approve or reject venues</p></div>
+          </a>
+          <a href="/admin/users" className="flex items-center gap-3 p-4 border-2 border-gray-200 rounded-lg hover:border-primary-500 hover:bg-primary-50 transition-all">
+            <Users className="w-6 h-6 text-primary-500" />
+            <div><p className="font-semibold text-dark-800">Manage Users</p><p className="text-xs text-gray-600">View and manage all users</p></div>
+          </a>
+          <a href="/admin/bookings" className="flex items-center gap-3 p-4 border-2 border-gray-200 rounded-lg hover:border-primary-500 hover:bg-primary-50 transition-all">
+            <BookOpen className="w-6 h-6 text-primary-500" />
+            <div><p className="font-semibold text-dark-800">View Bookings</p><p className="text-xs text-gray-600">Monitor all bookings</p></div>
+          </a>
+        </div>
+      </div>
+    )
+  };
+
+  const sectionLabelMap = Object.fromEntries(ADMIN_DASHBOARD_SECTIONS.map((s) => [s.id, s.label]));
+  const visibleOrder = prefs.order.filter((id) => isVisible(id) && sectionRenderers[id]);
+
+  return (
+    <AdminLayout title="Dashboard" subtitle="Overview of your platform • Drag sections or customize below">
+      <PermissionGuard permission="dashboard">
+        <div className="space-y-6 pb-8">
+          {visibleOrder.map((secId, idx) => (
+            <DraggableDashboardSection
+              key={secId}
+              id={secId}
+              title={sectionLabelMap[secId] || secId}
+              draggedId={draggedId}
+              setDraggedId={setDraggedId}
+              onDropReorder={reorderSections}
+              onMoveUp={(id) => moveSection(id, 'up')}
+              onMoveDown={(id) => moveSection(id, 'down')}
+              isFirst={idx === 0}
+              isLast={idx === visibleOrder.length - 1}
+            >
+              {sectionRenderers[secId]()}
+            </DraggableDashboardSection>
+          ))}
+
+          {/* Bottom Customization Settings */}
+          <DashboardCustomizer
+            sections={ADMIN_DASHBOARD_SECTIONS}
+            prefs={prefs}
+            onToggleVisibility={toggleVisibility}
+            onMoveSection={moveSection}
+            onReorderSections={reorderSections}
+            onReset={resetPreferences}
+            saving={saving}
+            savedNotice={savedNotice}
+          />
+        </div>
       </PermissionGuard>
     </AdminLayout>
   );

@@ -615,7 +615,7 @@ export default function EmployeeProfile() {
                     <table className="w-full text-sm">
                       <thead className="bg-gray-50 text-xs text-gray-500 uppercase">
                         <tr>
-                          <th className="px-4 py-3 text-left">#</th>
+                          <th className="px-4 py-3 text-left">Sr. No.</th>
                           <th className="px-4 py-3 text-left">Name</th>
                           <th className="px-4 py-3 text-left">Email</th>
                           <th className="px-4 py-3 text-left">Role</th>

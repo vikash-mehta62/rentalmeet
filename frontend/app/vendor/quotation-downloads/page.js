@@ -5,11 +5,17 @@ import { useAuthStore } from '@/lib/store';
 import VendorLayout from '@/components/vendor/VendorLayout';
 import toast from 'react-hot-toast';
 import { Download, Printer, FileText } from 'lucide-react';
+import ListFilterBar from '@/components/common/ListFilterBar';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 
 export default function VendorQuotationDownloads() {
   const { token } = useAuthStore();
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [actionFilter, setActionFilter] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
     if (!token) return;
@@ -29,10 +35,66 @@ export default function VendorQuotationDownloads() {
     </VendorLayout>
   );
 
-  return (
-    <VendorLayout title="Quotation Downloads" subtitle={`${records.length} records`}>
+  const filteredRecords = records.filter((r) => {
+    if (actionFilter !== 'all' && r.action !== actionFilter) return false;
+    if (search) {
+      const q = search.toLowerCase();
+      const hit =
+        r.quotationNumber?.toLowerCase().includes(q) ||
+        r.customerSnapshot?.name?.toLowerCase().includes(q) ||
+        r.customerSnapshot?.email?.toLowerCase().includes(q) ||
+        r.serviceSnapshot?.title?.toLowerCase().includes(q);
+      if (!hit) return false;
+    }
+    if (!matchesDateRange(r.downloadedAt, startDate, endDate)) return false;
+    return true;
+  });
 
-      {records.length === 0 ? (
+  return (
+    <VendorLayout title="Quotation Downloads" subtitle={`${filteredRecords.length} records`}>
+
+      <ListFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search quotation #, customer, service..."
+        filters={[
+          {
+            key: 'action',
+            label: 'Action',
+            value: actionFilter,
+            onChange: setActionFilter,
+            options: [
+              { value: 'all', label: 'All Actions' },
+              { value: 'download', label: 'Download' },
+              { value: 'print', label: 'Print' },
+            ],
+          },
+        ]}
+        startDate={startDate}
+        endDate={endDate}
+        onStartDateChange={setStartDate}
+        onEndDateChange={setEndDate}
+        onReset={() => { setSearch(''); setActionFilter('all'); setStartDate(''); setEndDate(''); }}
+        onExportCsv={() => downloadCsv(
+          'vendor-quotation-downloads',
+          ['Sr. No.', 'Quotation No', 'Action', 'Customer', 'Phone', 'Email', 'Service', 'Event Date', 'Amount', 'Downloaded At'],
+          filteredRecords.map((r, i) => [
+            i + 1,
+            r.quotationNumber || '',
+            r.action || '',
+            r.customerSnapshot?.name || '',
+            r.customerSnapshot?.phone || '',
+            r.customerSnapshot?.email || '',
+            r.serviceSnapshot?.title || '',
+            r.eventDate ? new Date(r.eventDate).toLocaleDateString('en-IN') : '',
+            r.totalAmount || 0,
+            r.downloadedAt ? new Date(r.downloadedAt).toLocaleString('en-IN') : '',
+          ])
+        )}
+        totalCount={filteredRecords.length}
+      />
+
+      {filteredRecords.length === 0 ? (
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-12 text-center">
           <FileText className="w-14 h-14 text-gray-300 mx-auto mb-3" />
           <h3 className="text-lg font-semibold text-gray-600 mb-2">No downloads yet</h3>
@@ -43,7 +105,7 @@ export default function VendorQuotationDownloads() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-100">
               <tr>
-                <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">#</th>
+                <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Sr. No.</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Quotation No</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Action</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Customer</th>
@@ -54,7 +116,7 @@ export default function VendorQuotationDownloads() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
-              {records.map((r, i) => (
+              {filteredRecords.map((r, i) => (
                 <tr key={r._id} className="hover:bg-gray-50">
                   <td className="px-4 py-3 text-xs text-gray-400">{i + 1}</td>
                   <td className="px-4 py-3">

@@ -10,6 +10,7 @@ import {
   Briefcase, MapPin, CreditCard, Clock, Star, ChevronDown, ChevronUp, ExternalLink
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { matchesDateRange } from '@/lib/csvExport';
 
 export default function AdminUsers() {
   const { token } = useAuthStore();
@@ -18,6 +19,21 @@ export default function AdminUsers() {
   const [vendors, setVendors] = useState([]);
   const [activeTab, setActiveTab] = useState('customers'); // customers, owners, vendors
   const [statusFilter, setStatusFilter] = useState('all');
+  const [repeatOnly, setRepeatOnly] = useState(false);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      const role = qs.get('role');
+      const filter = qs.get('filter');
+      if (role === 'owner') setActiveTab('owners');
+      else if (role === 'vendor') setActiveTab('vendors');
+      else if (role === 'customer') setActiveTab('customers');
+      if (filter === 'repeat') setRepeatOnly(true);
+    }
+  }, []);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [selectedUser, setSelectedUser] = useState(null);
@@ -33,9 +49,10 @@ export default function AdminUsers() {
       const q = searchQuery.toLowerCase();
       const matchesSearch = !q || v.name?.toLowerCase().includes(q) || v.email?.toLowerCase().includes(q) || v.phone?.includes(q);
       const matchesStatus = statusFilter === 'all' || (statusFilter === 'active' ? v.isActive : !v.isActive);
-      return matchesSearch && matchesStatus;
+      const matchesDate = matchesDateRange(v.createdAt, startDate, endDate);
+      return matchesSearch && matchesStatus && matchesDate;
     });
-  }, [vendors, searchQuery, statusFilter]);
+  }, [vendors, searchQuery, statusFilter, startDate, endDate]);
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [pwdLoading, setPwdLoading] = useState(false);
@@ -62,15 +79,17 @@ export default function AdminUsers() {
 
   useEffect(() => {
     if (token) fetchUsers();
-  }, [token, activeTab, statusFilter, searchQuery, currentPage]);
+  }, [token, activeTab, statusFilter, searchQuery, currentPage, startDate, endDate, repeatOnly]);
 
   const fetchUsers = async () => {
     if (activeTab === 'vendors') return;
     try {
-      const params = new URLSearchParams({ page: currentPage, limit: ITEMS_PER_PAGE });
+      const params = new URLSearchParams({ page: repeatOnly ? 1 : currentPage, limit: repeatOnly ? 500 : ITEMS_PER_PAGE });
       if (activeTab !== 'vendors') params.set('role', activeTab === 'customers' ? 'customer' : 'owner');
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (searchQuery) params.set('search', searchQuery);
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/users?${params}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
@@ -232,6 +251,8 @@ export default function AdminUsers() {
         if (activeTab !== 'vendors') params.set('role', activeTab === 'customers' ? 'customer' : 'owner');
         if (statusFilter !== 'all') params.set('status', statusFilter);
         if (searchQuery) params.set('search', searchQuery);
+        if (startDate) params.set('startDate', startDate);
+        if (endDate) params.set('endDate', endDate);
         const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/users?${params}`, {
           headers: { 'Authorization': `Bearer ${token}` }
         });
@@ -376,8 +397,10 @@ export default function AdminUsers() {
     }
   };
 
-  // Pagination — server-side, allUsers is already the current page
-  const paginatedUsers = allUsers;
+  // Pagination — server-side, allUsers is already the current page (or filtered locally when repeatOnly is active)
+  const paginatedUsers = repeatOnly && activeTab === 'customers'
+    ? allUsers.filter((u) => (u.bookingCount || 0) > 1)
+    : allUsers;
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
 
   const handlePageChange = (page) => {
@@ -492,6 +515,33 @@ export default function AdminUsers() {
             </select>
           </div>
 
+          {activeTab === 'customers' && (
+            <button
+              type="button"
+              onClick={() => setRepeatOnly((v) => !v)}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                repeatOnly ? 'bg-amber-50 border-amber-400 text-amber-800' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              {repeatOnly ? 'Repeat Customers (>1 Booking) ✓' : 'Repeat Customers (>1)'}
+            </button>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-gray-500">From</span>
+            <input type="date" value={startDate} onChange={(e) => { setStartDate(e.target.value); setCurrentPage(1); }}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            <span className="text-xs text-gray-500">To</span>
+            <input type="date" value={endDate} onChange={(e) => { setEndDate(e.target.value); setCurrentPage(1); }}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            {(startDate || endDate || repeatOnly) && (
+              <button type="button" onClick={() => { setStartDate(''); setEndDate(''); setRepeatOnly(false); setCurrentPage(1); }}
+                className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
+                Reset
+              </button>
+            )}
+          </div>
+
           {/* Export Button */}
           <button
             onClick={exportToCSV}
@@ -511,7 +561,7 @@ export default function AdminUsers() {
           <table className="w-full">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>
-                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">S.No</th>
+                <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Sr. No.</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">User</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Contact</th>
                 <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Role</th>
@@ -702,7 +752,7 @@ export default function AdminUsers() {
             <table className="w-full">
               <thead className="bg-gray-50 border-b border-gray-200">
                 <tr>
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">S.No</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Sr. No.</th>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Vendor</th>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Contact</th>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase">Category</th>
@@ -1161,7 +1211,7 @@ export default function AdminUsers() {
                                   </div>
                                   <div>
                                     <p className="text-gray-500">Parking</p>
-                                    <p className="font-semibold text-gray-800">{venue.location?.parkingAvailability || '—'}</p>
+                                    <p className="font-semibold text-gray-800">{venue.location?.parkingDetails?.type || '—'}</p>
                                   </div>
                                   <div>
                                     <p className="text-gray-500">Pincode</p>
@@ -1559,6 +1609,7 @@ export default function AdminUsers() {
                                 <div className="overflow-x-auto rounded-lg border border-gray-200">
                                   <table className="w-full text-xs">
                                     <thead className="bg-gray-50"><tr>
+                                      <th className="px-2 py-1.5 text-left text-gray-500">Sr. No.</th>
                                       <th className="px-2 py-1.5 text-left text-gray-500">Service</th>
                                       <th className="px-2 py-1.5 text-left text-gray-500">Rate</th>
                                       <th className="px-2 py-1.5 text-left text-gray-500">Unit</th>
@@ -1568,6 +1619,7 @@ export default function AdminUsers() {
                                     <tbody className="divide-y divide-gray-100">
                                       {svc.packages.filter(p => p.name).map((pkg, i) => (
                                         <tr key={i}>
+                                          <td className="px-2 py-1.5 font-semibold text-gray-500">{i + 1}</td>
                                           <td className="px-2 py-1.5">{pkg.name}</td>
                                           <td className="px-2 py-1.5 text-green-700 font-semibold">₹{pkg.price?.toLocaleString()}</td>
                                           <td className="px-2 py-1.5">{pkg.unit}</td>

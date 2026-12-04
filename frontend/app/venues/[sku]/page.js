@@ -26,7 +26,10 @@ import ReelModal from '@/components/media/ReelModal';
 import Navbar from '@/components/Navbar';
 import { useFavorites } from '@/lib/favorites';
 import { useAuthStore } from '@/lib/store';
-import { getDateRateKey, getVenueDurationBasePrice, getVenueStartingPrice, isOnlineBookingOpen, getMinAdvanceBookingDate, formatTime12Hour, isVenueVerified } from '@/lib/venuePricing';
+import { getDateRateKey, getVenueDurationBasePrice, getVenueMultiDayBasePrice, getMaxSelectableEndDate, getBookingDateList, getVenueStartingPrice, isOnlineBookingOpen, getMinAdvanceBookingDate, formatTime12Hour, isVenueVerified } from '@/lib/venuePricing';
+import { shareItem } from '@/lib/share';
+import { LazyVideoThumbnail, LazyImage } from '@/components/common/LazyMedia';
+import OptimizedImage from '@/components/common/OptimizedImage';
 import toast from 'react-hot-toast';
 
 // ── Amenity icon map ─────────────────────────────────────────────────────
@@ -234,6 +237,7 @@ export default function VenueDetail() {
   // Quick booking form state
   const [quickBooking, setQuickBooking] = useState({
     date: null,
+    endDate: null,
     startTime: '',
     duration: '1',
     pricingModel: 'Rent with Amenities',
@@ -593,50 +597,29 @@ export default function VenueDetail() {
 
   const handleShareVenue = async () => {
     const shareUrl = typeof window !== 'undefined' ? window.location.href : `${process.env.NEXT_PUBLIC_SITE_URL || ''}/venues/${venue?.sku || params?.sku}`;
-    const shareData = {
+    await shareItem({
       title: venue?.businessName || 'RentalMeet Venue',
       text: `Check out this venue on RentalMeet: ${venue?.businessName || ''}`,
       url: shareUrl
-    };
-
-    if (navigator.share) {
-      try {
-        await navigator.share(shareData);
-      } catch (err) {
-        // User cancelled share — no error toast needed
-        if (err?.name !== 'AbortError') {
-          // Fallback to clipboard if share fails for other reasons
-          try {
-            await navigator.clipboard.writeText(shareUrl);
-            toast.success('Venue link copied to clipboard');
-          } catch {
-            toast.error('Unable to share venue');
-          }
-        }
-      }
-      return;
-    }
-
-    // Fallback for browsers without Web Share API
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      toast.success('Venue link copied to clipboard');
-    } catch {
-      toast.error('Unable to copy venue link');
-    }
+    });
   };
 
   const quickBookingRateKey = getDateRateKey(quickBooking.date);
   const quickBookingRateLabel = quickBookingRateKey === 'weekend' ? 'Weekend' : 'Weekday';
 
-  const getQuickBookingBasePrice = (duration = quickBooking.duration, overrideOptions = {}) => (
-    getVenueDurationBasePrice(venue, duration, quickBooking.date, {
+  const getQuickBookingBasePrice = (duration = quickBooking.duration, overrideOptions = {}) => {
+    const opts = {
       pricingModel: overrideOptions.pricingModel || quickBooking.pricingModel,
       perPaxPackage: overrideOptions.perPaxPackage || quickBooking.perPaxPackage,
       guestCount: overrideOptions.guestCount || quickBooking.guestCount || 1,
       ...overrideOptions
-    })
-  );
+    };
+    const isFullDay = (String(duration) === '8' || String(duration) === '12') && opts.pricingModel !== 'Per Pax';
+    if (isFullDay && quickBooking.date && quickBooking.endDate) {
+      return getVenueMultiDayBasePrice(venue, duration, quickBooking.date, quickBooking.endDate, opts);
+    }
+    return getVenueDurationBasePrice(venue, duration, quickBooking.date, opts);
+  };
 
   const availablePricingModels = (() => {
     const models = [];
@@ -1699,7 +1682,7 @@ export default function VenueDetail() {
 
             {/* Dedicated Parking & Transit Information */}
             {(() => {
-              const pType = venue.location?.parkingDetails?.type || venue.location?.parkingAvailability || 'None';
+              const pType = venue.location?.parkingDetails?.type || 'None';
               const carCap = venue.location?.parkingDetails?.carsCapacity || 0;
               const bikeCap = venue.location?.parkingDetails?.twoWheelerCapacity || 0;
               const carRate = venue.location?.parkingDetails?.carCharges || 0;
@@ -1827,17 +1810,6 @@ export default function VenueDetail() {
                         </span>
                       )}
                     </div>
-                    {venue.location?.googleMapLink && (
-                      <a
-                        href={venue.location.googleMapLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-primary-600 hover:text-primary-700 font-bold hover:underline"
-                      >
-                        <MapPin className="w-3.5 h-3.5" />
-                        Navigate on Map <ExternalLink className="w-3 h-3 ml-0.5" />
-                      </a>
-                    )}
                   </div>
                 </div>
               );
@@ -1845,10 +1817,23 @@ export default function VenueDetail() {
 
             {/* Full Location & Address Details */}
             <div className="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 p-6">
-              <h2 className="font-serif text-xl font-bold text-dark-800 dark:text-slate-100 mb-4 flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-primary-500" />
-                Address & Location
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <h2 className="font-serif text-xl font-bold text-dark-800 dark:text-slate-100 flex items-center gap-2">
+                  <MapPin className="w-5 h-5 text-primary-500" />
+                  Address & Location
+                </h2>
+                {venue.location?.googleMapLink && (
+                  <a
+                    href={venue.location.googleMapLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary-50 dark:bg-primary-950/40 text-primary-600 dark:text-primary-400 border border-primary-200 dark:border-primary-800 text-xs font-bold hover:bg-primary-100 transition-colors"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    Navigate on Map <ExternalLink className="w-3 h-3 ml-0.5" />
+                  </a>
+                )}
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm text-gray-600 dark:text-slate-300">
                 {venue.location?.address && <div><span className="font-semibold text-gray-800 dark:text-slate-200">Address:</span> {venue.location.address}</div>}
                 {venue.location?.landmark && <div><span className="font-semibold text-gray-800 dark:text-slate-200">Landmark:</span> {venue.location.landmark}</div>}
@@ -1935,7 +1920,9 @@ export default function VenueDetail() {
                       </p>
                     </div>
                     <span className="px-3 py-1 bg-primary-50 dark:bg-primary-950/40 text-primary-700 dark:text-primary-300 text-xs font-bold rounded-full border border-primary-200 dark:border-primary-800">
-                      {venue.taxSettings?.taxType || 'GST Extra'} ({venue.taxSettings?.gstRate || 18}%)
+                      {venue.taxSettings?.taxType === 'GST Not Applicable'
+                        ? 'GST Not Applicable'
+                        : `${venue.taxSettings?.taxType || 'GST Extra'} (${venue.taxSettings?.gstRate || 18}%)`}
                     </span>
                   </div>
 
@@ -2560,61 +2547,164 @@ export default function VenueDetail() {
                     </div>
                   )}
 
-                  {/* Date + Time — one row */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 dark:text-slate-200 mb-1">Select Date</label>
-                      <DatePicker
-                        selected={quickBooking.date}
-                        onChange={(date) => setQuickBooking(prev => ({ ...prev, date }))}
-                        minDate={getMinAdvanceBookingDate(venue?.availability?.advanceBookingRule)}
-                        filterDate={(date) => {
-                          const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-                          const dayName = dayNames[date.getDay()];
-                          const availableDays = venue?.availability?.availableDays || [];
-                          if (availableDays.length > 0 && !availableDays.includes(dayName)) return false;
-                          return !bookedDates.some(bd =>
-                            bd.getFullYear() === date.getFullYear() &&
-                            bd.getMonth() === date.getMonth() &&
-                            bd.getDate() === date.getDate()
-                          );
-                        }}
-                        dateFormat="dd/MM/yyyy"
-                        placeholderText="Pick a date"
-                        className="w-full px-2.5 py-1.5 border border-gray-300 dark:border-slate-700 rounded-lg text-xs focus:ring-2 focus:ring-primary-500 focus:border-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                        calendarClassName="custom-calendar"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 dark:text-slate-200 mb-1">Start Time</label>
-                      <select
-                        value={quickBooking.startTime}
-                        className="w-full px-2.5 py-1.5 border border-gray-300 dark:border-slate-700 rounded-lg text-xs focus:ring-2 focus:ring-primary-500 focus:border-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                        onChange={(e) => setQuickBooking(prev => ({ ...prev, startTime: e.target.value }))}
-                      >
-                        <option value="">Select time</option>
-                        {(() => {
-                          const opening = venue.availability?.openingTime || '00:00';
-                          const closing = venue.availability?.closingTime || '23:30';
-                          const [openH, openM] = opening.split(':').map(Number);
-                          const [closeH, closeM] = closing.split(':').map(Number);
-                          const openMins = openH * 60 + openM;
-                          const closeMins = closeH * 60 + closeM;
-                          const slots = [];
-                          for (let m = openMins; m < closeMins; m += 30) {
-                            const h = Math.floor(m / 60);
-                            const min = m % 60;
-                            const val = `${String(h).padStart(2,'0')}:${String(min).padStart(2,'0')}`;
-                            const period = h < 12 ? 'AM' : 'PM';
-                            const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
-                            const label = `${String(h12).padStart(2,'0')}:${String(min).padStart(2,'0')} ${period}`;
-                            slots.push(<option key={val} value={val}>{label}</option>);
-                          }
-                          return slots;
-                        })()}
-                      </select>
-                    </div>
-                  </div>
+                  {/* Date + Time — multi-day Start/End when Full Day is active */}
+                  {(() => {
+                    const isMultiDayFullDay = quickBooking.pricingModel !== 'Per Pax' && quickBooking.duration === '8';
+                    const { maxDate: maxEndDate, conflictDate } = isMultiDayFullDay && quickBooking.date
+                      ? getMaxSelectableEndDate(quickBooking.date, bookedDates, venue?.availability?.availableDays || [])
+                      : { maxDate: null, conflictDate: null };
+                    const selectedDaysCount = isMultiDayFullDay && quickBooking.date
+                      ? getBookingDateList(quickBooking.date, quickBooking.endDate || quickBooking.date).length
+                      : 1;
+
+                    return (
+                      <div className="space-y-2">
+                        <div className={`grid ${isMultiDayFullDay ? 'grid-cols-2' : 'grid-cols-2'} gap-2`}>
+                          <div>
+                            <label className="block text-xs font-semibold text-gray-700 dark:text-slate-200 mb-1">
+                              {isMultiDayFullDay ? 'Start Date' : 'Select Date'}
+                            </label>
+                            <DatePicker
+                              selected={quickBooking.date}
+                              onChange={(date) => {
+                                if (!date) {
+                                  setQuickBooking(prev => ({ ...prev, date: null, endDate: null }));
+                                  return;
+                                }
+                                const { maxDate } = getMaxSelectableEndDate(date, bookedDates, venue?.availability?.availableDays || []);
+                                setQuickBooking(prev => {
+                                  let nextEnd = prev.endDate;
+                                  if (prev.duration === '8' && prev.pricingModel !== 'Per Pax') {
+                                    if (!nextEnd || nextEnd < date) nextEnd = date;
+                                    else if (maxDate && nextEnd > maxDate) nextEnd = maxDate;
+                                  } else {
+                                    nextEnd = null;
+                                  }
+                                  return { ...prev, date, endDate: nextEnd };
+                                });
+                              }}
+                              minDate={getMinAdvanceBookingDate(venue?.availability?.advanceBookingRule)}
+                              filterDate={(date) => {
+                                const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+                                const dayName = dayNames[date.getDay()];
+                                const availableDays = venue?.availability?.availableDays || [];
+                                if (availableDays.length > 0 && !availableDays.includes(dayName)) return false;
+                                return !bookedDates.some(bd =>
+                                  bd.getFullYear() === date.getFullYear() &&
+                                  bd.getMonth() === date.getMonth() &&
+                                  bd.getDate() === date.getDate()
+                                );
+                              }}
+                              dateFormat="dd/MM/yyyy"
+                              placeholderText="Pick start date"
+                              className="w-full px-2.5 py-1.5 border border-gray-300 dark:border-slate-700 rounded-lg text-xs focus:ring-2 focus:ring-primary-500 focus:border-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                              calendarClassName="custom-calendar"
+                            />
+                          </div>
+
+                          {isMultiDayFullDay ? (
+                            <div>
+                              <label className="block text-xs font-semibold text-gray-700 dark:text-slate-200 mb-1">
+                                End Date {selectedDaysCount > 1 ? `(${selectedDaysCount} days)` : ''}
+                              </label>
+                              <DatePicker
+                                selected={quickBooking.endDate || quickBooking.date}
+                                onChange={(date) => setQuickBooking(prev => ({ ...prev, endDate: date || prev.date }))}
+                                minDate={quickBooking.date || getMinAdvanceBookingDate(venue?.availability?.advanceBookingRule)}
+                                maxDate={maxEndDate || undefined}
+                                disabled={!quickBooking.date}
+                                filterDate={(date) => {
+                                  const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+                                  const dayName = dayNames[date.getDay()];
+                                  const availableDays = venue?.availability?.availableDays || [];
+                                  if (availableDays.length > 0 && !availableDays.includes(dayName)) return false;
+                                  if (maxEndDate && date > maxEndDate) return false;
+                                  return !bookedDates.some(bd =>
+                                    bd.getFullYear() === date.getFullYear() &&
+                                    bd.getMonth() === date.getMonth() &&
+                                    bd.getDate() === date.getDate()
+                                  );
+                                }}
+                                dateFormat="dd/MM/yyyy"
+                                placeholderText={quickBooking.date ? 'Pick end date' : 'Pick start first'}
+                                className="w-full px-2.5 py-1.5 border border-gray-300 dark:border-slate-700 rounded-lg text-xs focus:ring-2 focus:ring-primary-500 focus:border-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-50"
+                                calendarClassName="custom-calendar"
+                              />
+                            </div>
+                          ) : (
+                            <div>
+                              <label className="block text-xs font-semibold text-gray-700 dark:text-slate-200 mb-1">Start Time</label>
+                              <select
+                                value={quickBooking.startTime}
+                                className="w-full px-2.5 py-1.5 border border-gray-300 dark:border-slate-700 rounded-lg text-xs focus:ring-2 focus:ring-primary-500 focus:border-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                onChange={(e) => setQuickBooking(prev => ({ ...prev, startTime: e.target.value }))}
+                              >
+                                <option value="">Select time</option>
+                                {(() => {
+                                  const opening = venue.availability?.openingTime || '00:00';
+                                  const closing = venue.availability?.closingTime || '23:30';
+                                  const [openH, openM] = opening.split(':').map(Number);
+                                  const [closeH, closeM] = closing.split(':').map(Number);
+                                  const openMins = openH * 60 + openM;
+                                  const closeMins = closeH * 60 + closeM;
+                                  const slots = [];
+                                  for (let m = openMins; m < closeMins; m += 30) {
+                                    const h = Math.floor(m / 60);
+                                    const min = m % 60;
+                                    const val = `${String(h).padStart(2,'0')}:${String(min).padStart(2,'0')}`;
+                                    const period = h < 12 ? 'AM' : 'PM';
+                                    const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
+                                    const label = `${String(h12).padStart(2,'0')}:${String(min).padStart(2,'0')} ${period}`;
+                                    slots.push(<option key={val} value={val}>{label}</option>);
+                                  }
+                                  return slots;
+                                })()}
+                              </select>
+                            </div>
+                          )}
+                        </div>
+
+                        {isMultiDayFullDay && (
+                          <div className="space-y-1.5">
+                            <div>
+                              <label className="block text-xs font-semibold text-gray-700 dark:text-slate-200 mb-1">Start Time</label>
+                              <select
+                                value={quickBooking.startTime}
+                                className="w-full px-2.5 py-1.5 border border-gray-300 dark:border-slate-700 rounded-lg text-xs focus:ring-2 focus:ring-primary-500 focus:border-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                onChange={(e) => setQuickBooking(prev => ({ ...prev, startTime: e.target.value }))}
+                              >
+                                <option value="">Select time</option>
+                                {(() => {
+                                  const opening = venue.availability?.openingTime || '00:00';
+                                  const closing = venue.availability?.closingTime || '23:30';
+                                  const [openH, openM] = opening.split(':').map(Number);
+                                  const [closeH, closeM] = closing.split(':').map(Number);
+                                  const openMins = openH * 60 + openM;
+                                  const closeMins = closeH * 60 + closeM;
+                                  const slots = [];
+                                  for (let m = openMins; m < closeMins; m += 30) {
+                                    const h = Math.floor(m / 60);
+                                    const min = m % 60;
+                                    const val = `${String(h).padStart(2,'0')}:${String(min).padStart(2,'0')}`;
+                                    const period = h < 12 ? 'AM' : 'PM';
+                                    const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
+                                    const label = `${String(h12).padStart(2,'0')}:${String(min).padStart(2,'0')} ${period}`;
+                                    slots.push(<option key={val} value={val}>{label}</option>);
+                                  }
+                                  return slots;
+                                })()}
+                              </select>
+                            </div>
+                            {conflictDate && maxEndDate && (
+                              <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                                Conflict on {conflictDate.toLocaleDateString('en-IN')} — selectable end date is capped at {maxEndDate.toLocaleDateString('en-IN')}.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Duration OR Per-Pax Details */}
                   {quickBooking.pricingModel === 'Per Pax' ? (
@@ -2703,10 +2793,10 @@ export default function VenueDetail() {
                         {getQuickBookingBasePrice('1') > 0 && (
                           <>
                             {[{ dur: '1', label: '1h', price: getQuickBookingBasePrice('1') }, { dur: '2', label: '2h', price: getQuickBookingBasePrice('2') }].map(({ dur, label, price }) => (
-                              <button
+                                <button
                                 key={dur}
                                 type="button"
-                                onClick={() => setQuickBooking(prev => ({ ...prev, duration: dur }))}
+                                onClick={() => setQuickBooking(prev => ({ ...prev, duration: dur, endDate: null }))}
                                 className={`py-1.5 px-2 rounded-lg border-2 text-center transition-all ${
                                   quickBooking.duration === dur
                                       ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20 ring-1 ring-primary-500'
@@ -2722,7 +2812,7 @@ export default function VenueDetail() {
                         {getQuickBookingBasePrice('4') > 0 && (
                           <button
                             type="button"
-                            onClick={() => setQuickBooking(prev => ({ ...prev, duration: '4' }))}
+                            onClick={() => setQuickBooking(prev => ({ ...prev, duration: '4', endDate: null }))}
                             className={`py-1.5 px-2 rounded-lg border-2 text-center transition-all ${
                               quickBooking.duration === '4'
                                 ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20 ring-1 ring-primary-500'
@@ -2736,7 +2826,7 @@ export default function VenueDetail() {
                         {getQuickBookingBasePrice('8') > 0 && (
                           <button
                             type="button"
-                            onClick={() => setQuickBooking(prev => ({ ...prev, duration: '8' }))}
+                            onClick={() => setQuickBooking(prev => ({ ...prev, duration: '8', endDate: prev.endDate || prev.date }))}
                             className={`py-1.5 px-2 rounded-lg border-2 text-center transition-all ${
                               quickBooking.duration === '8'
                                 ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20 ring-1 ring-primary-500'
@@ -2776,7 +2866,7 @@ export default function VenueDetail() {
                         <span className="text-gray-600 dark:text-slate-300">
                           {quickBooking.pricingModel === 'Per Pax'
                             ? `Base Price (${quickBooking.guestCount || 1} Guests):`
-                            : 'Base Space Rental:'}
+                            : `Base Space Rental${quickBooking.duration === '8' && quickBooking.date ? ` (${getBookingDateList(quickBooking.date, quickBooking.endDate || quickBooking.date).length} ${getBookingDateList(quickBooking.date, quickBooking.endDate || quickBooking.date).length > 1 ? 'days' : 'day'})` : ''}:`}
                         </span>
                         <span className="font-semibold text-gray-900 dark:text-slate-100">₹{estimate.basePrice.toLocaleString('en-IN')}</span>
                       </div>
@@ -2931,69 +3021,82 @@ export default function VenueDetail() {
                 </div>
               )}
 
-              {/* Venue Media & Reels Box (Photo 19 - Add media Box below coupon) */}
-              <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white rounded-2xl p-4 shadow-md border border-indigo-900/40 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="p-1.5 bg-gradient-to-r from-pink-500 to-rose-500 rounded-lg text-white shadow-sm">
-                      <Film className="w-4 h-4" />
-                    </span>
-                    <div>
-                      <h4 className="text-xs font-black tracking-wide uppercase">Venue Reels & Photos</h4>
-                      <p className="text-[10px] text-slate-300">Live tours & real event setups</p>
-                    </div>
-                  </div>
-                  <Link
-                    href={`/venues/${venue.sku || params.sku}/media`}
-                    className="text-[11px] font-bold text-pink-400 hover:text-pink-300 flex items-center gap-1 transition-colors"
-                  >
-                    <span>View All</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </Link>
-                </div>
-
-                {venueMediaPosts.length > 0 ? (
-                  <div className="grid grid-cols-3 gap-2">
-                    {venueMediaPosts.slice(0, 3).map((post) => (
-                      <div
-                        key={post._id}
-                        onClick={() => setSelectedReelPost(post)}
-                        className="group relative aspect-[9/16] rounded-xl overflow-hidden bg-black/60 border border-white/10 cursor-pointer shadow-sm hover:scale-105 transition-all"
-                      >
-                        {post.mediaType === 'video' ? (
-                          <video src={post.mediaUrl} className="w-full h-full object-cover" muted playsInline />
-                        ) : (
-                          <img src={post.mediaUrl} alt={post.title} className="w-full h-full object-cover" />
-                        )}
-                        <div className="absolute inset-0 bg-black/25 group-hover:bg-black/10 transition-colors" />
-                        <div className="absolute top-1 right-1 p-1 rounded-md bg-black/60 text-white">
-                          {post.mediaType === 'video' ? <Film className="w-2.5 h-2.5 text-pink-400" /> : <ImageIcon className="w-2.5 h-2.5 text-blue-400" />}
-                        </div>
-                        <div className="absolute bottom-1 inset-x-1 flex items-center justify-between text-[9px] text-white font-bold drop-shadow">
-                          <span className="flex items-center gap-0.5"><Heart className="w-2.5 h-2.5 fill-rose-500 text-rose-500" />{post.likesCount || 0}</span>
+              {/* Venue Media & Reels Box (Clean White Instagram-style Card) */}
+              {(() => {
+                const currentUid = user?._id || user?.id;
+                const venueOwnerId = venue?.owner?._id || venue?.owner;
+                const canViewMediaStats = Boolean(
+                  user &&
+                    (['admin', 'subadmin'].includes(user.role) ||
+                      (venueOwnerId && currentUid && String(currentUid) === String(venueOwnerId)))
+                );
+                return (
+                  <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-2xl p-4 shadow-sm border border-slate-200/80 dark:border-slate-800 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="p-1.5 bg-gradient-to-r from-primary-500 to-orange-500 rounded-lg text-white shadow-xs">
+                          <Film className="w-4 h-4" />
+                        </span>
+                        <div>
+                          <h4 className="text-xs font-black tracking-wide uppercase text-slate-900 dark:text-white">Venue Reels &amp; Photos</h4>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400">Live tours &amp; real event setups</p>
                         </div>
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="text-center py-2 text-[11px] text-slate-300">
+                      <Link
+                        href={`/venues/${venue.sku || params.sku}/media`}
+                        className="text-[11px] font-bold text-primary-600 hover:text-primary-700 dark:text-primary-400 flex items-center gap-1 transition-colors"
+                      >
+                        <span>View All</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </Link>
+                    </div>
+
+                    {venueMediaPosts.length > 0 ? (
+                      <div className="grid grid-cols-3 gap-2">
+                        {venueMediaPosts.slice(0, 3).map((post) => (
+                          <div
+                            key={post._id}
+                            onClick={() => setSelectedReelPost(post)}
+                            className="group relative aspect-[9/16] rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 cursor-pointer shadow-xs hover:scale-[1.03] transition-all"
+                          >
+                            {post.mediaType === 'video' ? (
+                              <LazyVideoThumbnail post={post} className="w-full h-full object-cover" />
+                            ) : (
+                              <LazyImage src={post.mediaUrl} alt={post.title || 'Post'} className="w-full h-full object-cover" />
+                            )}
+                            <div className="absolute inset-0 bg-black/15 group-hover:bg-black/5 transition-colors" />
+                            <div className="absolute top-1.5 right-1.5 p-1 rounded-md bg-black/55 backdrop-blur-xs text-white">
+                              {post.mediaType === 'video' ? <Film className="w-2.5 h-2.5 text-amber-300" /> : <ImageIcon className="w-2.5 h-2.5 text-sky-300" />}
+                            </div>
+                            {canViewMediaStats && (
+                              <div className="absolute bottom-1 inset-x-1 flex items-center justify-between text-[9px] text-white font-bold drop-shadow">
+                                <span className="flex items-center gap-0.5"><Heart className="w-2.5 h-2.5 fill-rose-500 text-rose-500" />{post.likesCount || 0}</span>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-center py-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        <Link
+                          href={`/venues/${venue.sku || params.sku}/media`}
+                          className="inline-flex items-center gap-1.5 text-xs text-primary-600 hover:text-primary-700 font-bold"
+                        >
+                          <span>Open Venue Media Profile</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </Link>
+                      </div>
+                    )}
+
                     <Link
                       href={`/venues/${venue.sku || params.sku}/media`}
-                      className="inline-flex items-center gap-1.5 text-xs text-amber-300 hover:text-amber-200 font-bold"
+                      className="block w-full py-2 bg-primary-50 hover:bg-primary-100 dark:bg-primary-950/40 dark:hover:bg-primary-900/40 text-primary-700 dark:text-primary-300 font-bold text-center text-xs rounded-xl border border-primary-200/80 dark:border-primary-800/60 transition-all"
                     >
-                      <span>Open Venue Media Profile</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      Watch All Venue Reels &amp; Photos
                     </Link>
                   </div>
-                )}
-
-                <Link
-                  href={`/venues/${venue.sku || params.sku}/media`}
-                  className="block w-full py-2 bg-white/10 hover:bg-white/20 text-white font-bold text-center text-xs rounded-xl backdrop-blur-sm border border-white/15 transition-all"
-                >
-                  Watch All Venue Reels & Photos
-                </Link>
-              </div>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -3046,9 +3149,12 @@ export default function VenueDetail() {
                     <div>
                       {/* Image Container */}
                       <div className="relative h-44 overflow-hidden bg-gray-100 dark:bg-slate-800">
-                        <img
+                        <OptimizedImage
                           src={featuredImg}
                           alt={simVenue.businessName}
+                          fill
+                          quality={65}
+                          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                         />
 
@@ -3068,11 +3174,11 @@ export default function VenueDetail() {
                               e.preventDefault();
                               e.stopPropagation();
                               const url = typeof window !== 'undefined' ? `${window.location.origin}/venues/${simVenue.sku || simVenue._id}` : '';
-                              if (navigator.share) {
-                                navigator.share({ title: simVenue.businessName, url }).catch(() => {});
-                              } else {
-                                navigator.clipboard?.writeText(url);
-                              }
+                              shareItem({
+                                title: simVenue.businessName,
+                                text: `Check out ${simVenue.businessName} on RentalMeet`,
+                                url
+                              });
                             }}
                             className="w-7 h-7 rounded-full bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-300 hover:text-primary-600 shadow-md flex items-center justify-center transition-all active:scale-95"
                             title="Share venue"
@@ -3223,9 +3329,17 @@ export default function VenueDetail() {
             businessName: venue?.businessName,
             profilePhoto: venue?.images?.[0]?.url || venue?.images?.[0],
             location: venue?.location,
-            sku: venue?.sku || params.sku
+            sku: venue?.sku || params.sku,
+            owner: { id: venue?.owner?._id || venue?.owner }
           }}
-          token={null}
+          token={token}
+          canViewStats={Boolean(
+            user &&
+              (['admin', 'subadmin'].includes(user.role) ||
+                ((venue?.owner?._id || venue?.owner) &&
+                  (user._id || user.id) &&
+                  String(user._id || user.id) === String(venue?.owner?._id || venue?.owner)))
+          )}
           onClose={() => setSelectedReelPost(null)}
           onSelectPost={(p) => setSelectedReelPost(p)}
           onToggleLike={() => {}}

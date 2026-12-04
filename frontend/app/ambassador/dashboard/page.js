@@ -487,6 +487,7 @@ export default function AmbassadorDashboardPage() {
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-400 font-semibold">
+                    <th className="pb-2.5 pr-3">Sr. No.</th>
                     <th className="pb-2.5">Venue Name</th>
                     <th className="pb-2.5">City</th>
                     <th className="pb-2.5">Status</th>
@@ -494,8 +495,9 @@ export default function AmbassadorDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                  {recentVenues.map((v) => (
+                  {recentVenues.map((v, idx) => (
                     <tr key={v._id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                      <td className="py-2.5 pr-3 font-semibold text-slate-500">{idx + 1}</td>
                       <td className="py-2.5 font-bold text-slate-900 dark:text-white">
                         {v.businessName}
                       </td>

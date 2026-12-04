@@ -20,34 +20,46 @@ import {
   ArrowRight,
   Calculator,
   Percent,
-  Sliders
+  Sliders,
+  Download,
+  Receipt
 } from 'lucide-react';
+import { downloadSubscriptionInvoice } from '@/lib/subscriptionInvoice';
+import { downloadCsv } from '@/lib/csvExport';
 
 export default function OwnerSubscriptionPage() {
   const { token, user } = useAuthStore();
   const [plans, setPlans] = useState([]);
   const [subStatus, setSubStatus] = useState(null);
+  const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [upgrading, setUpgrading] = useState(null);
   const [feedback, setFeedback] = useState({ error: '', success: '' });
   const [billingCycle, setBillingCycle] = useState('monthly'); // 'monthly' | 'annual'
   const [customVenuesCount, setCustomVenuesCount] = useState(8); // min 8 venues for custom plan
+  const [autoPayEnabled, setAutoPayEnabled] = useState(true);
+  const [cancellingAutopay, setCancellingAutopay] = useState(false);
 
   const fetchStatusAndPlans = async () => {
     try {
       setLoading(true);
-      const [resPlans, resStatus] = await Promise.all([
+      const [resPlans, resStatus, resHistory] = await Promise.all([
         fetch(`${process.env.NEXT_PUBLIC_API_URL}/subscription/plans`),
         fetch(`${process.env.NEXT_PUBLIC_API_URL}/subscription/my-status`, {
+          headers: { Authorization: `Bearer ${token}` }
+        }),
+        fetch(`${process.env.NEXT_PUBLIC_API_URL}/subscription/my-history`, {
           headers: { Authorization: `Bearer ${token}` }
         })
       ]);
 
       const dataPlans = await resPlans.json();
       const dataStatus = await resStatus.json();
+      const dataHistory = await resHistory.json();
 
       if (dataPlans.success) setPlans(dataPlans.plans);
       if (dataStatus.success) setSubStatus(dataStatus);
+      if (dataHistory.success) setHistory(dataHistory.history || []);
     } catch (err) {
       console.error('Fetch subscription error:', err);
     } finally {
@@ -71,6 +83,35 @@ export default function OwnerSubscriptionPage() {
     });
   };
 
+  const handleCancelAutopay = async () => {
+    if (!confirm('Kya aap AutoPay (automatic renewal) band karna chahte hain? Current plan billing cycle end hone tak active rahega.')) {
+      return;
+    }
+    try {
+      setCancellingAutopay(true);
+      setFeedback({ error: '', success: '' });
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/subscription/cancel-autopay`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        }
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFeedback({ success: data.message || 'AutoPay cancelled. Current plan remains active until cycle end.', error: '' });
+        fetchStatusAndPlans();
+      } else {
+        setFeedback({ error: data.message || 'Failed to cancel AutoPay.', success: '' });
+      }
+    } catch (err) {
+      console.error('Cancel AutoPay error:', err);
+      setFeedback({ error: 'An error occurred while cancelling AutoPay.', success: '' });
+    } finally {
+      setCancellingAutopay(false);
+    }
+  };
+
   const handleUpgrade = async (planKey) => {
     try {
       setUpgrading(planKey);
@@ -83,7 +124,113 @@ export default function OwnerSubscriptionPage() {
         return;
       }
 
-      // 1. Create order on backend
+      const useAutopay = autoPayEnabled && planKey !== 'starter';
+
+      if (useAutopay) {
+        // 1A. Create Razorpay Recurring Subscription (AutoPay)
+        const resAutopay = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/subscription/create-autopay`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            plan: planKey,
+            billingCycle,
+            venueCount: planKey === 'custom' ? customVenuesCount : undefined
+          })
+        });
+        const dataAutopay = await resAutopay.json();
+
+        if (!dataAutopay.success || !dataAutopay.subscriptionId) {
+          setFeedback({ error: dataAutopay.message || 'Failed to initialize AutoPay subscription.', success: '' });
+          setUpgrading(null);
+          return;
+        }
+
+        const options = {
+          key: dataAutopay.key,
+          subscription_id: dataAutopay.subscriptionId,
+          name: 'RentalMeet',
+          description: `AutoPay: ${dataAutopay.planDetails.planName} (${billingCycle === 'annual' ? 'Annual' : 'Monthly'})`,
+          image: '/logo.png',
+          handler: async function (response) {
+            try {
+              const resVerify = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/subscription/verify-autopay`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_subscription_id: response.razorpay_subscription_id,
+                  razorpay_signature: response.razorpay_signature,
+                  plan: planKey,
+                  billingCycle,
+                  venueCount: planKey === 'custom' ? customVenuesCount : undefined
+                })
+              });
+
+              const dataVerify = await resVerify.json();
+              if (dataVerify.success) {
+                setFeedback({ success: 'AutoPay & Subscription activated successfully! Future renewals will happen automatically.', error: '' });
+                fetchStatusAndPlans();
+              } else {
+                setFeedback({ error: dataVerify.message || 'AutoPay verification failed.', success: '' });
+              }
+            } catch (err) {
+              console.error('AutoPay verify error:', err);
+              setFeedback({ error: 'Failed to verify AutoPay with server.', success: '' });
+            } finally {
+              setUpgrading(null);
+            }
+          },
+          prefill: {
+            name: user?.name || '',
+            email: user?.email || '',
+            contact: user?.phone || ''
+          },
+          theme: {
+            color: '#e11d48'
+          },
+          modal: {
+            ondismiss: () => {
+              fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({
+                  attemptId: dataAutopay.attemptId,
+                  razorpaySubscriptionId: dataAutopay.subscriptionId,
+                  status: 'cancelled',
+                  failureReason: 'Owner closed AutoPay checkout'
+                })
+              }).catch(() => {});
+              setUpgrading(null);
+            }
+          }
+        };
+
+        const rzp = new window.Razorpay(options);
+        rzp.on('payment.failed', function (resp) {
+          fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({
+              attemptId: dataAutopay.attemptId,
+              razorpaySubscriptionId: dataAutopay.subscriptionId,
+              status: 'failed',
+              failureReason: resp.error?.description || 'AutoPay setup failed'
+            })
+          }).catch(() => {});
+          setFeedback({ error: resp.error.description || 'AutoPay setup failed or cancelled.', success: '' });
+          setUpgrading(null);
+        });
+        rzp.open();
+        return;
+      }
+
+      // 1B. Create one-time order on backend
       const resOrder = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/subscription/create-order`, {
         method: 'POST',
         headers: {
@@ -152,11 +299,36 @@ export default function OwnerSubscriptionPage() {
         },
         theme: {
           color: '#e11d48'
+        },
+        modal: {
+          ondismiss: () => {
+            fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({
+                attemptId: dataOrder.attemptId,
+                razorpayOrderId: dataOrder.order?.id,
+                status: 'cancelled',
+                failureReason: 'Owner closed subscription checkout'
+              })
+            }).catch(() => {});
+            setUpgrading(null);
+          }
         }
       };
 
       const rzp = new window.Razorpay(options);
       rzp.on('payment.failed', function (resp) {
+        fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            attemptId: dataOrder.attemptId,
+            razorpayOrderId: dataOrder.order?.id,
+            status: 'failed',
+            failureReason: resp.error?.description || 'Payment failed'
+          })
+        }).catch(() => {});
         setFeedback({ error: resp.error.description || 'Payment failed or cancelled.', success: '' });
         setUpgrading(null);
       });
@@ -168,7 +340,33 @@ export default function OwnerSubscriptionPage() {
     }
   };
 
-  const currentPlanId = subStatus?.planId || 'starter';
+  const currentPlanId = subStatus?.subscription?.plan || subStatus?.planId || 'starter';
+  const activePlanName = subStatus?.subscription?.details?.name || subStatus?.planName || 'Free Forever Starter Plan';
+  const activeStatus = subStatus?.subscription?.status || subStatus?.status || 'Active';
+  const activeDaysRemaining = subStatus?.subscription?.daysRemaining ?? subStatus?.daysRemaining;
+  const usedVenuesCount = subStatus?.usage?.venuesCount ?? subStatus?.venuesCount ?? 0;
+  const maxVenuesLimit = subStatus?.limits?.maxVenues ?? subStatus?.subscription?.details?.limits?.maxVenues ?? 1;
+  const usedBookingsCount = subStatus?.usage?.monthlyOnlineBookingsUsed ?? subStatus?.monthlyBookingsCount ?? 0;
+  const maxBookingsLimit = subStatus?.limits?.monthlyOnlineBookings ?? subStatus?.subscription?.details?.limits?.monthlyOnlineBookings ?? 3;
+  const activeHistoryRecord =
+    history.find((h) => h.status === 'active') ||
+    (subStatus?.subscription
+      ? {
+          _id: subStatus.subscription._id,
+          subscriptionId: subStatus.subscription.subscriptionId || 'STARTER-FREE',
+          plan: currentPlanId,
+          planName: activePlanName,
+          billingCycle: subStatus.subscription.details?.billingCycle || 'free',
+          amount: 0,
+          taxAmount: 0,
+          totalAmount: 0,
+          status: activeStatus,
+          startDate: subStatus.subscription.startDate,
+          expiryDate: subStatus.subscription.expiryDate,
+          paymentStatus: currentPlanId === 'starter' ? 'free' : 'paid',
+          source: currentPlanId === 'starter' ? 'free' : 'razorpay'
+        }
+      : null);
 
   // Custom Plan Calculator values
   const customMonthlyTotal = customVenuesCount * 90;
@@ -198,19 +396,24 @@ export default function OwnerSubscriptionPage() {
         {subStatus && (
           <div className="rounded-3xl p-6 sm:p-7 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white shadow-xl border border-indigo-900/50 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
             <div className="space-y-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-primary-500/20 text-primary-300 border border-primary-500/40 flex items-center gap-1.5">
                   <Crown className="w-3.5 h-3.5 text-primary-400" />
                   Current Active Plan
                 </span>
                 <span className="text-xs text-slate-400 font-medium capitalize">
-                  {subStatus.status || 'Active'}
+                  {activeStatus}
                 </span>
+                {subStatus?.subscription?.autoRenew && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                    AutoPay Active
+                  </span>
+                )}
               </div>
-              <h2 className="text-2xl font-black">{subStatus.planName || 'Free Forever Starter Plan'}</h2>
+              <h2 className="text-2xl font-black">{activePlanName}</h2>
               <p className="text-xs text-slate-300 max-w-xl leading-relaxed">
-                {subStatus.daysRemaining !== null && subStatus.daysRemaining !== undefined
-                  ? `${subStatus.daysRemaining} days remaining in current billing cycle. Auto-renews or reverts to Free Forever on expiry.`
+                {activeDaysRemaining !== null && activeDaysRemaining !== undefined
+                  ? `${activeDaysRemaining} days remaining in current billing cycle. Auto-renews or reverts to Free Forever on expiry.`
                   : 'Free Forever Starter Plan active. Upgrade anytime to unlock unlimited bookings and priority listings.'}
               </p>
             </div>
@@ -218,12 +421,32 @@ export default function OwnerSubscriptionPage() {
             <div className="flex items-center gap-3 flex-wrap">
               <div className="px-4 py-2.5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/10 text-center">
                 <span className="block text-[10px] text-slate-300 uppercase tracking-wider font-bold">Venues Listed</span>
-                <span className="text-lg font-black">{subStatus.venuesCount || 0} / {subStatus.limits?.maxVenues === Infinity ? 'Unlimited' : subStatus.limits?.maxVenues || 1}</span>
+                <span className="text-lg font-black">{usedVenuesCount} / {maxVenuesLimit === Infinity || maxVenuesLimit >= 99999 ? 'Unlimited' : maxVenuesLimit}</span>
               </div>
               <div className="px-4 py-2.5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/10 text-center">
                 <span className="block text-[10px] text-slate-300 uppercase tracking-wider font-bold">Bookings Quota</span>
-                <span className="text-lg font-black">{subStatus.monthlyBookingsCount || 0} / {subStatus.limits?.monthlyOnlineBookings === Infinity ? 'Unlimited' : subStatus.limits?.monthlyOnlineBookings || 3}</span>
+                <span className="text-lg font-black">{usedBookingsCount} / {maxBookingsLimit === Infinity || maxBookingsLimit >= 99999 ? 'Unlimited' : maxBookingsLimit}</span>
               </div>
+              {subStatus?.subscription?.autoRenew && (
+                <button
+                  type="button"
+                  onClick={handleCancelAutopay}
+                  disabled={cancellingAutopay}
+                  className="px-4 py-3 rounded-2xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/40 font-bold text-xs inline-flex items-center gap-2 transition-all disabled:opacity-50"
+                >
+                  {cancellingAutopay ? 'Cancelling...' : 'Disable AutoPay'}
+                </button>
+              )}
+              {activeHistoryRecord && (
+                <button
+                  type="button"
+                  onClick={() => downloadSubscriptionInvoice(activeHistoryRecord, user)}
+                  className="px-4 py-3 rounded-2xl bg-white text-slate-900 hover:bg-primary-50 font-bold text-xs inline-flex items-center gap-2 shadow-md transition-all"
+                >
+                  <Download className="w-4 h-4 text-primary-600" />
+                  Current Plan Invoice
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -258,6 +481,35 @@ export default function OwnerSubscriptionPage() {
           <p className="text-xs text-slate-400 font-medium">
             {billingCycle === 'annual' ? '🎉 Annual discount applied to all premium plans' : 'Pay month-to-month with instant cancellation anytime'}
           </p>
+
+          {/* AutoPay Toggle */}
+          <div className="flex items-center gap-3 bg-white dark:bg-slate-900 px-4 py-2 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+            <button
+              type="button"
+              onClick={() => setAutoPayEnabled((prev) => !prev)}
+              className={`relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                autoPayEnabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+              role="switch"
+              aria-checked={autoPayEnabled}
+            >
+              <span
+                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                  autoPayEnabled ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+            <div className="text-left">
+              <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                {autoPayEnabled ? 'AutoPay Enabled (UPI Autopay / Card Recurring)' : 'One-Time Payment (Manual Renewal)'}
+              </p>
+              <p className="text-[10px] text-slate-500">
+                {autoPayEnabled
+                  ? 'Har cycle ke end par automatic payment ho jayega; aap kabhi bhi disable kar sakte hain.'
+                  : 'Sirf current billing cycle ke liye payment hoga, auto-renewal nahi hoga.'}
+              </p>
+            </div>
+          </div>
         </div>
 
         {/* Dynamic Plans Pricing Cards Grid */}
@@ -298,12 +550,23 @@ export default function OwnerSubscriptionPage() {
                   }`}
                 >
                   {/* Badge */}
-                  {p.badge && (
-                    <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-gradient-to-r from-primary-600 to-amber-500 text-white text-[11px] font-black uppercase tracking-wider px-3.5 py-1 rounded-full shadow-md flex items-center gap-1 whitespace-nowrap">
-                      <Sparkles className="w-3 h-3 text-amber-200" />
-                      {p.badge}
-                    </div>
-                  )}
+                  {p.badge && (() => {
+                    const isRec = p.isHighlighted || planKey === 'pro';
+                    const badgeCls =
+                      planKey === 'starter'
+                        ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white'
+                        : planKey === 'pro'
+                        ? 'bg-gradient-to-r from-rose-600 via-primary-600 to-amber-500 text-white ring-2 ring-amber-300/80 shadow-lg'
+                        : planKey === 'business'
+                        ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
+                        : 'bg-gradient-to-r from-amber-500 to-orange-600 text-white';
+                    return (
+                      <div className={`absolute -top-3.5 left-1/2 -translate-x-1/2 text-[11px] font-black uppercase tracking-wider px-3.5 py-1 rounded-full shadow-md flex items-center gap-1 whitespace-nowrap ${badgeCls}`}>
+                        <Sparkles className="w-3 h-3 text-amber-200" />
+                        {p.badge}
+                      </div>
+                    );
+                  })()}
 
                   <div className="space-y-4">
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -350,13 +613,18 @@ export default function OwnerSubscriptionPage() {
                           </div>
                         </div>
 
-                        <div className="pt-1 border-t border-amber-200 dark:border-amber-800/60 flex items-baseline justify-between">
-                          <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                            {billingCycle === 'annual' ? 'Total Annual:' : 'Total Monthly:'}
-                          </span>
-                          <span className="text-lg font-black text-slate-900 dark:text-white">
-                            ₹{customCalcTotal.toLocaleString('en-IN')}
-                          </span>
+                        <div className="pt-1 border-t border-amber-200 dark:border-amber-800/60 space-y-0.5">
+                          <div className="flex items-baseline justify-between">
+                            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                              {billingCycle === 'annual' ? 'Total Annual:' : 'Total Monthly:'}
+                            </span>
+                            <span className="text-lg font-black text-slate-900 dark:text-white">
+                              ₹{customCalcTotal.toLocaleString('en-IN')}
+                            </span>
+                          </div>
+                          <p className="text-[10px] font-semibold text-amber-800 dark:text-amber-300 text-right">
+                            + 18% GST Extra (Total: ₹{Math.round(customCalcTotal * 1.18).toLocaleString('en-IN')})
+                          </p>
                         </div>
                       </div>
                     ) : isStarter ? (
@@ -387,6 +655,9 @@ export default function OwnerSubscriptionPage() {
                             </span>
                           </div>
                         )}
+                        <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1">
+                          + 18% GST Extra (Total: ₹{Math.round(currentPrice * 1.18).toLocaleString('en-IN')} incl. GST)
+                        </p>
                       </div>
                     )}
 
@@ -411,13 +682,13 @@ export default function OwnerSubscriptionPage() {
                       <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
                         <span className="text-slate-500">Online bookings</span>
                         <span className="font-bold text-slate-800 dark:text-slate-200">
-                          {p.limits?.monthlyOnlineBookings >= 99999 ? 'Unlimited' : `${p.limits?.monthlyOnlineBookings || 3} / month`}
+                          {p.limits?.monthlyOnlineBookings == null || p.limits?.monthlyOnlineBookings >= 99999 ? 'Unlimited' : `${p.limits.monthlyOnlineBookings} / month`}
                         </span>
                       </div>
                       <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
                         <span className="text-slate-500">Offline bookings</span>
                         <span className="font-bold text-slate-800 dark:text-slate-200">
-                          {p.limits?.monthlyOfflineBookings >= 99999 ? 'Unlimited' : `${p.limits?.monthlyOfflineBookings || 3} / month`}
+                          {p.limits?.monthlyOfflineBookings == null || p.limits?.monthlyOfflineBookings >= 99999 ? 'Unlimited' : `${p.limits.monthlyOfflineBookings} / month`}
                         </span>
                       </div>
                       <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
@@ -446,12 +717,27 @@ export default function OwnerSubscriptionPage() {
 
                   {/* Action Button */}
                   <div className="pt-6">
-                    {isCurrent ? (
+                    {isCurrent && !isStarter && !subStatus?.subscription?.autoRenew && autoPayEnabled ? (
+                      <button
+                        onClick={() => handleUpgrade(planKey)}
+                        disabled={upgrading === planKey}
+                        className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
+                      >
+                        {upgrading === planKey ? (
+                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <>
+                            Enable AutoPay on Current Plan
+                            <ArrowRight className="w-4 h-4" />
+                          </>
+                        )}
+                      </button>
+                    ) : isCurrent ? (
                       <button
                         disabled
-                        className="w-full py-3 bg-slate-100 dark:bg-slate-800 text-slate-400 font-bold text-xs rounded-xl cursor-default"
+                        className="w-full py-3 bg-slate-100 dark:bg-slate-800 text-slate-500 font-bold text-xs rounded-xl cursor-default"
                       >
-                        ✓ Currently Active
+                        {subStatus?.subscription?.autoRenew && !isStarter ? '✓ Active (AutoPay On)' : '✓ Currently Active'}
                       </button>
                     ) : isStarter ? (
                       <button
@@ -476,7 +762,7 @@ export default function OwnerSubscriptionPage() {
                           <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                         ) : (
                           <>
-                            Upgrade to {p.name}
+                            {autoPayEnabled ? `Subscribe with AutoPay` : `Pay One-Time • ${p.name}`}
                             <ArrowRight className="w-4 h-4" />
                           </>
                         )}
@@ -486,6 +772,153 @@ export default function OwnerSubscriptionPage() {
                 </div>
               );
             })
+          )}
+        </div>
+
+        {/* Subscription & Payment History + Invoice Downloads */}
+        <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-primary-50 dark:bg-primary-950/40 text-primary-600">
+                <Receipt className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  Subscription &amp; Payment History
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Apne saare past aur current plans ki payment details aur GST invoice PDF download karein.
+                </p>
+              </div>
+            </div>
+
+            {history.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCsv(
+                    'my-subscription-history',
+                    ['Sr. No.', 'Subscription ID', 'Plan', 'Cycle', 'Source', 'Base Amount', 'GST', 'Total', 'Payment Status', 'Start Date', 'Expiry Date', 'Status'],
+                    history.map((h, i) => [
+                      i + 1,
+                      h.subscriptionId || h._id,
+                      h.planName || h.plan,
+                      h.billingCycle || 'monthly',
+                      h.source || 'razorpay',
+                      h.amount || 0,
+                      h.taxAmount || 0,
+                      h.totalAmount ?? h.amount ?? 0,
+                      h.paymentStatus || 'free',
+                      h.startDate ? new Date(h.startDate).toLocaleDateString('en-IN') : '',
+                      h.expiryDate ? new Date(h.expiryDate).toLocaleDateString('en-IN') : 'Lifetime',
+                      h.status || ''
+                    ])
+                  )
+                }
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 self-start sm:self-auto"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export History CSV
+              </button>
+            )}
+          </div>
+
+          {history.length === 0 ? (
+            <div className="py-10 text-center rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-200 dark:border-slate-700 text-xs text-slate-500">
+              Abhi tak koi paid ya admin-assigned subscription history nahi hai. Current plan: <strong>{activePlanName}</strong>.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-500 uppercase font-bold border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="px-4 py-3">Sr. No.</th>
+                    <th className="px-4 py-3">Invoice / Sub ID</th>
+                    <th className="px-4 py-3">Plan</th>
+                    <th className="px-4 py-3">Payment / Source</th>
+                    <th className="px-4 py-3 text-right">Amount (Incl. GST)</th>
+                    <th className="px-4 py-3">Validity</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Invoice</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {history.map((item, idx) => (
+                    <tr key={item._id || idx} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="px-4 py-3 font-semibold text-slate-500">{idx + 1}</td>
+                      <td className="px-4 py-3">
+                        <code className="font-mono text-[11px] font-bold text-primary-600 bg-primary-50 px-2 py-0.5 rounded">
+                          {item.subscriptionId || String(item._id).slice(-8).toUpperCase()}
+                        </code>
+                      </td>
+                      <td className="px-4 py-3">
+                        <p className="font-bold text-slate-900 dark:text-white">{item.planName || item.plan}</p>
+                        <p className="text-[10px] text-slate-400 capitalize">
+                          {item.billingCycle || 'monthly'}
+                          {item.customVenuesCount ? ` • ${item.customVenuesCount} Venues` : ''}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            item.paymentStatus === 'paid' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'
+                          }`}>
+                            {item.paymentStatus || 'free'}
+                          </span>
+                          {(item.autoRenew || item.razorpaySubscriptionId) && (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-100 text-indigo-700">
+                              AutoPay
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-slate-400 mt-0.5">
+                          {item.source === 'admin'
+                            ? `Admin Assigned${item.adminNote ? ` (${item.adminNote})` : ''}`
+                            : item.paymentDetails?.razorpay_payment_id
+                            ? `RZP: ${item.paymentDetails.razorpay_payment_id}`
+                            : 'Standard'}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <p className="font-black text-slate-900 dark:text-white">
+                          ₹{Number(item.totalAmount ?? item.amount ?? 0).toLocaleString('en-IN')}
+                        </p>
+                        {Number(item.taxAmount || 0) > 0 && (
+                          <p className="text-[10px] text-slate-400">
+                            Base ₹{Number(item.amount || 0).toLocaleString('en-IN')} + GST ₹{Number(item.taxAmount).toLocaleString('en-IN')}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        <p>{new Date(item.startDate || item.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
+                        <p className="text-[10px] text-slate-400">
+                          to {item.expiryDate ? new Date(item.expiryDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Lifetime'}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          item.status === 'active'
+                            ? 'bg-green-100 text-green-700 dark:bg-green-950/60 dark:text-green-300'
+                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                        }`}>
+                          {item.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => downloadSubscriptionInvoice(item, user)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-primary-600 text-white font-bold text-[11px] transition-colors"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Invoice
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
 

@@ -21,7 +21,13 @@ const nextConfig = {
   poweredByHeader: false,
   images: {
     domains: [...new Set(imageDomains)],
+    remotePatterns: [
+      { protocol: 'https', hostname: '**' },
+      { protocol: 'http', hostname: '**' },
+    ],
     formats: ['image/avif', 'image/webp'],
+    deviceSizes: [360, 480, 640, 828, 1080, 1200],
+    imageSizes: [64, 96, 128, 256, 384],
     minimumCacheTTL: 86400,
   },
   env: {
@@ -40,7 +46,7 @@ const nextConfig = {
       },
     ];
   },
-  ...(process.env.ENABLE_LOCAL_API_PROXY === 'true'
+  ...(String(process.env.ENABLE_LOCAL_API_PROXY || '').trim() === 'true'
     ? {
         async rewrites() {
           return {

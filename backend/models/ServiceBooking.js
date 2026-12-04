@@ -89,7 +89,16 @@ const serviceBookingSchema = new mongoose.Schema({
     refundedAt: Date,
     refundReason: String
   },
-  // Payout Settlement tracking
+  // Wallet & Payout Settlement tracking
+  walletStatus: {
+    type: String,
+    enum: ['pending', 'credited', 'withdrawn'],
+    default: 'pending',
+    index: true
+  },
+  walletCreditedAt: {
+    type: Date
+  },
   settlementStatus: {
     type: String,
     enum: ['unsettled', 'settled', 'failed'],

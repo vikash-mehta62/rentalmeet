@@ -5,6 +5,7 @@ import { useAuthStore } from '@/lib/store';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import toast from 'react-hot-toast';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import {
   Search, User, Building2, CheckCircle, XCircle, Clock,
   Package, Eye, X, ChevronDown, AlertCircle, Loader2
@@ -32,6 +33,8 @@ export default function AdminVendors() {
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [selected, setSelected] = useState(null); // vendor detail modal
   const [services, setServices] = useState([]);
   const [rejectModal, setRejectModal] = useState({ open: false, type: '', id: '', reason: '' });
@@ -163,6 +166,41 @@ export default function AdminVendors() {
             <option value="approved">Approved</option>
             <option value="rejected">Rejected</option>
           </select>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-gray-500">From</span>
+            <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            <span className="text-xs text-gray-500">To</span>
+            <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            {(startDate || endDate) && (
+              <button type="button" onClick={() => { setStartDate(''); setEndDate(''); }}
+                className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
+                Clear
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => downloadCsv(
+              'admin-vendors',
+              ['Sr. No.', 'Name', 'Email', 'Company', 'Category', 'Services', 'Pending', 'Profile Status', 'Joined'],
+              filtered.filter(v => matchesDateRange(v.createdAt, startDate, endDate)).map((v, i) => [
+                i + 1,
+                v.name || '',
+                v.email || '',
+                v.companyName || '',
+                v.vendorCategory || '',
+                v.serviceCount || 0,
+                v.pendingCount || 0,
+                v.profile?.status || 'incomplete',
+                v.createdAt ? new Date(v.createdAt).toLocaleDateString('en-IN') : '',
+              ])
+            )}
+            className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-semibold whitespace-nowrap"
+          >
+            Export CSV
+          </button>
         </div>
 
         {/* Table */}
@@ -170,7 +208,7 @@ export default function AdminVendors() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-100">
               <tr>
-                <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">#</th>
+                <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Sr. No.</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Vendor</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Category</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Services</th>
@@ -183,11 +221,11 @@ export default function AdminVendors() {
                 <tr><td colSpan={6} className="text-center py-12 text-gray-400">Loading...</td></tr>
               ) : filtered.length === 0 ? (
                 <tr><td colSpan={6} className="text-center py-12 text-gray-400">No vendors found</td></tr>
-              ) : filtered.map((v, i) => {
+              ) : filtered.filter(v => matchesDateRange(v.createdAt, startDate, endDate)).map((v, i) => {
                 const ps = PROFILE_STATUS[v.profile?.status || 'incomplete'];
                 return (
                   <tr key={v._id} className="hover:bg-gray-50 transition-colors">
-                    <td className="px-4 py-3 text-gray-400 text-xs">{i + 1}</td>
+                    <td className="px-4 py-3 text-gray-500 font-semibold text-xs">{(currentPage - 1) * LIMIT + i + 1}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <div className="w-8 h-8 rounded-full bg-primary-100 flex items-center justify-center text-primary-700 font-bold text-xs flex-shrink-0">

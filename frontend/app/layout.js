@@ -4,6 +4,8 @@ import { Toaster } from 'react-hot-toast'
 import ThemeInitializer from '@/components/ThemeInitializer'
 import ChatbotWidget from '@/components/ChatbotWidget'
 import AnalyticsTracker from '@/components/AnalyticsTracker'
+import GlobalImageLightbox from '@/components/common/GlobalImageLightbox'
+import GlobalShareSheet from '@/components/common/GlobalShareSheet'
 import Script from 'next/script'
 import { Suspense } from 'react'
 
@@ -100,6 +102,8 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           <AnalyticsTracker />
         </Suspense>
         {children}
+        <GlobalImageLightbox />
+        <GlobalShareSheet />
         <ChatbotWidget />
         <Toaster position="top-right" />
       </body>

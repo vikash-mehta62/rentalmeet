@@ -12,7 +12,7 @@ import {
 import Image from 'next/image';
 import QuotationView from './QuotationView';
 import { trackCustomEvent } from '@/lib/analytics';
-import { calculatePlatformFee, formatPlatformFeeLabel, getVenuePricingMeta, isWeekendDate, numberOr, roundMoney, getMinAdvanceBookingDate, isOnlineBookingOpen, formatTime12Hour, getVenueDurationBasePrice } from '@/lib/venuePricing';
+import { calculatePlatformFee, formatPlatformFeeLabel, getVenuePricingMeta, isWeekendDate, numberOr, roundMoney, getMinAdvanceBookingDate, isOnlineBookingOpen, formatTime12Hour, getVenueDurationBasePrice, getVenueMultiDayBasePrice, getMaxSelectableEndDate, getBookingDateList } from '@/lib/venuePricing';
 
 function getCapacityLimit(capacity) {
   const text = String(capacity || '').trim();
@@ -176,6 +176,7 @@ export default function BookingForm({
     bookingType: initialEnquiryData?.bookingDetails?.bookingType || mapDurationToBookingType(getDefaultDuration()),
     duration: initialEnquiryData?.bookingDetails?.duration || getDefaultDuration(),
     bookingDate: formatDateForInput(initialData?.date || initialEnquiryData?.bookingDetails?.bookingDate || initialEnquiryData?.bookingDetails?.date) || '',
+    endDate: formatDateForInput(initialData?.endDate || initialEnquiryData?.bookingDetails?.endDate) || '',
     startTime: initialData?.startTime || initialEnquiryData?.bookingDetails?.startTime || '',
     endTime: calculateEndTime(initialData?.startTime || initialEnquiryData?.bookingDetails?.startTime, initialEnquiryData?.bookingDetails?.duration || getDefaultDuration()) || initialData?.endTime || initialEnquiryData?.bookingDetails?.endTime || '',
     isWeekend: isWeekendDate(initialData?.date || initialEnquiryData?.bookingDetails?.bookingDate || initialEnquiryData?.bookingDetails?.date),
@@ -205,6 +206,7 @@ export default function BookingForm({
         bookingType: bd.bookingType || mapDurationToBookingType(duration),
         duration: String(duration),
         bookingDate: formatDateForInput(rawDate) || prev.bookingDate,
+        endDate: formatDateForInput(bd.endDate) || prev.endDate || '',
         startTime: startTime || prev.startTime,
         endTime: calculateEndTime(startTime, duration) || bd.endTime || prev.endTime,
         isWeekend: isWeekendDate(rawDate),
@@ -221,6 +223,7 @@ export default function BookingForm({
       setFormData(prev => ({
         ...prev,
         bookingDate: formatDateForInput(initialData.date) || prev.bookingDate,
+        endDate: formatDateForInput(initialData.endDate) || prev.endDate || '',
         startTime: initialData.startTime || prev.startTime,
         duration: initialData.duration || prev.duration,
         guestCount: initialData.guestCount || prev.guestCount,
@@ -262,6 +265,14 @@ export default function BookingForm({
 
   // Calculate base price
   const calculateBasePrice = (type, isWeekendDay, duration = formData.duration) => {
+    const isFullDay = (type === 'fullday' || String(duration) === '8' || String(duration) === '12') && formData.pricingModel !== 'Per Pax';
+    if (isFullDay && formData.bookingDate && formData.endDate) {
+      return getVenueMultiDayBasePrice(venue, duration, formData.bookingDate, formData.endDate, {
+        pricingModel: formData.pricingModel,
+        perPaxPackage: formData.perPaxPackage,
+        guestCount: formData.guestCount
+      });
+    }
     return getVenueDurationBasePrice(venue, duration, formData.bookingDate, {
       pricingModel: formData.pricingModel,
       perPaxPackage: formData.perPaxPackage,
@@ -271,15 +282,16 @@ export default function BookingForm({
 
   // Calculate parking charges
   const calculateParkingCharges = () => {
-    if (!venue?.parkingDetails) return 0;
+    const pd = venue?.location?.parkingDetails;
+    if (!pd || pd.type === 'None') return 0;
     let charges = 0;
     const cars = Number(formData.parkingCars || 0);
     const twoWheelers = Number(formData.parkingTwoWheelers || 0);
-    if (cars > 0 && (venue.parkingDetails.cars?.isChargeable || venue.parkingDetails.type === 'Paid')) {
-      charges += cars * (venue.parkingDetails.cars?.chargePerVehicle || 0);
+    if (cars > 0 && (pd.type === 'Paid' || Number(pd.carCharges || 0) > 0)) {
+      charges += cars * Number(pd.carCharges || 0);
     }
-    if (twoWheelers > 0 && (venue.parkingDetails.twoWheelers?.isChargeable || venue.parkingDetails.type === 'Paid')) {
-      charges += twoWheelers * (venue.parkingDetails.twoWheelers?.chargePerVehicle || 0);
+    if (twoWheelers > 0 && (pd.type === 'Paid' || Number(pd.twoWheelerCharges || 0) > 0)) {
+      charges += twoWheelers * Number(pd.twoWheelerCharges || 0);
     }
     return charges;
   };
@@ -452,7 +464,7 @@ export default function BookingForm({
         total: appliedCoupon ? Math.max(0, total - appliedCoupon.discountAmount) : total
       });
     }
-  }, [formData.bookingType, formData.duration, formData.isWeekend, formData.bookingDate, formData.pricingModel, formData.perPaxPackage, formData.guestCount, formData.parkingCars, formData.parkingTwoWheelers, selectedAmenities, quantities, platformSettings, venue, appliedCoupon]);
+  }, [formData.bookingType, formData.duration, formData.isWeekend, formData.bookingDate, formData.endDate, formData.pricingModel, formData.perPaxPackage, formData.guestCount, formData.parkingCars, formData.parkingTwoWheelers, selectedAmenities, quantities, platformSettings, venue, appliedCoupon]);
 
   const checkIfWeekend = (dateString) => {
     return isWeekendDate(dateString);
@@ -480,12 +492,23 @@ export default function BookingForm({
   const handleDateChange = (e) => {
     const selectedDate = e.target.value;
     const isWeekendDay = checkIfWeekend(selectedDate);
-    
-    setFormData(prev => ({
-      ...prev,
-      bookingDate: selectedDate,
-      isWeekend: isWeekendDay
-    }));
+    const { maxDate } = getMaxSelectableEndDate(selectedDate, bookedDates, venue?.availability?.availableDays || []);
+    const maxIso = maxDate ? formatDateForInput(maxDate) : '';
+    setFormData(prev => {
+      let nextEnd = prev.endDate;
+      if (prev.bookingType === 'fullday' && prev.pricingModel !== 'Per Pax') {
+        if (!nextEnd || nextEnd < selectedDate) nextEnd = selectedDate;
+        else if (maxIso && nextEnd > maxIso) nextEnd = maxIso;
+      } else {
+        nextEnd = '';
+      }
+      return {
+        ...prev,
+        bookingDate: selectedDate,
+        endDate: nextEnd,
+        isWeekend: isWeekendDay
+      };
+    });
   };
 
   const handleDurationChange = (hours) => {
@@ -495,7 +518,8 @@ export default function BookingForm({
       ...prev, 
       duration: hours,
       bookingType: bookingType,
-      endTime: endTime
+      endTime: endTime,
+      endDate: bookingType === 'fullday' ? (prev.endDate || prev.bookingDate) : ''
     }));
   };
 
@@ -568,7 +592,10 @@ export default function BookingForm({
         },
         body: JSON.stringify({
           amount: amount,
-          bookingType: 'venue'
+          bookingType: 'venue',
+          targetTitle: venue?.businessName || 'Venue Booking',
+          targetId: venue?._id || '',
+          bookingPayload: bookingData
         })
       });
 
@@ -641,10 +668,38 @@ export default function BookingForm({
         },
         theme: {
           color: '#F59F0A'
+        },
+        modal: {
+          ondismiss: () => {
+            fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({
+                attemptId: orderData.attemptId,
+                razorpayOrderId: orderData.order?.id,
+                status: 'cancelled',
+                failureReason: 'User closed Razorpay checkout'
+              })
+            }).catch(() => {});
+            trackCustomEvent('payment_failed', { venueId: venue._id, amount, reason: 'cancelled' }, 'conversion');
+          }
         }
       };
 
       const paymentObject = new window.Razorpay(options);
+      paymentObject.on('payment.failed', (resp) => {
+        fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            attemptId: orderData.attemptId,
+            razorpayOrderId: orderData.order?.id,
+            status: 'failed',
+            failureReason: resp?.error?.description || 'Payment failed'
+          })
+        }).catch(() => {});
+        trackCustomEvent('payment_failed', { venueId: venue._id, amount, reason: resp?.error?.description || 'failed' }, 'conversion');
+      });
       paymentObject.open();
     } catch (error) {
       console.error('Payment error:', error);
@@ -743,9 +798,15 @@ export default function BookingForm({
         }
       };
 
+      const isMultiDayFullDay = formData.bookingType === 'fullday' && formData.pricingModel !== 'Per Pax';
+      const resolvedEndDate = isMultiDayFullDay && formData.endDate ? formData.endDate : formData.bookingDate;
+      const daysCount = isMultiDayFullDay ? Math.max(1, getBookingDateList(formData.bookingDate, resolvedEndDate).length) : 1;
+
       const bookingData = {
         venue: venue._id,
         bookingDate: formData.bookingDate,
+        endDate: resolvedEndDate,
+        daysCount,
         startTime: formData.startTime,
         endTime: formData.endTime,
         bookingType: formData.pricingModel === 'Per Pax' ? 'perpax' : formData.bookingType,
@@ -797,6 +858,8 @@ export default function BookingForm({
         bookingDetails: {
           date: formData.bookingDate,
           bookingDate: formData.bookingDate,
+          endDate: resolvedEndDate,
+          daysCount,
           startTime: formData.startTime,
           endTime: formData.endTime,
           duration: formData.duration,
@@ -843,15 +906,17 @@ export default function BookingForm({
       const bookedDatesRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/bookings/booked-dates/${venue.sku}`);
       const bookedDatesData = await bookedDatesRes.json();
       if (bookedDatesData.success && bookedDatesData.dates) {
-        const target = new Date(formData.bookingDate);
+        const rangeDates = getBookingDateList(formData.bookingDate, resolvedEndDate);
         const isBooked = bookedDatesData.dates.some(d => {
           const date = new Date(d);
-          return date.getFullYear() === target.getFullYear() &&
-                 date.getMonth() === target.getMonth() &&
-                 date.getDate() === target.getDate();
+          return rangeDates.some(rd =>
+            date.getFullYear() === rd.getFullYear() &&
+            date.getMonth() === rd.getMonth() &&
+            date.getDate() === rd.getDate()
+          );
         });
         if (isBooked) {
-          toast.error('This venue was just booked by someone else! Please select another date.');
+          toast.error('This venue is already booked on one or more of the selected dates! Please pick another range.');
           setSubmitting(false);
           return;
         }
@@ -1161,130 +1226,191 @@ export default function BookingForm({
             </div>
           )}
 
-          {/* Date & Time */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-semibold text-dark-700 dark:text-slate-200 mb-2">Select Date *</label>
-              <DatePicker
-                selected={parseDateInput(formData.bookingDate)}
-                onChange={(date) => {
-                  if (!date) return;
-                  const iso = formatDateForInput(date);
-                  handleDateChange({ target: { value: iso } });
-                }}
-                minDate={getMinAdvanceBookingDate(venue?.availability?.advanceBookingRule)}
-                filterDate={(date) => {
-                  const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-                  const dayName = dayNames[date.getDay()];
-                  const availableDays = venue?.availability?.availableDays || [];
-                  if (availableDays.length > 0 && !availableDays.includes(dayName)) return false;
-                  return !bookedDates.some(bd =>
-                    bd.getFullYear() === date.getFullYear() &&
-                    bd.getMonth() === date.getMonth() &&
-                    bd.getDate() === date.getDate()
-                  );
-                }}
-                dateFormat="dd/MM/yyyy"
-                placeholderText="Pick a date"
-                className="w-full px-4 py-3 text-sm border border-gray-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                required
-              />
-              {formData.isWeekend && (
-                <p className="text-xs text-orange-600 mt-1.5 font-medium">⚠ Weekend rates apply</p>
-              )}
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-dark-700 dark:text-slate-200 mb-2">Start Time *</label>
-              <select 
-                name="startTime" 
-                value={formData.startTime} 
-                onChange={handleChange} 
-                className="w-full px-4 py-3 text-sm border border-gray-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100" 
-                required
-              >
-                <option value="">Select start time</option>
-                {(() => {
-                  const opening = venue.availability?.openingTime || '09:00';
-                  const closing = venue.availability?.closingTime || '22:00';
-                  const [openH, openM] = opening.split(':').map(Number);
-                  const [closeH, closeM] = closing.split(':').map(Number);
-                  const openMins = openH * 60 + openM;
-                  const closeMins = closeH * 60 + closeM;
-                  const slots = [];
-                  for (let m = openMins; m < closeMins; m += 30) {
-                    const h = Math.floor(m / 60);
-                    const min = m % 60;
-                    const val = `${String(h).padStart(2,'0')}:${String(min).padStart(2,'0')}`;
-                    const period = h < 12 ? 'AM' : 'PM';
-                    const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
-                    const label = `${String(h12).padStart(2,'0')}:${String(min).padStart(2,'0')} ${period}`;
-                    slots.push(<option key={val} value={val}>{label}</option>);
-                  }
-                  return slots;
-                })()}
-              </select>
-            </div>
-          </div>
+          {/* Date & Time (Start & End Date for Full Day) */}
+          {(() => {
+            const isFullDayMulti = formData.bookingType === 'fullday' && formData.pricingModel !== 'Per Pax';
+            const parsedStart = parseDateInput(formData.bookingDate);
+            const { maxDate: maxEndDate, conflictDate } = isFullDayMulti && parsedStart
+              ? getMaxSelectableEndDate(parsedStart, bookedDates, venue?.availability?.availableDays || [])
+              : { maxDate: null, conflictDate: null };
+            const selectedDaysCount = isFullDayMulti && parsedStart
+              ? getBookingDateList(parsedStart, parseDateInput(formData.endDate) || parsedStart).length
+              : 1;
+
+            return (
+              <div className="space-y-3">
+                <div className={`grid grid-cols-1 ${isFullDayMulti ? 'md:grid-cols-3' : 'md:grid-cols-2'} gap-4`}>
+                  <div>
+                    <label className="block text-sm font-semibold text-dark-700 dark:text-slate-200 mb-2">
+                      {isFullDayMulti ? 'Start Date *' : 'Select Date *'}
+                    </label>
+                    <DatePicker
+                      selected={parsedStart}
+                      onChange={(date) => {
+                        if (!date) return;
+                        const iso = formatDateForInput(date);
+                        handleDateChange({ target: { value: iso } });
+                      }}
+                      minDate={getMinAdvanceBookingDate(venue?.availability?.advanceBookingRule)}
+                      filterDate={(date) => {
+                        const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+                        const dayName = dayNames[date.getDay()];
+                        const availableDays = venue?.availability?.availableDays || [];
+                        if (availableDays.length > 0 && !availableDays.includes(dayName)) return false;
+                        return !bookedDates.some(bd =>
+                          bd.getFullYear() === date.getFullYear() &&
+                          bd.getMonth() === date.getMonth() &&
+                          bd.getDate() === date.getDate()
+                        );
+                      }}
+                      dateFormat="dd/MM/yyyy"
+                      placeholderText="Pick a date"
+                      className="w-full px-4 py-3 text-sm border border-gray-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                      required
+                    />
+                    {formData.isWeekend && (
+                      <p className="text-xs text-orange-600 mt-1.5 font-medium">⚠ Weekend rates apply</p>
+                    )}
+                  </div>
+
+                  {isFullDayMulti && (
+                    <div>
+                      <label className="block text-sm font-semibold text-dark-700 dark:text-slate-200 mb-2">
+                        End Date * {selectedDaysCount > 1 && <span className="text-primary-600">({selectedDaysCount} days)</span>}
+                      </label>
+                      <DatePicker
+                        selected={parseDateInput(formData.endDate) || parsedStart}
+                        onChange={(date) => {
+                          if (!date) return;
+                          setFormData(prev => ({ ...prev, endDate: formatDateForInput(date) }));
+                        }}
+                        minDate={parsedStart || getMinAdvanceBookingDate(venue?.availability?.advanceBookingRule)}
+                        maxDate={maxEndDate || undefined}
+                        disabled={!parsedStart}
+                        filterDate={(date) => {
+                          const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+                          const dayName = dayNames[date.getDay()];
+                          const availableDays = venue?.availability?.availableDays || [];
+                          if (availableDays.length > 0 && !availableDays.includes(dayName)) return false;
+                          if (maxEndDate && date > maxEndDate) return false;
+                          return !bookedDates.some(bd =>
+                            bd.getFullYear() === date.getFullYear() &&
+                            bd.getMonth() === date.getMonth() &&
+                            bd.getDate() === date.getDate()
+                          );
+                        }}
+                        dateFormat="dd/MM/yyyy"
+                        placeholderText={parsedStart ? 'Pick end date' : 'Select start date first'}
+                        className="w-full px-4 py-3 text-sm border border-gray-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 disabled:opacity-50"
+                        required
+                      />
+                      {conflictDate && maxEndDate && (
+                        <p className="text-xs text-amber-600 mt-1.5 font-medium">
+                          Booked on {conflictDate.toLocaleDateString('en-IN')} — max end date capped at {maxEndDate.toLocaleDateString('en-IN')}.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-sm font-semibold text-dark-700 dark:text-slate-200 mb-2">Start Time *</label>
+                    <select 
+                      name="startTime" 
+                      value={formData.startTime} 
+                      onChange={handleChange} 
+                      className="w-full px-4 py-3 text-sm border border-gray-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100" 
+                      required
+                    >
+                      <option value="">Select start time</option>
+                      {(() => {
+                        const opening = venue.availability?.openingTime || '09:00';
+                        const closing = venue.availability?.closingTime || '22:00';
+                        const [openH, openM] = opening.split(':').map(Number);
+                        const [closeH, closeM] = closing.split(':').map(Number);
+                        const openMins = openH * 60 + openM;
+                        const closeMins = closeH * 60 + closeM;
+                        const slots = [];
+                        for (let m = openMins; m < closeMins; m += 30) {
+                          const h = Math.floor(m / 60);
+                          const min = m % 60;
+                          const val = `${String(h).padStart(2,'0')}:${String(min).padStart(2,'0')}`;
+                          const period = h < 12 ? 'AM' : 'PM';
+                          const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
+                          const label = `${String(h12).padStart(2,'0')}:${String(min).padStart(2,'0')} ${period}`;
+                          slots.push(<option key={val} value={val}>{label}</option>);
+                        }
+                        return slots;
+                      })()}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Parking Requirements (if venue offers parking) */}
-          {venue.parkingDetails && venue.parkingDetails.type !== 'None' && (
-            <div className="bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <Car className="w-5 h-5 text-primary-500" />
-                  <h4 className="font-semibold text-sm text-dark-800 dark:text-slate-100">
-                    Vehicle Parking ({venue.parkingDetails.type})
-                  </h4>
+          {venue.location?.parkingDetails && venue.location.parkingDetails.type && venue.location.parkingDetails.type !== 'None' && (() => {
+            const pd = venue.location.parkingDetails;
+            const isPaid = pd.type === 'Paid';
+            return (
+              <div className="bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <Car className="w-5 h-5 text-primary-500" />
+                    <h4 className="font-semibold text-sm text-dark-800 dark:text-slate-100">
+                      Vehicle Parking ({pd.type})
+                    </h4>
+                  </div>
+                  {isPaid ? (
+                    <span className="text-xs bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 px-2.5 py-0.5 rounded-full font-medium">Chargeable Parking</span>
+                  ) : (
+                    <span className="text-xs bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300 px-2.5 py-0.5 rounded-full font-medium">{pd.type} Parking</span>
+                  )}
                 </div>
-                {venue.parkingDetails.type === 'Paid' ? (
-                  <span className="text-xs bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 px-2.5 py-0.5 rounded-full font-medium">Chargeable Parking</span>
-                ) : (
-                  <span className="text-xs bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300 px-2.5 py-0.5 rounded-full font-medium">{venue.parkingDetails.type} Parking</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Cars {isPaid || Number(pd.carCharges || 0) > 0 ? `(₹${pd.carCharges || 0} / vehicle)` : '(Free)'}
+                      {pd.carsCapacity > 0 && <span className="text-slate-400 ml-1">Capacity: {pd.carsCapacity}</span>}
+                    </label>
+                    <input
+                      type="number"
+                      name="parkingCars"
+                      min="0"
+                      max={pd.carsCapacity || undefined}
+                      value={formData.parkingCars || 0}
+                      onChange={handleChange}
+                      className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                      placeholder="Number of cars"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Two-Wheelers {isPaid || Number(pd.twoWheelerCharges || 0) > 0 ? `(₹${pd.twoWheelerCharges || 0} / vehicle)` : '(Free)'}
+                      {pd.twoWheelerCapacity > 0 && <span className="text-slate-400 ml-1">Capacity: {pd.twoWheelerCapacity}</span>}
+                    </label>
+                    <input
+                      type="number"
+                      name="parkingTwoWheelers"
+                      min="0"
+                      max={pd.twoWheelerCapacity || undefined}
+                      value={formData.parkingTwoWheelers || 0}
+                      onChange={handleChange}
+                      className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                      placeholder="Number of two-wheelers"
+                    />
+                  </div>
+                </div>
+
+                {isPaid && (
+                  <div className="mt-3 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                    <span>ℹ️</span>
+                    <span><strong>Parking charges are payable directly at the venue:</strong> Parking fee will be paid on-spot to the venue management during your event and is <u>not charged online</u> in this booking.</span>
+                  </div>
                 )}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Cars {venue.parkingDetails.cars?.isChargeable || venue.parkingDetails.type === 'Paid' ? `(₹${venue.parkingDetails.cars?.chargePerVehicle || 0} / vehicle)` : '(Free)'}
-                    {venue.parkingDetails.cars?.capacity > 0 && <span className="text-slate-400 ml-1">Capacity: {venue.parkingDetails.cars.capacity}</span>}
-                  </label>
-                  <input
-                    type="number"
-                    name="parkingCars"
-                    min="0"
-                    max={venue.parkingDetails.cars?.capacity || undefined}
-                    value={formData.parkingCars || 0}
-                    onChange={handleChange}
-                    className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                    placeholder="Number of cars"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Two-Wheelers {venue.parkingDetails.twoWheelers?.isChargeable || venue.parkingDetails.type === 'Paid' ? `(₹${venue.parkingDetails.twoWheelers?.chargePerVehicle || 0} / vehicle)` : '(Free)'}
-                    {venue.parkingDetails.twoWheelers?.capacity > 0 && <span className="text-slate-400 ml-1">Capacity: {venue.parkingDetails.twoWheelers.capacity}</span>}
-                  </label>
-                  <input
-                    type="number"
-                    name="parkingTwoWheelers"
-                    min="0"
-                    max={venue.parkingDetails.twoWheelers?.capacity || undefined}
-                    value={formData.parkingTwoWheelers || 0}
-                    onChange={handleChange}
-                    className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                    placeholder="Number of two-wheelers"
-                  />
-                </div>
-              </div>
-
-              {venue.parkingDetails.type === 'Paid' && (
-                <div className="mt-3 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
-                  <span>ℹ️</span>
-                  <span><strong>Parking charges are payable directly at the venue:</strong> Parking fee will be paid on-spot to the venue management during your event and is <u>not charged online</u> in this booking.</span>
-                </div>
-              )}
-            </div>
-          )}
+            );
+          })()}
 
           {/* Customer Details */}
           <div className="border-t pt-6 border-gray-200 dark:border-slate-800">

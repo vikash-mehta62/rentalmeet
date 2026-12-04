@@ -15,8 +15,10 @@ import {
   Smartphone,
   Sparkles,
   History,
-  Clock
+  Clock,
+  Lock
 } from 'lucide-react';
+import Link from 'next/link';
 import toast from 'react-hot-toast';
 
 export default function OwnerPushNotificationsPage() {
@@ -25,6 +27,8 @@ export default function OwnerPushNotificationsPage() {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [requiresUpgrade, setRequiresUpgrade] = useState(false);
+  const [currentPlan, setCurrentPlan] = useState('starter');
 
   const [form, setForm] = useState({
     title: '',
@@ -51,7 +55,13 @@ export default function OwnerPushNotificationsPage() {
       const dataHistory = await resHistory.json();
 
       if (dataVenues.success) setVenues(dataVenues.venues || []);
-      if (dataHistory.success) setHistory(dataHistory.history || []);
+      if (dataHistory.requiresUpgrade) {
+        setRequiresUpgrade(true);
+        setCurrentPlan(dataHistory.currentPlan || 'starter');
+      } else if (dataHistory.success) {
+        setRequiresUpgrade(false);
+        setHistory(dataHistory.history || []);
+      }
     } catch (err) {
       console.error('Error loading push notification data:', err);
     } finally {
@@ -109,6 +119,34 @@ export default function OwnerPushNotificationsPage() {
       subtitle="Broadcast announcements, special festival offers, and discounts directly to your customers"
     >
       <div className="space-y-8 pb-12">
+        {!loading && requiresUpgrade ? (
+          <div className="max-w-2xl mx-auto bg-white dark:bg-slate-900 rounded-3xl p-8 border border-amber-200 dark:border-amber-900/40 shadow-sm text-center space-y-5">
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center mx-auto shadow-lg shadow-amber-500/20">
+              <Lock className="w-8 h-8" />
+            </div>
+            <div className="space-y-2">
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-800 uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5" /> Pro Plan Feature
+              </span>
+              <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                Unlock Customer Push Notifications
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-300 max-w-lg mx-auto">
+                Your account is currently on the <strong className="capitalize">{currentPlan} (Free)</strong> plan. Upgrade to the <strong>Pro Plan</strong> or <strong>Business Premium Plan</strong> to broadcast festival offers, last-minute availability, and announcements directly to your customers.
+              </p>
+            </div>
+            <div className="pt-2">
+              <Link
+                href="/owner/subscription"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-primary-600 to-orange-500 hover:from-primary-700 hover:to-orange-600 text-white font-bold text-sm shadow-lg shadow-primary-500/25 transition-all"
+              >
+                <Sparkles className="w-4 h-4" />
+                Upgrade to Pro Plan
+              </Link>
+            </div>
+          </div>
+        ) : (
+        <>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Form: Compose Notification (2 Cols) */}
           <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-7 border border-slate-200 dark:border-slate-800 shadow-sm space-y-5">
@@ -312,6 +350,7 @@ export default function OwnerPushNotificationsPage() {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Sr. No.</th>
                     <th className="py-3 px-4">Title</th>
                     <th className="py-3 px-4">Message</th>
                     <th className="py-3 px-4">Target Audience</th>
@@ -321,8 +360,9 @@ export default function OwnerPushNotificationsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {history.map((h) => (
+                  {history.map((h, idx) => (
                     <tr key={h._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="py-3 px-4 font-semibold text-slate-500">{idx + 1}</td>
                       <td className="py-3 px-4 font-bold text-slate-900 dark:text-white max-w-[200px] truncate">
                         {h.title}
                       </td>
@@ -355,6 +395,8 @@ export default function OwnerPushNotificationsPage() {
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
     </OwnerLayout>
   );

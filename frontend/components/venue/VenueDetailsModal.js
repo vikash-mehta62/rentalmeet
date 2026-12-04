@@ -13,7 +13,7 @@ import {
 import { normalizeCustomGST, normalizeCustomPlatformFee } from '@/lib/venuePricing';
 import { downloadVenuePDF } from '@/utils/generateVenuePDF';
 
-const DEFAULT_CUSTOM_PLATFORM_FEE = { enabled: false, feeType: 'fixed', feeValue: 0, percentage: 0, platformCGSTRate: 9, platformSGSTRate: 9 };
+const DEFAULT_CUSTOM_PLATFORM_FEE = { enabled: false, feeType: 'fixed', feeValue: 0, platformCGSTRate: 9, platformSGSTRate: 9 };
 const DEFAULT_CUSTOM_GST = { enabled: false, rate: 18, cgstRate: 9, sgstRate: 9, hsnCode: '9973' };
 
 const REJECTION_REASONS = [
@@ -674,7 +674,7 @@ export default function VenueDetailsModal({
                   <div className="bg-white p-3 rounded-lg border border-blue-100">
                     <span className="text-gray-500 block mb-1">Parking Type</span>
                     <span className="font-bold text-blue-950 px-2.5 py-0.5 rounded bg-blue-100/70 text-xs">
-                      {venue.parkingDetails?.type || venue.location?.parkingAvailability || venue.location?.parkingType || 'Free'} Parking
+                      {venue.location?.parkingDetails?.type || 'None'} Parking
                     </span>
                   </div>
                   <div className="bg-white p-3 rounded-lg border border-blue-100">
@@ -682,11 +682,11 @@ export default function VenueDetailsModal({
                       <Bike className="w-3.5 h-3.5 text-blue-600" /> 2-Wheeler / Bike
                     </span>
                     <p className="font-bold text-gray-900">
-                      {venue.parkingDetails?.twoWheelers?.capacity || venue.location?.parkingDetails?.twoWheelerCapacity || 0} Capacity
+                      {venue.location?.parkingDetails?.twoWheelerCapacity || 0} Capacity
                     </p>
                     <p className="text-[11px] text-blue-700 font-semibold mt-0.5">
-                      {(venue.parkingDetails?.twoWheelers?.isChargeable || venue.location?.parkingDetails?.twoWheelerCharges > 0)
-                        ? `₹${venue.parkingDetails?.twoWheelers?.chargePerVehicle || venue.location?.parkingDetails?.twoWheelerCharges}/bike`
+                      {(venue.location?.parkingDetails?.type === 'Paid' || Number(venue.location?.parkingDetails?.twoWheelerCharges || 0) > 0)
+                        ? `₹${venue.location?.parkingDetails?.twoWheelerCharges || 0}/bike`
                         : 'Free of charge'}
                     </p>
                   </div>
@@ -695,22 +695,22 @@ export default function VenueDetailsModal({
                       <Car className="w-3.5 h-3.5 text-blue-600" /> 4-Wheeler / Car
                     </span>
                     <p className="font-bold text-gray-900">
-                      {venue.parkingDetails?.cars?.capacity || venue.location?.parkingDetails?.carsCapacity || 0} Capacity
+                      {venue.location?.parkingDetails?.carsCapacity || 0} Capacity
                     </p>
                     <p className="text-[11px] text-blue-700 font-semibold mt-0.5">
-                      {(venue.parkingDetails?.cars?.isChargeable || venue.location?.parkingDetails?.carCharges > 0)
-                        ? `₹${venue.parkingDetails?.cars?.chargePerVehicle || venue.location?.parkingDetails?.carCharges}/car`
+                      {(venue.location?.parkingDetails?.type === 'Paid' || Number(venue.location?.parkingDetails?.carCharges || 0) > 0)
+                        ? `₹${venue.location?.parkingDetails?.carCharges || 0}/car`
                         : 'Free of charge'}
                     </p>
                   </div>
                   <div className="bg-white p-3 rounded-lg border border-blue-100">
                     <span className="text-gray-500 block mb-1">Valet Parking</span>
                     <span className={`font-bold px-2.5 py-0.5 rounded text-xs inline-block ${
-                      (venue.parkingDetails?.valetAvailable || venue.location?.parkingDetails?.valetParking)
+                      venue.servicesAvailable?.includes('Valet Parking')
                         ? 'bg-emerald-100 text-emerald-800'
                         : 'bg-gray-100 text-gray-600'
                     }`}>
-                      {(venue.parkingDetails?.valetAvailable || venue.location?.parkingDetails?.valetParking) ? '✓ Available' : '✗ Not Available'}
+                      {venue.servicesAvailable?.includes('Valet Parking') ? '✓ Available' : '✗ Not Available'}
                     </span>
                   </div>
                 </div>

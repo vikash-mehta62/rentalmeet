@@ -8,6 +8,8 @@ import {
   Phone, Mail, CheckCircle2, XCircle, Eye, Search, Download, Users, ChevronDown, Ban, RefreshCw
 } from 'lucide-react';
 import OwnerLayout from '@/components/owner/OwnerLayout';
+import ListFilterBar from '@/components/common/ListFilterBar';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import InvoiceDownload from '@/components/booking/InvoiceDownload';
 import PaymentHistoryModal from '@/components/admin/PaymentHistoryModal';
 import { VenueAmenitiesDetails, VenueBookingPartyCards, VenueInvoiceBreakdownCards } from '@/components/booking/VenueBookingSummaryCards';
@@ -21,6 +23,15 @@ export default function OwnerBookings() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchInput, setSearchInput] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const st = new URLSearchParams(window.location.search).get('status');
+      if (st) setStatusFilter(st);
+    }
+  }, []);
   const [expandedAmenities, setExpandedAmenities] = useState({});
   const [expandedDetails, setExpandedDetails] = useState({});
   const [isProcessingConfirm, setIsProcessingConfirm] = useState(false);
@@ -84,7 +95,7 @@ export default function OwnerBookings() {
 
   useEffect(() => {
     filterBookings();
-  }, [bookings, statusFilter, searchQuery]);
+  }, [bookings, statusFilter, searchQuery, startDate, endDate]);
 
   const fetchBookings = async (page = 1) => {
     try {
@@ -146,8 +157,11 @@ export default function OwnerBookings() {
   };
 
   const filterBookings = () => {
-    // Server-side filtering — bookings already filtered
-    setFilteredBookings(bookings);
+    if (startDate || endDate) {
+      setFilteredBookings(bookings.filter(b => matchesDateRange(b.bookingDate || b.createdAt, startDate, endDate)));
+    } else {
+      setFilteredBookings(bookings);
+    }
   };
 
   const handleUpdateStatus = async (bookingId, newStatus) => {
@@ -296,6 +310,7 @@ export default function OwnerBookings() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-600">
+                    <th className="px-4 py-3 text-left">Sr. No.</th>
                     <th className="px-4 py-3 text-left">Booking #</th>
                     <th className="px-4 py-3 text-left">Venue</th>
                     <th className="px-4 py-3 text-left">Customer</th>
@@ -309,8 +324,8 @@ export default function OwnerBookings() {
                 </thead>
                 <tbody>
                   {cancellations.length === 0 ? (
-                    <tr><td colSpan={9} className="px-4 py-10 text-center text-gray-400">No cancellations found</td></tr>
-                  ) : cancellations.map(c => {
+                    <tr><td colSpan={10} className="px-4 py-10 text-center text-gray-400">No cancellations found</td></tr>
+                  ) : cancellations.map((c, idx) => {
                     const refund = c.refundDetails;
                     const refundBadge = !refund ? null
                       : refund.refundStatus === 'processed' ? 'bg-green-100 text-green-700'
@@ -318,6 +333,7 @@ export default function OwnerBookings() {
                       : 'bg-yellow-100 text-yellow-700';
                     return (
                       <tr key={c._id} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
+                        <td className="px-4 py-3 font-semibold text-gray-500">{idx + 1}</td>
                         <td className="px-4 py-3 font-mono text-xs text-gray-700">{c.bookingNumber}</td>
                         <td className="px-4 py-3 font-semibold text-gray-800">{c.venue?.businessName || '—'}</td>
                         <td className="px-4 py-3">
@@ -420,19 +436,45 @@ export default function OwnerBookings() {
         </button>
       </div>
 
-      {/* Search Bar */}
-      <div className="bg-white rounded-xl shadow-soft border border-gray-100 p-4 mb-6">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search by booking number, venue name, customer, or city..."
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent outline-none"
-          />
-        </div>
-      </div>
+      {/* Filter, Custom Date & Export Bar */}
+      <ListFilterBar
+        search={searchInput}
+        onSearchChange={setSearchInput}
+        searchPlaceholder="Search by booking number, venue name, customer, or city..."
+        startDate={startDate}
+        endDate={endDate}
+        onStartDateChange={setStartDate}
+        onEndDateChange={setEndDate}
+        onReset={() => {
+          setSearchInput('');
+          setSearchQuery('');
+          setStatusFilter('all');
+          setStartDate('');
+          setEndDate('');
+        }}
+        onExportCsv={() => {
+          downloadCsv(
+            `owner-bookings-${new Date().toISOString().split('T')[0]}.csv`,
+            ['Sr. No.', 'Booking #', 'Venue', 'Customer', 'Phone', 'Start Date', 'End Date', 'Amount (INR)', 'Owner Earnings', 'Status', 'Payment'],
+            filteredBookings.map((b, i) => [
+              (currentPage - 1) * LIMIT + i + 1,
+              b.bookingNumber,
+              b.venue?.businessName || '',
+              b.customer?.name || b.customerDetails?.name || '',
+              b.customer?.phone || b.customerDetails?.phone || '',
+              b.bookingDate ? new Date(b.bookingDate).toLocaleDateString('en-IN') : '',
+              b.endDate ? new Date(b.endDate).toLocaleDateString('en-IN') : (b.bookingDate ? new Date(b.bookingDate).toLocaleDateString('en-IN') : ''),
+              b.amount || 0,
+              b.ownerEarnings || 0,
+              b.status || '',
+              b.paymentStatus || ''
+            ])
+          );
+          toast.success('Bookings exported to CSV');
+        }}
+        totalCount={filteredBookings.length}
+        className="mb-6"
+      />
 
       {/* Bookings List */}
       {filteredBookings.length === 0 ? (
@@ -447,7 +489,7 @@ export default function OwnerBookings() {
         </div>
       ) : (
         <div className="space-y-4">
-          {filteredBookings.map((booking) => (
+          {filteredBookings.map((booking, bIdx) => (
             <div key={booking._id} className="bg-white rounded-xl shadow-soft border border-gray-100 p-4 md:p-6 hover:shadow-md transition-shadow">
               <div className="flex flex-col lg:flex-row gap-4">
                 {/* Venue Image */}
@@ -467,6 +509,7 @@ export default function OwnerBookings() {
 
                 {/* Booking Details */}
                 <div className="flex-1">
+                  <span className="inline-block mb-1.5 text-[11px] font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded">Sr. No. {(currentPage - 1) * LIMIT + bIdx + 1}</span>
                   {/* Header */}
                   <div className="flex items-start justify-between gap-4 mb-4">
                     <div>

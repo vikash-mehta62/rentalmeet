@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import { useAuthStore } from '@/lib/store';
+import { downloadCsv } from '@/lib/csvExport';
 import { generateAmbassadorPDF } from '@/utils/generateAmbassadorPDF';
 import {
   Award,
@@ -579,7 +580,7 @@ export default function AdminAmbassadorsPage() {
                   <table className="w-full text-left text-xs">
                     <thead className="bg-gray-50/90 text-gray-600 font-bold border-b border-gray-200 uppercase tracking-wider text-[10px]">
                       <tr>
-                        <th className="p-4 text-center w-12">S.No.</th>
+                        <th className="p-4 text-center w-12">Sr. No.</th>
                         <th className="p-4">Ambassador Partner</th>
                         <th className="p-4">ID &amp; Level</th>
                         <th className="p-4">Location</th>
@@ -817,7 +818,8 @@ export default function AdminAmbassadorsPage() {
         {/* TAB 2: PAYOUTS LIST */}
         {activeTab === 'payouts' && (
           <div className="space-y-4">
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-2">
               {['', 'pending', 'completed', 'rejected'].map((st) => (
                 <button
                   key={st}
@@ -831,6 +833,25 @@ export default function AdminAmbassadorsPage() {
                   {st === '' ? 'All Payouts' : st}
                 </button>
               ))}
+              </div>
+              <button
+                onClick={() => downloadCsv(
+                  'ambassador-payouts',
+                  ['Sr. No.', 'Payout #', 'Ambassador', 'Amount', 'Method', 'Status', 'Requested Date'],
+                  payouts.map((p, i) => [
+                    i + 1,
+                    p.payoutNumber || p._id.slice(-6).toUpperCase(),
+                    p.ambassador?.name || p.profile?.personalInfo?.fullName || p.userId?.name || '',
+                    p.amount || 0,
+                    p.payoutMethod || 'UPI',
+                    p.status || '',
+                    p.createdAt ? new Date(p.createdAt).toLocaleDateString('en-IN') : '',
+                  ])
+                )}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                Export CSV
+              </button>
             </div>
 
             {loadingPayouts ? (
@@ -848,6 +869,7 @@ export default function AdminAmbassadorsPage() {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-gray-50 text-gray-500 font-semibold border-b border-gray-100">
                     <tr>
+                      <th className="p-4">Sr. No.</th>
                       <th className="p-4">Payout #</th>
                       <th className="p-4">Ambassador</th>
                       <th className="p-4">Amount</th>
@@ -858,8 +880,9 @@ export default function AdminAmbassadorsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {payouts.map((p) => (
+                    {payouts.map((p, idx) => (
                       <tr key={p._id} className="hover:bg-gray-50/60">
+                        <td className="p-4 font-bold text-gray-500">{idx + 1}</td>
                         <td className="p-4 font-mono font-bold text-gray-800">{p.payoutNumber || p._id.slice(-6).toUpperCase()}</td>
                         <td className="p-4">
                           <div className="font-bold text-gray-900">{p.ambassador?.name || p.profile?.personalInfo?.fullName || p.userId?.name || 'Ambassador Partner'}</div>
@@ -982,6 +1005,28 @@ export default function AdminAmbassadorsPage() {
                 ))}
               </div>
 
+              <div className="flex items-center gap-2">
+              <button
+                onClick={() => downloadCsv(
+                  'admin-ambassador-bookings',
+                  ['Sr. No.', 'Booking #', 'Venue', 'City', 'Ambassador', 'Customer', 'Booking Date', 'Amount', 'Status', 'Payment'],
+                  ambBookings.map((b, i) => [
+                    i + 1,
+                    b.bookingNumber || b._id,
+                    b.venue?.businessName || '',
+                    b.venue?.location?.city || '',
+                    b.venue?.ambassador?.name || '',
+                    b.customer?.name || b.guestName || '',
+                    b.bookingDate ? new Date(b.bookingDate).toLocaleDateString('en-IN') : '',
+                    b.amount || b.totalAmount || 0,
+                    b.status || '',
+                    b.paymentStatus || '',
+                  ])
+                )}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                Export CSV
+              </button>
               <button
                 onClick={fetchAmbBookings}
                 className="p-2 border border-gray-200 rounded-xl hover:bg-gray-50 text-gray-600"
@@ -989,6 +1034,7 @@ export default function AdminAmbassadorsPage() {
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
+              </div>
             </div>
 
             {/* Bookings Table */}
@@ -1008,6 +1054,7 @@ export default function AdminAmbassadorsPage() {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 font-bold uppercase tracking-wider text-[10px]">
                     <tr>
+                      <th className="p-4">Sr. No.</th>
                       <th className="p-4">Booking #</th>
                       <th className="p-4">Venue</th>
                       <th className="p-4">Ambassador Partner</th>
@@ -1020,11 +1067,12 @@ export default function AdminAmbassadorsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {ambBookings.map((b) => {
+                    {ambBookings.map((b, idx) => {
                       const grandTotal = b.amount || b.totalAmount || 0;
                       const profitShare = Math.round((b.commissionAmount || (grandTotal * 0.15)) * 0.25);
                       return (
                         <tr key={b._id} className="hover:bg-gray-50/60">
+                          <td className="p-4 font-bold text-gray-500">{idx + 1}</td>
                           <td className="p-4 font-mono font-bold text-gray-900">
                             {b.bookingNumber || `#${b._id.slice(-6).toUpperCase()}`}
                           </td>

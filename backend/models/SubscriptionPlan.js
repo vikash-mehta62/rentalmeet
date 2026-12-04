@@ -27,6 +27,7 @@ function getDefaults() {
         videosPerVenue: 3,
         monthlyOnlineBookings: 3,
         monthlyOfflineBookings: 3,
+        pushNotifications: false,
         crm: 'Basic',
         dashboard: 'Basic',
         searchVisibility: 'Standard'
@@ -69,6 +70,7 @@ function getDefaults() {
         videosPerVenue: 10,
         monthlyOnlineBookings: 9999,
         monthlyOfflineBookings: 9999,
+        pushNotifications: true,
         crm: 'Advanced',
         dashboard: 'Advanced',
         searchVisibility: 'Top Priority'
@@ -108,11 +110,12 @@ function getDefaults() {
       durationDays: 365,
       billingCycle: 'annual',
       limits: {
-        maxVenues: 10,
+        maxVenues: 7,
         photosPerVenue: 50,
         videosPerVenue: 30,
         monthlyOnlineBookings: 99999,
         monthlyOfflineBookings: 99999,
+        pushNotifications: true,
         crm: 'Enterprise',
         dashboard: 'Enterprise',
         searchVisibility: 'Featured Placement'
@@ -157,6 +160,7 @@ function getDefaults() {
         videosPerVenue: 50,
         monthlyOnlineBookings: 999999,
         monthlyOfflineBookings: 999999,
+        pushNotifications: true,
         crm: 'Dedicated Instance',
         dashboard: 'Custom API',
         searchVisibility: 'Super Priority'
@@ -186,7 +190,26 @@ class SubscriptionPlanAdapter {
       await settings.save();
       return defs;
     }
-    return settings.subscriptionPlans;
+    return settings.subscriptionPlans.map((p, idx) => {
+      const limits = { ...(p.limits || {}) };
+      const isStarter = p.planId === 'starter';
+      if (limits.monthlyOnlineBookings === null || limits.monthlyOnlineBookings === undefined) {
+        limits.monthlyOnlineBookings = isStarter ? 3 : 99999;
+      }
+      if (limits.monthlyOfflineBookings === null || limits.monthlyOfflineBookings === undefined) {
+        limits.monthlyOfflineBookings = isStarter ? 3 : 99999;
+      }
+      if (limits.pushNotifications === undefined) {
+        limits.pushNotifications = !isStarter;
+      }
+      return {
+        ...p,
+        _id: p._id || p.planId || String(idx + 1),
+        isActive: p.isActive !== undefined ? p.isActive : true,
+        displayOrder: p.displayOrder !== undefined ? p.displayOrder : idx + 1,
+        limits
+      };
+    });
   }
 
   static async _savePlans(plans) {

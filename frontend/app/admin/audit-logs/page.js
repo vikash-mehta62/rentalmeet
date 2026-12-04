@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import AdminLayout from '@/components/admin/AdminLayout';
 import { useAuthStore } from '@/lib/store';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import {
   Shield,
   Search,
@@ -45,6 +46,8 @@ export default function AuditLogsPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [selectedLog, setSelectedLog] = useState(null);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [copied, setCopied] = useState(false);
 
   const fetchLogs = useCallback(async () => {
@@ -238,13 +241,49 @@ export default function AuditLogsPage() {
             )}
           </div>
 
-          <button
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-gray-500">From</span>
+              <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)}
+                className="px-2.5 py-2 text-xs bg-gray-50 border border-gray-200 rounded-lg" />
+              <span className="text-xs text-gray-500">To</span>
+              <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
+                className="px-2.5 py-2 text-xs bg-gray-50 border border-gray-200 rounded-lg" />
+              {(startDate || endDate) && (
+                <button type="button" onClick={() => { setStartDate(''); setEndDate(''); }}
+                  className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
+                  Clear
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => downloadCsv(
+                'admin-audit-logs',
+                ['Sr. No.', 'Timestamp', 'Category', 'Action', 'Target', 'Performed By', 'IP', 'Status'],
+                logs.filter(l => matchesDateRange(l.createdAt, startDate, endDate)).map((l, i) => [
+                  i + 1,
+                  l.createdAt ? new Date(l.createdAt).toLocaleString('en-IN') : '',
+                  l.category || '',
+                  l.action || '',
+                  l.targetName || l.targetId || '',
+                  l.performedBy?.name || l.actorName || '',
+                  l.ipAddress || '',
+                  l.status || '',
+                ])
+              )}
+              className="px-3 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+            >
+              Export CSV
+            </button>
+            <button
             onClick={fetchLogs}
             disabled={loading}
             className="px-3 py-2 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg flex items-center gap-1.5 transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
+          </div>
         </div>
 
         {/* Logs Table */}
@@ -253,6 +292,7 @@ export default function AuditLogsPage() {
             <table className="w-full text-left text-sm text-gray-600">
               <thead className="bg-gray-50/80 text-xs uppercase font-semibold text-gray-700 border-b border-gray-200">
                 <tr>
+                  <th className="px-4 py-3.5">Sr. No.</th>
                   <th className="px-4 py-3.5">Timestamp</th>
                   <th className="px-4 py-3.5">Category & Action</th>
                   <th className="px-4 py-3.5">Target</th>
@@ -265,21 +305,22 @@ export default function AuditLogsPage() {
               <tbody className="divide-y divide-gray-100 font-normal">
                 {loading ? (
                   <tr>
-                    <td colSpan="7" className="px-4 py-12 text-center text-gray-400">
+                    <td colSpan="8" className="px-4 py-12 text-center text-gray-400">
                       <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-amber-500" />
                       Loading audit records...
                     </td>
                   </tr>
                 ) : logs.length === 0 ? (
                   <tr>
-                    <td colSpan="7" className="px-4 py-12 text-center text-gray-400">
+                    <td colSpan="8" className="px-4 py-12 text-center text-gray-400">
                       <Shield className="w-8 h-8 mx-auto mb-2 text-gray-300" />
                       No audit logs found for the selected criteria.
                     </td>
                   </tr>
                 ) : (
-                  logs.map((log) => (
+                  logs.filter(l => matchesDateRange(l.createdAt, startDate, endDate)).map((log, idx) => (
                     <tr key={log._id} className="hover:bg-gray-50/80 transition-colors">
+                      <td className="px-4 py-3.5 text-xs font-semibold text-gray-500">{(page - 1) * 15 + idx + 1}</td>
                       {/* Timestamp */}
                       <td className="px-4 py-3.5 whitespace-nowrap text-xs text-gray-500">
                         <div className="font-medium text-gray-800">

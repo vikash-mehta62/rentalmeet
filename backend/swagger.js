@@ -68,7 +68,7 @@ const doc = {
                     areaSqft: { type: 'number', example: 2500 },
                     location: {
                         type: 'object',
-                        required: ['address', 'landmark', 'city', 'area', 'pincode', 'googleMapLink', 'parkingAvailability'],
+                        required: ['address', 'landmark', 'city', 'area', 'pincode', 'googleMapLink'],
                         properties: {
                             address: { type: 'string' },
                             landmark: { type: 'string' },
@@ -76,7 +76,16 @@ const doc = {
                             area: { type: 'string' },
                             pincode: { type: 'string' },
                             googleMapLink: { type: 'string' },
-                            parkingAvailability: { type: 'string', enum: ['Free', 'Paid', 'Limited', 'None'] },
+                            parkingDetails: {
+                                type: 'object',
+                                properties: {
+                                    type: { type: 'string', enum: ['Free', 'Paid', 'Limited', 'None'] },
+                                    carsCapacity: { type: 'number' },
+                                    twoWheelerCapacity: { type: 'number' },
+                                    carCharges: { type: 'number' },
+                                    twoWheelerCharges: { type: 'number' },
+                                },
+                            },
                         },
                     },
                     amenities: { type: 'object' },

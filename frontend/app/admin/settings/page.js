@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/lib/store';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
-import { Settings as SettingsIcon, Save, X, Plus, FileText, Building2 } from 'lucide-react';
+import { Settings as SettingsIcon, Save, X, Plus, FileText, Building2, Briefcase } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const defaultContact = {
@@ -38,6 +38,24 @@ const DEFAULT_VENUE_TERMS = `RentalMeet Venue Owner Agreement
 • Comply with fire safety and building regulations
 • Maintain adequate insurance coverage`;
 
+const DEFAULT_VENDOR_TERMS = `RentalMeet Vendor Service Agreement
+
+1. Platform Fee & Payouts
+• I/We agree to pay RentalMeet platform fee as per the applicable policy on all confirmed bookings made through the platform.
+• Platform fee will be deducted before payout. Payouts for services booked through the platform will follow standard billing cycles and wallet withdrawal rules.
+
+2. Information Accuracy
+• I confirm that all information provided during registration — including business details, portfolio, pricing, documents, and bank details — is accurate, truthful, and up to date.
+
+3. Service Quality Standards
+• I will maintain the quality standards as represented in my portfolio and service listing.
+
+4. Booking Commitments
+• I will respond to booking inquiries within 2 hours and honor all confirmed bookings.
+
+5. Legal Compliance & Account Termination
+• I have all necessary licenses and permits, and RentalMeet reserves the right to suspend or terminate accounts for policy violations.`;
+
 export default function AdminSettings() {
   const { token } = useAuthStore();
   const [activeTab, setActiveTab] = useState('contact');
@@ -46,6 +64,7 @@ export default function AdminSettings() {
   const [fetchingContact, setFetchingContact] = useState(false);
   const [contactSettings, setContactSettings] = useState(defaultContact);
   const [venueOnboardingTerms, setVenueOnboardingTerms] = useState(DEFAULT_VENUE_TERMS);
+  const [vendorOnboardingTerms, setVendorOnboardingTerms] = useState(DEFAULT_VENDOR_TERMS);
   const [settings, setSettings] = useState({
     bookingTerms: [
       { point: 'This quotation is valid for 7 days from the date of issue.', order: 1 },
@@ -95,6 +114,9 @@ export default function AdminSettings() {
         if (data.terms.venueOnboardingTerms) {
           setVenueOnboardingTerms(data.terms.venueOnboardingTerms);
         }
+        if (data.terms.vendorOnboardingTerms) {
+          setVendorOnboardingTerms(data.terms.vendorOnboardingTerms);
+        }
       }
     } catch (e) { console.error(e); }
     finally { setFetchingTerms(false); }
@@ -106,10 +128,24 @@ export default function AdminSettings() {
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/terms`, {
         method: 'PUT',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...settings, venueOnboardingTerms })
+        body: JSON.stringify({ ...settings, venueOnboardingTerms, vendorOnboardingTerms })
       });
       const data = await res.json();
       data.success ? toast.success('Venue T&C saved!') : toast.error(data.message || 'Failed');
+    } catch { toast.error('Failed to save'); }
+    finally { setLoading(false); }
+  };
+
+  const handleSaveVendorTerms = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/terms`, {
+        method: 'PUT',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...settings, venueOnboardingTerms, vendorOnboardingTerms })
+      });
+      const data = await res.json();
+      data.success ? toast.success('Vendor T&C saved!') : toast.error(data.message || 'Failed');
     } catch { toast.error('Failed to save'); }
     finally { setLoading(false); }
   };
@@ -173,6 +209,7 @@ export default function AdminSettings() {
               { id: 'contact', label: 'Contact Info', icon: SettingsIcon },
               { id: 'terms', label: 'Booking T&C', icon: FileText },
               { id: 'venue-terms', label: 'Venue Onboarding T&C', icon: Building2 },
+              { id: 'vendor-terms', label: 'Vendor Onboarding T&C', icon: Briefcase },
             ].map(tab => (
               <button
                 key={tab.id}
@@ -437,6 +474,47 @@ export default function AdminSettings() {
                 >
                   <Save className="w-5 h-5" />
                   {loading ? 'Saving...' : 'Save Venue T&C'}
+                </button>
+              </div>
+            )}
+          </div>}
+
+          {/* ── Vendor Onboarding T&C ── */}
+          {activeTab === 'vendor-terms' && <div className="bg-white rounded-lg shadow-soft border border-gray-100 p-6">
+            <h2 className="text-xl font-bold text-dark-800 mb-6 flex items-center gap-2">
+              <Briefcase className="w-6 h-6 text-purple-600" />
+              Vendor Onboarding Terms &amp; Conditions
+            </h2>
+
+            {fetchingTerms ? (
+              <div className="flex items-center justify-center py-8">
+                <div className="w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full animate-spin" />
+              </div>
+            ) : (
+              <div className="space-y-5">
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">
+                    Terms &amp; Conditions (shown during Vendor registration / service listing)
+                  </label>
+                  <textarea
+                    value={vendorOnboardingTerms}
+                    onChange={e => setVendorOnboardingTerms(e.target.value)}
+                    rows={18}
+                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 text-sm font-mono"
+                    placeholder="Enter vendor onboarding terms..."
+                  />
+                  <p className="text-xs text-gray-500 mt-2">
+                    💡 Use plain text with line breaks. This will be shown dynamically to vendors during registration &amp; onboarding.
+                  </p>
+                </div>
+
+                <button
+                  onClick={handleSaveVendorTerms}
+                  disabled={loading}
+                  className="flex items-center gap-2 px-6 py-3 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-300 text-white rounded-lg font-semibold transition-colors"
+                >
+                  <Save className="w-5 h-5" />
+                  {loading ? 'Saving...' : 'Save Vendor T&C'}
                 </button>
               </div>
             )}

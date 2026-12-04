@@ -8,51 +8,7 @@ const { normalizeCustomPlatformFee, normalizeCustomGST } = require('../utils/ven
 const { logAudit, logStatusChange, extractClientIp } = require('../utils/auditLogger');
 const { encrypt } = require('../utils/encryption');
 const memoryCache = require('../utils/cache');
-
-// @desc    Get dashboard statistics
-// @route   GET /api/admin/dashboard-stats
-exports.getDashboardStats = async (req, res) => {
-  try {
-    // Get total counts
-    const totalVenues = await Venue.countDocuments();
-    const totalUsers = await User.countDocuments();
-    const totalBookings = await Booking.countDocuments();
-    
-    // Get pending counts
-    const pendingVenues = await Venue.countDocuments({ status: 'pending' });
-    const pendingBookings = await Booking.countDocuments({ status: 'pending' });
-    
-    // Get active users by role
-    const activeOwners = await User.countDocuments({ role: 'owner' });
-    const activeCustomers = await User.countDocuments({ role: 'customer' });
-    
-    // Calculate total revenue (sum of all booking amounts)
-    const revenueData = await Booking.aggregate([
-      { $match: { paymentStatus: 'paid' } },
-      { $group: { _id: null, total: { $sum: '$amount' } } }
-    ]);
-    const totalRevenue = revenueData.length > 0 ? revenueData[0].total : 0;
-    
-    res.json({
-      success: true,
-      stats: {
-        totalVenues,
-        totalUsers,
-        totalBookings,
-        totalRevenue,
-        pendingVenues,
-        pendingBookings,
-        activeOwners,
-        activeCustomers
-      }
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message
-    });
-  }
-};
+const { resolveVenueTypes } = require('../utils/venueTypeHelper');
 
 // @desc    Get pending venues
 // @route   GET /api/admin/venues/pending
@@ -621,7 +577,6 @@ exports.adminQuickEditVenue = async (req, res) => {
       isBookingStopped,
       stopBookingReason,
       location,
-      parkingDetails,
       pricing,
       availability,
       amenities,
@@ -652,8 +607,17 @@ exports.adminQuickEditVenue = async (req, res) => {
     if (taxSettings !== undefined) venue.taxSettings = taxSettings;
     if (socialLinks !== undefined) venue.socialLinks = socialLinks;
 
-    if (venueType !== undefined) {
-      venue.venueType = Array.isArray(venueType) ? venueType : [venueType].filter(Boolean);
+    if (venueType !== undefined || req.body.venueTypeIds !== undefined) {
+      const resolved = await resolveVenueTypes({
+        venueType,
+        venueTypeIds: req.body.venueTypeIds
+      });
+      if (resolved) {
+        venue.venueType = resolved.venueType;
+        venue.venueTypeIds = resolved.venueTypeIds;
+      } else {
+        venue.venueType = Array.isArray(venueType) ? venueType : [venueType].filter(Boolean);
+      }
     }
     if (status !== undefined) venue.status = status;
     if (rejectionReason !== undefined) venue.rejectionReason = rejectionReason;
@@ -677,34 +641,21 @@ exports.adminQuickEditVenue = async (req, res) => {
       if (location.area !== undefined) venue.location.area = location.area;
       if (location.village !== undefined) venue.location.village = location.village;
       if (location.googleMapLink !== undefined) venue.location.googleMapLink = location.googleMapLink;
-      if (location.parkingAvailability !== undefined) venue.location.parkingAvailability = location.parkingAvailability;
-      if (location.parkingType !== undefined) venue.location.parkingType = location.parkingType;
       if (location.nearestMetro !== undefined) venue.location.nearestMetro = location.nearestMetro;
       if (location.nearestBusStop !== undefined) venue.location.nearestBusStop = location.nearestBusStop;
       if (location.nearestRailway !== undefined) venue.location.nearestRailway = location.nearestRailway;
       if (location.nearestBusAuto !== undefined) venue.location.nearestBusAuto = location.nearestBusAuto;
       if (location.nearestMetroTrain !== undefined) venue.location.nearestMetroTrain = location.nearestMetroTrain;
-      if (location.parkingDetails !== undefined) venue.location.parkingDetails = location.parkingDetails;
-    }
-
-    // Parking Details top-level
-    if (parkingDetails !== undefined) {
-      venue.parkingDetails = parkingDetails;
-    } else if (location?.parkingDetails) {
-      const pd = location.parkingDetails;
-      venue.parkingDetails = {
-        type: pd.type || location.parkingAvailability || 'None',
-        cars: {
-          capacity: Number(pd.carsCapacity || pd.cars?.capacity || 0),
-          isChargeable: (pd.type === 'Paid' || Number(pd.carCharges || pd.cars?.chargePerVehicle || 0) > 0),
-          chargePerVehicle: Number(pd.carCharges || pd.cars?.chargePerVehicle || 0)
-        },
-        twoWheelers: {
-          capacity: Number(pd.twoWheelerCapacity || pd.twoWheelers?.capacity || 0),
-          isChargeable: (pd.type === 'Paid' || Number(pd.twoWheelerCharges || pd.twoWheelers?.chargePerVehicle || 0) > 0),
-          chargePerVehicle: Number(pd.twoWheelerCharges || pd.twoWheelers?.chargePerVehicle || 0)
-        }
-      };
+      if (location.parkingDetails !== undefined) {
+        const pd = location.parkingDetails;
+        venue.location.parkingDetails = {
+          type: pd.type || 'None',
+          carsCapacity: Number(pd.carsCapacity || pd.cars?.capacity || 0),
+          twoWheelerCapacity: Number(pd.twoWheelerCapacity || pd.twoWheelers?.capacity || 0),
+          carCharges: Number(pd.carCharges || pd.cars?.chargePerVehicle || 0),
+          twoWheelerCharges: Number(pd.twoWheelerCharges || pd.twoWheelers?.chargePerVehicle || 0)
+        };
+      }
     }
 
     // Pricing
@@ -927,6 +878,7 @@ exports.adminQuickEditVenue = async (req, res) => {
     }
 
     await venue.save();
+    memoryCache.delByPrefix('venues:');
 
     res.json({
       success: true,
@@ -1022,7 +974,7 @@ exports.updatePlatformSettings = async (req, res) => {
     const { 
       gstRate, platformFeeType, platformFeeValue, platformFeePercentage,
       venueCGST, venueSGST, venueHSN, platformCGST, platformSGST,
-      venueCostSlabs,
+      venueCostSlabs, venueCustomMultiplierRule,
       // Service fields
       serviceCGST, serviceSGST, serviceHSN, servicePlatformFee, servicePlatformCGST, servicePlatformSGST, serviceCategoryRates
     } = req.body;
@@ -1051,6 +1003,7 @@ exports.updatePlatformSettings = async (req, res) => {
       if (servicePlatformSGST !== undefined) settings.servicePlatformSGST = servicePlatformSGST;
       if (serviceCategoryRates !== undefined) settings.serviceCategoryRates = typeof serviceCategoryRates === 'string' ? JSON.parse(serviceCategoryRates) : serviceCategoryRates;
       if (venueCostSlabs !== undefined) settings.venueCostSlabs = typeof venueCostSlabs === 'string' ? JSON.parse(venueCostSlabs) : venueCostSlabs;
+      if (venueCustomMultiplierRule !== undefined) settings.venueCustomMultiplierRule = typeof venueCustomMultiplierRule === 'string' ? JSON.parse(venueCustomMultiplierRule) : venueCustomMultiplierRule;
       
       if (req.files) {
         if (req.files.gstInvoiceSignature?.[0]) {
@@ -1076,6 +1029,7 @@ exports.updatePlatformSettings = async (req, res) => {
         servicePlatformCGST: servicePlatformCGST || 9, servicePlatformSGST: servicePlatformSGST || 9,
         serviceCategoryRates: serviceCategoryRates ? (typeof serviceCategoryRates === 'string' ? JSON.parse(serviceCategoryRates) : serviceCategoryRates) : [],
         venueCostSlabs: venueCostSlabs ? (typeof venueCostSlabs === 'string' ? JSON.parse(venueCostSlabs) : venueCostSlabs) : PlatformSettings.DEFAULT_VENUE_COST_SLABS,
+        venueCustomMultiplierRule: venueCustomMultiplierRule ? (typeof venueCustomMultiplierRule === 'string' ? JSON.parse(venueCustomMultiplierRule) : venueCustomMultiplierRule) : undefined,
         updatedBy: req.user.id
       };
       if (req.files) {
@@ -1177,6 +1131,128 @@ exports.getDashboardStats = async (req, res) => {
     ]);
     const totalRevenue = revenueData.length > 0 ? revenueData[0].total : 0;
 
+    const OfflineBooking = require('../models/OfflineBooking');
+    const [
+      offlineTotal,
+      offlineConfirmed,
+      offlineTentative,
+      offlineCompleted,
+      offlineCancelled,
+      offlineRevenueData,
+      repeatOnlineAgg,
+      uniqueOnlineAgg,
+      allRecentOnlineBookings,
+      allRecentOfflineBookings,
+      allRecentServiceBookings
+    ] = await Promise.all([
+      OfflineBooking.countDocuments(),
+      OfflineBooking.countDocuments({ bookingStatus: 'Confirmed' }),
+      OfflineBooking.countDocuments({ bookingStatus: 'Tentative' }),
+      OfflineBooking.countDocuments({ bookingStatus: 'Completed' }),
+      OfflineBooking.countDocuments({ bookingStatus: 'Cancelled' }),
+      OfflineBooking.aggregate([
+        { $match: { bookingStatus: { $in: ['Confirmed', 'Completed'] } } },
+        { $group: { _id: null, total: { $sum: '$totalAmount' } } }
+      ]),
+      Booking.aggregate([
+        { $group: { _id: '$customer', count: { $sum: 1 } } },
+        { $match: { _id: { $ne: null }, count: { $gt: 1 } } },
+        { $count: 'repeatCount' }
+      ]),
+      Booking.aggregate([
+        { $group: { _id: '$customer', count: { $sum: 1 } } },
+        { $match: { _id: { $ne: null } } },
+        { $count: 'uniqueCount' }
+      ]),
+      Booking.find({ createdAt: { $gte: new Date(new Date().setMonth(new Date().getMonth() - 5, 1)) } })
+        .select('amount status createdAt bookingDate venue')
+        .populate('venue', 'businessName location.city')
+        .lean(),
+      OfflineBooking.find({ createdAt: { $gte: new Date(new Date().setMonth(new Date().getMonth() - 5, 1)) } })
+        .select('totalAmount bookingStatus createdAt eventDate')
+        .lean(),
+      ServiceBooking.find({ createdAt: { $gte: new Date(new Date().setMonth(new Date().getMonth() - 5, 1)) } })
+        .select('pricing amount status createdAt')
+        .lean()
+    ]);
+    const offlineRevenue = offlineRevenueData.length > 0 ? offlineRevenueData[0].total : 0;
+    const repeatCustomers = repeatOnlineAgg[0]?.repeatCount || 0;
+    const uniqueBookedCustomers = uniqueOnlineAgg[0]?.uniqueCount || 0;
+
+    const now = new Date();
+    const monthBuckets = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      monthBuckets.push({
+        key,
+        label: d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }),
+        onlineBookings: 0,
+        offlineBookings: 0,
+        serviceBookings: 0,
+        revenue: 0
+      });
+    }
+    const bucketMap = new Map(monthBuckets.map(m => [m.key, m]));
+    const venueRank = {};
+    const cityRank = {};
+
+    allRecentOnlineBookings.forEach((b) => {
+      const dt = new Date(b.createdAt || b.bookingDate);
+      const bObj = !Number.isNaN(dt.getTime()) ? bucketMap.get(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`) : null;
+      if (bObj) {
+        bObj.onlineBookings += 1;
+        if (['confirmed', 'completed'].includes(b.status)) bObj.revenue += Number(b.amount || 0);
+      }
+      if (b.venue) {
+        const vid = String(b.venue._id);
+        if (!venueRank[vid]) venueRank[vid] = { name: b.venue.businessName || 'Venue', bookings: 0, revenue: 0 };
+        venueRank[vid].bookings += 1;
+        if (['confirmed', 'completed'].includes(b.status)) venueRank[vid].revenue += Number(b.amount || 0);
+        const city = b.venue.location?.city;
+        if (city) cityRank[city] = (cityRank[city] || 0) + 1;
+      }
+    });
+    allRecentOfflineBookings.forEach((b) => {
+      const dt = new Date(b.createdAt || b.eventDate);
+      const bObj = !Number.isNaN(dt.getTime()) ? bucketMap.get(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`) : null;
+      if (bObj) {
+        bObj.offlineBookings += 1;
+        if (['Confirmed', 'Completed'].includes(b.bookingStatus)) bObj.revenue += Number(b.totalAmount || 0);
+      }
+    });
+    allRecentServiceBookings.forEach((b) => {
+      const dt = new Date(b.createdAt);
+      const bObj = !Number.isNaN(dt.getTime()) ? bucketMap.get(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`) : null;
+      if (bObj) {
+        bObj.serviceBookings += 1;
+        if (['confirmed', 'completed'].includes(b.status)) bObj.revenue += Number(b.pricing?.total || b.amount || 0);
+      }
+    });
+
+    const extraStats = {
+      uniqueBookedCustomers,
+      repeatCustomers,
+      offlineBookings: {
+        total: offlineTotal,
+        confirmed: offlineConfirmed,
+        tentative: offlineTentative,
+        completed: offlineCompleted,
+        cancelled: offlineCancelled,
+        revenue: Math.round(offlineRevenue)
+      },
+      crmCharts: {
+        monthlyTrend: monthBuckets.map(m => ({ ...m, revenue: Math.round(m.revenue) })),
+        onlineVsOffline: [
+          { name: 'Online Venue', value: totalBookings, revenue: Math.round(totalRevenue) },
+          { name: 'Offline Venue', value: offlineTotal, revenue: Math.round(offlineRevenue) },
+          { name: 'Vendor Services', value: totalServiceBookings, revenue: 0 }
+        ],
+        topVenues: Object.values(venueRank).sort((a, b) => b.revenue - a.revenue || b.bookings - a.bookings).slice(0, 5),
+        topCities: Object.entries(cityRank).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value).slice(0, 5)
+      }
+    };
+
     res.json({
       success: true,
       stats: {
@@ -1185,7 +1261,8 @@ exports.getDashboardStats = async (req, res) => {
         totalBookings, pendingBookings, confirmedBookings, completedBookings, cancelledBookings, cancelledServiceBookings,
         totalRevenue, totalQuotationDownloads, totalServiceQuotationDownloads,
         totalServiceBookings, serviceBookingEnquiries, confirmedServiceBookings, pendingServiceBookings, completedServiceBookings,
-        totalVendorServices, pendingVendorServices, approvedVendorServices
+        totalVendorServices, pendingVendorServices, approvedVendorServices,
+        ...extraStats
       }
     });
   } catch (error) {
@@ -1197,11 +1274,20 @@ exports.getDashboardStats = async (req, res) => {
 // @route   GET /api/admin/users
 exports.getAllUsers = async (req, res) => {
   try {
-    const { role, status, search, page = 1, limit = 12, export: isExport } = req.query;
+    const { role, status, search, startDate, endDate, page = 1, limit = 12, export: isExport } = req.query;
     const query = {};
     if (role && role !== 'all') query.role = role;
     if (status === 'active') query.isActive = true;
     else if (status === 'inactive') query.isActive = false;
+    if (startDate || endDate) {
+      query.createdAt = {};
+      if (startDate) query.createdAt.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = end;
+      }
+    }
     if (search) {
       query.$or = [
         { name: { $regex: search, $options: 'i' } },
@@ -2293,14 +2379,16 @@ exports.getTermsConditions = async (req, res) => {
 // @route   PUT /api/admin/terms
 exports.updateTermsConditions = async (req, res) => {
   try {
-    const { bookingTerms, cancellationPolicy, paymentTerms, quotationValidity, venueOnboardingTerms } = req.body;
-    
+    const { bookingTerms, cancellationPolicy, paymentTerms, quotationValidity, venueOnboardingTerms, vendorOnboardingTerms } = req.body;
+    const latest = await TermsConditions.findOne().sort('-createdAt').lean();
+
     const terms = await TermsConditions.create({
-      bookingTerms,
-      cancellationPolicy,
-      paymentTerms,
-      quotationValidity,
-      venueOnboardingTerms,
+      bookingTerms: bookingTerms !== undefined ? bookingTerms : (latest?.bookingTerms || []),
+      cancellationPolicy: cancellationPolicy !== undefined ? cancellationPolicy : latest?.cancellationPolicy,
+      paymentTerms: paymentTerms !== undefined ? paymentTerms : latest?.paymentTerms,
+      quotationValidity: quotationValidity !== undefined ? quotationValidity : latest?.quotationValidity,
+      venueOnboardingTerms: venueOnboardingTerms !== undefined ? venueOnboardingTerms : latest?.venueOnboardingTerms,
+      vendorOnboardingTerms: vendorOnboardingTerms !== undefined ? vendorOnboardingTerms : latest?.vendorOnboardingTerms,
       updatedBy: req.user.id
     });
     
@@ -2351,14 +2439,19 @@ exports.createHeroSlide = async (req, res) => {
       order = 0,
       mediaType = 'image',
       videoUrl = '',
+      mobileVideoUrl = '',
       imageOpacity = 100,
       overlayOpacity = 50
     } = req.body;
 
     const file = req.file || (req.files?.image?.[0]) || (req.files?.video?.[0]) || (req.files?.media?.[0]);
+    const mobileImageFile = req.files?.mobileImage?.[0];
+    const mobileVideoFile = req.files?.mobileVideo?.[0];
 
     let imageUrl = req.body.image || '';
+    let mobileImageUrl = req.body.mobileImage || '';
     let finalVideoUrl = videoUrl || (typeof req.body.video === 'string' ? req.body.video : '');
+    let finalMobileVideoUrl = mobileVideoUrl || (typeof req.body.mobileVideo === 'string' ? req.body.mobileVideo : '');
 
     if (file) {
       const isVideo = file.mimetype.startsWith('video/') || /\.(mp4|webm|ogg|mov)$/i.test(file.originalname);
@@ -2372,6 +2465,22 @@ exports.createHeroSlide = async (req, res) => {
       } else {
         imageUrl = result.secure_url;
       }
+    }
+
+    if (mobileImageFile) {
+      const resMobImg = await uploadToStorage(mobileImageFile.buffer, 'hero-slides', {
+        contentType: mobileImageFile.mimetype,
+        originalName: mobileImageFile.originalname
+      });
+      mobileImageUrl = resMobImg.secure_url;
+    }
+
+    if (mobileVideoFile) {
+      const resMobVid = await uploadToStorage(mobileVideoFile.buffer, 'hero-videos', {
+        contentType: mobileVideoFile.mimetype,
+        originalName: mobileVideoFile.originalname
+      });
+      finalMobileVideoUrl = resMobVid.secure_url;
     }
 
     if (mediaType === 'image' && !imageUrl) {
@@ -2394,7 +2503,9 @@ exports.createHeroSlide = async (req, res) => {
       description: description ? description.trim() : '',
       mediaType: mediaType || 'image',
       image: imageUrl,
+      mobileImage: mobileImageUrl,
       video: finalVideoUrl,
+      mobileVideo: finalMobileVideoUrl,
       imageOpacity: imageOpacity !== undefined ? Number(imageOpacity) : 100,
       overlayOpacity: overlayOpacity !== undefined ? Number(overlayOpacity) : 50,
       buttonText: buttonText || 'Browse Venues',
@@ -2432,6 +2543,9 @@ exports.updateHeroSlide = async (req, res) => {
       mediaType,
       videoUrl,
       video,
+      mobileVideoUrl,
+      mobileVideo,
+      mobileImage,
       imageOpacity,
       overlayOpacity
     } = req.body;
@@ -2457,6 +2571,8 @@ exports.updateHeroSlide = async (req, res) => {
     if (overlayOpacity !== undefined) slide.overlayOpacity = Number(overlayOpacity);
 
     const file = req.file || (req.files?.image?.[0]) || (req.files?.video?.[0]) || (req.files?.media?.[0]);
+    const mobileImageFile = req.files?.mobileImage?.[0];
+    const mobileVideoFile = req.files?.mobileVideo?.[0];
 
     if (file) {
       const isVideo = file.mimetype.startsWith('video/') || /\.(mp4|webm|ogg|mov)$/i.test(file.originalname);
@@ -2470,6 +2586,28 @@ exports.updateHeroSlide = async (req, res) => {
       } else {
         slide.image = result.secure_url;
       }
+    }
+
+    if (mobileImageFile) {
+      const resMobImg = await uploadToStorage(mobileImageFile.buffer, 'hero-slides', {
+        contentType: mobileImageFile.mimetype,
+        originalName: mobileImageFile.originalname
+      });
+      slide.mobileImage = resMobImg.secure_url;
+    } else if (mobileImage !== undefined) {
+      slide.mobileImage = String(mobileImage || '').trim();
+    }
+
+    if (mobileVideoFile) {
+      const resMobVid = await uploadToStorage(mobileVideoFile.buffer, 'hero-videos', {
+        contentType: mobileVideoFile.mimetype,
+        originalName: mobileVideoFile.originalname
+      });
+      slide.mobileVideo = resMobVid.secure_url;
+    } else if (mobileVideoUrl !== undefined) {
+      slide.mobileVideo = String(mobileVideoUrl || '').trim();
+    } else if (mobileVideo !== undefined) {
+      slide.mobileVideo = String(mobileVideo || '').trim();
     }
 
     if (videoUrl !== undefined && videoUrl.trim()) {

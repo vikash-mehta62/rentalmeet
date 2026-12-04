@@ -18,8 +18,11 @@ const INITIAL_PERMISSIONS = {
   payments: false,
   coupons: false,
   quotations: false,
+  subscriptions: false,
+  mediaPosts: false,
   // Vendors
   vendorServices: false,
+  addVendorService: false,
   vendorPayments: false,
   vendorCoupons: false,
   serviceBookings: false,
@@ -60,6 +63,8 @@ const PERMISSION_GROUPS = [
       { key: 'payments', label: 'Payments' },
       { key: 'coupons', label: 'Coupons' },
       { key: 'quotations', label: 'Quotations' },
+      { key: 'subscriptions', label: 'Subscriptions' },
+      { key: 'mediaPosts', label: 'Media Posts' },
     ]
   },
   {
@@ -444,7 +449,7 @@ export default function SubAdminsPage() {
               <thead className="bg-gray-50 border-b">
                 <tr>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    S.No
+                    Sr. No.
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     SubAdmin ID

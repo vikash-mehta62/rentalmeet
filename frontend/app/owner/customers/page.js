@@ -1,8 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Suspense } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useAuthStore } from '@/lib/store';
 import OwnerLayout from '@/components/owner/OwnerLayout';
+import { matchesDateRange } from '@/lib/csvExport';
 import {
   Users,
   Search,
@@ -20,14 +23,23 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-export default function OwnerCustomersPage() {
+function OwnerCustomersContent() {
   const { token } = useAuthStore();
+  const searchParams = useSearchParams();
   const [customers, setCustomers] = useState([]);
   const [filteredCustomers, setFilteredCustomers] = useState([]);
   const [stats, setStats] = useState({ totalCustomers: 0, repeatCustomers: 0, totalSpent: 0 });
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [cityFilter, setCityFilter] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState('all'); // 'all' | 'Offline' | 'Online' | 'Both'
+  const [segmentFilter, setSegmentFilter] = useState(searchParams.get('filter') === 'repeat' ? 'repeat' : 'all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  useEffect(() => {
+    setSegmentFilter(searchParams.get('filter') === 'repeat' ? 'repeat' : 'all');
+  }, [searchParams]);
 
   const fetchCustomers = async () => {
     try {
@@ -56,6 +68,12 @@ export default function OwnerCustomersPage() {
   // Filter effect
   useEffect(() => {
     let result = [...customers];
+    if (segmentFilter === 'repeat') {
+      result = result.filter((c) => (c.totalBookings || 0) > 1);
+    }
+    if (startDate || endDate) {
+      result = result.filter((c) => matchesDateRange(c.lastBookingDate, startDate, endDate));
+    }
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter(
@@ -64,14 +82,24 @@ export default function OwnerCustomersPage() {
           c.phone?.toLowerCase().includes(q) ||
           c.email?.toLowerCase().includes(q) ||
           c.customerId?.toLowerCase().includes(q) ||
-          c.city?.toLowerCase().includes(q)
+          c.city?.toLowerCase().includes(q) ||
+          c.offlineBookingRefs?.some((r) => r.bookingId?.toLowerCase().includes(q)) ||
+          c.onlineBookingNumbers?.some((n) => n?.toLowerCase().includes(q))
       );
     }
     if (cityFilter !== 'all') {
       result = result.filter((c) => c.city?.toLowerCase() === cityFilter.toLowerCase());
     }
+    if (sourceFilter !== 'all') {
+      result = result.filter((c) => {
+        if (sourceFilter === 'Offline') return (c.offlineBookingsCount || 0) > 0;
+        if (sourceFilter === 'Online') return (c.onlineBookingsCount || 0) > 0;
+        if (sourceFilter === 'Both') return c.primarySource === 'Both';
+        return true;
+      });
+    }
     setFilteredCustomers(result);
-  }, [searchQuery, cityFilter, customers]);
+  }, [searchQuery, cityFilter, sourceFilter, segmentFilter, startDate, endDate, customers]);
 
   // Unique cities for filter
   const uniqueCities = Array.from(
@@ -194,6 +222,45 @@ export default function OwnerCustomersPage() {
                 ))}
               </select>
             )}
+
+            <select
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none text-slate-700 dark:text-slate-200 font-semibold"
+            >
+              <option value="all">All Sources (Online + Offline)</option>
+              <option value="Offline">Offline Booking Customers</option>
+              <option value="Online">Online Booking Customers</option>
+              <option value="Both">Both Online &amp; Offline</option>
+            </select>
+
+            <select
+              value={segmentFilter}
+              onChange={(e) => setSegmentFilter(e.target.value)}
+              className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none text-slate-700 dark:text-slate-200"
+            >
+              <option value="all">All Customers</option>
+              <option value="repeat">Repeat Customers (&gt;1)</option>
+            </select>
+
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl">
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="bg-transparent text-xs text-slate-700 dark:text-slate-200 outline-none"
+                title="From Date"
+              />
+              <span className="text-[11px] text-slate-400">to</span>
+              <input
+                type="date"
+                value={endDate}
+                min={startDate || undefined}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="bg-transparent text-xs text-slate-700 dark:text-slate-200 outline-none"
+                title="To Date"
+              />
+            </div>
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
@@ -234,9 +301,10 @@ export default function OwnerCustomersPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                    <th className="py-3 px-4">S.No.</th>
+                    <th className="py-3 px-4">Sr. No.</th>
                     <th className="py-3 px-4">Customer ID</th>
                     <th className="py-3 px-4">Name</th>
+                    <th className="py-3 px-4">Source / Booking Ref</th>
                     <th className="py-3 px-4">Contact</th>
                     <th className="py-3 px-4">Email</th>
                     <th className="py-3 px-4">City</th>
@@ -259,6 +327,39 @@ export default function OwnerCustomersPage() {
                         <span className="font-bold text-slate-900 dark:text-white">{c.name}</span>
                         {c.venues?.length > 0 && (
                           <p className="text-[10px] text-slate-400 truncate max-w-[150px]">{c.venues.join(', ')}</p>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1 flex-wrap mb-1">
+                          {(c.offlineBookingsCount || 0) > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                              Offline ({c.offlineBookingsCount})
+                            </span>
+                          )}
+                          {(c.onlineBookingsCount || 0) > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                              Online ({c.onlineBookingsCount})
+                            </span>
+                          )}
+                        </div>
+                        {c.offlineBookingRefs?.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {c.offlineBookingRefs.slice(0, 2).map((ref) => (
+                              <Link
+                                key={ref.bookingId}
+                                href={`/owner/offline-bookings`}
+                                className="font-mono text-[10px] text-purple-700 bg-purple-50 hover:bg-purple-100 px-1.5 py-0.5 rounded border border-purple-200"
+                                title={`${ref.venueName || ''} ${ref.eventType || ''}`}
+                              >
+                                {ref.bookingId}
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+                        {(!c.offlineBookingRefs || c.offlineBookingRefs.length === 0) && c.onlineBookingNumbers?.length > 0 && (
+                          <span className="font-mono text-[10px] text-slate-500">
+                            {c.onlineBookingNumbers[0]}
+                          </span>
                         )}
                       </td>
                       <td className="py-3 px-4 font-medium text-slate-600 dark:text-slate-300">
@@ -301,5 +402,13 @@ export default function OwnerCustomersPage() {
         </div>
       </div>
     </OwnerLayout>
+  );
+}
+
+export default function OwnerCustomersPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-gray-400">Loading...</div>}>
+      <OwnerCustomersContent />
+    </Suspense>
   );
 }

@@ -6,6 +6,7 @@ import { Users, Star, ArrowRight, Leaf, UtensilsCrossed, Utensils, CheckCircle2,
 import { getVenueStartingPrice, isVenueVerified } from '@/lib/venuePricing';
 import { useFavorites } from '@/lib/favorites';
 import { shareItem } from '@/lib/share';
+import OptimizedImage from '@/components/common/OptimizedImage';
 
 function getFoodTypeIcon(foodType) {
   if (foodType === 'Veg') return Leaf;
@@ -30,24 +31,20 @@ export default function FeaturedVenues() {
   const [loading, setLoading] = useState(true);
   const { isVenueFav, toggleVenue } = useFavorites();
 
-  useEffect(() => {
-    fetchFeaturedVenues();
-  }, []);
-
-  const fetchFeaturedVenues = async () => {
+  const fetchFeaturedVenues = async (loc = null) => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues?limit=36`, { cache: 'no-store' });
+      const params = new URLSearchParams({ limit: '24', sort: loc?.lat ? 'nearest' : 'recommended' });
+      if (loc?.city) params.set('city', loc.city);
+      if (loc?.lat && loc?.lng) {
+        params.set('lat', String(loc.lat));
+        params.set('lng', String(loc.lng));
+      }
+
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues?${params.toString()}`);
       const data = await response.json();
       if (data.success && Array.isArray(data.venues)) {
-        // Sort: Verified first, then Info venues
-        const sorted = [...data.venues].sort((a, b) => {
-          const aVer = isVenueVerified(a) ? 1 : 0;
-          const bVer = isVenueVerified(b) ? 1 : 0;
-          if (bVer !== aVer) return bVer - aVer;
-          return (Number(b.profileCompletion) || 0) - (Number(a.profileCompletion) || 0);
-        });
-        // 4x6 Cards layout = 24 venues
-        setVenues(sorted.slice(0, 24));
+        // Respect backend smart ranking (GPS distance / Network city + Verified + Plan Tier + Rating)
+        setVenues(data.venues.slice(0, 24));
       }
     } catch (error) {
       console.error('Error fetching venues:', error);
@@ -55,6 +52,42 @@ export default function FeaturedVenues() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    let initialLoc = null;
+    try {
+      const saved = sessionStorage.getItem('rm_user_location');
+      if (saved) initialLoc = JSON.parse(saved);
+    } catch {}
+
+    // Fetch immediately on mount — never block UI waiting on GPS hardware
+    fetchFeaturedVenues(initialLoc);
+
+    if (!initialLoc?.lat && typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      navigator.permissions.query({ name: 'geolocation' }).then((perm) => {
+        if (perm.state === 'granted') {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              const gpsLoc = { lat: pos.coords.latitude, lng: pos.coords.longitude, city: initialLoc?.city || '' };
+              try { sessionStorage.setItem('rm_user_location', JSON.stringify(gpsLoc)); } catch {}
+              fetchFeaturedVenues(gpsLoc);
+            },
+            () => {},
+            { maximumAge: 300000, timeout: 4000 }
+          );
+        }
+      }).catch(() => {});
+    }
+
+    const onLocChange = (e) => {
+      const detail = e?.detail || null;
+      fetchFeaturedVenues(detail);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('rm-location-change', onLocChange);
+      return () => window.removeEventListener('rm-location-change', onLocChange);
+    }
+  }, []);
 
   if (loading) {
     return (
@@ -89,7 +122,7 @@ export default function FeaturedVenues() {
             Featured Venues at RentalMeet
           </h2>
           <p className="mt-2 text-sm text-gray-600 dark:text-slate-300 max-w-2xl mx-auto">
-            Discover our handpicked selection of premium venues designed to make every meeting and event exceptional.
+            Discover our handpicked selection of verified venues ranked by location, rating &amp; quality.
           </p>
         </div>
 
@@ -110,9 +143,12 @@ export default function FeaturedVenues() {
               >
                 {/* Image Container */}
                 <div className="relative h-48 overflow-hidden bg-gray-200 dark:bg-slate-800">
-                  <img
+                  <OptimizedImage
                     src={featuredImage}
                     alt={venue.businessName}
+                    fill
+                    quality={65}
+                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
                   />
 
@@ -170,13 +206,20 @@ export default function FeaturedVenues() {
                   </div>
 
                   {/* Verification Pill Overlay */}
-                  {isVenueVerified(venue) && (
-                    <div className="absolute bottom-3 right-3 z-10">
+                  <div className="absolute bottom-3 right-3 z-10">
+                    {isVenueVerified(venue) ? (
                       <span className="bg-emerald-600/95 text-white px-2 py-0.5 rounded-full flex items-center gap-1 shadow-md text-[10px] font-bold backdrop-blur-xs">
                         <CheckCircle2 className="w-3 h-3" /> Verified
                       </span>
-                    </div>
-                  )}
+                    ) : (
+                      <span
+                        title="Listed for Information — not yet fully verified"
+                        className="bg-blue-600/95 text-white px-2 py-0.5 rounded-full flex items-center gap-1 shadow-md text-[10px] font-bold backdrop-blur-xs"
+                      >
+                        <Info className="w-3 h-3" /> Info
+                      </span>
+                    )}
+                  </div>
 
                   {/* Coupon Badge — bottom-left overlay */}
                   {venue.activeCoupons?.length > 0 && (

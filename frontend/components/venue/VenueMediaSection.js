@@ -21,6 +21,7 @@ import {
 import { useAuthStore } from '@/lib/store';
 import toast from 'react-hot-toast';
 import ReelModal from '@/components/media/ReelModal';
+import { LazyVideoThumbnail, LazyImage } from '@/components/common/LazyMedia';
 
 export default function VenueMediaSection({ venue, sku }) {
   const { token, user } = useAuthStore();
@@ -37,6 +38,14 @@ export default function VenueMediaSection({ venue, sku }) {
   const [submittingComment, setSubmittingComment] = useState(false);
 
   const venueIdentifier = sku || venue?.sku || venue?._id;
+  const currentUid = user?._id || user?.id;
+  const venueOwnerId = venue?.owner?._id || venue?.owner || profile?.owner?.id;
+  const canViewPrivateStats = Boolean(
+    profile?.canViewStats ||
+      (user &&
+        (['admin', 'subadmin'].includes(user.role) ||
+          (venueOwnerId && currentUid && String(currentUid) === String(venueOwnerId))))
+  );
 
   // 1. Fetch Profile and Posts
   const fetchProfileAndPosts = async () => {
@@ -157,7 +166,7 @@ export default function VenueMediaSection({ venue, sku }) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ text: commentText.trim() })
+        body: JSON.stringify({ comment: commentText.trim() })
       });
       const data = await res.json();
       if (data.success) {
@@ -215,12 +224,12 @@ export default function VenueMediaSection({ venue, sku }) {
             {isFollowing ? (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                Following ({followersCount})
+                {canViewPrivateStats ? `Following (${followersCount})` : 'Following'}
               </>
             ) : (
               <>
                 <Sparkles className="w-3.5 h-3.5" />
-                Follow Venue ({followersCount})
+                {canViewPrivateStats ? `Follow Venue (${followersCount})` : 'Follow Venue'}
               </>
             )}
           </button>
@@ -235,8 +244,8 @@ export default function VenueMediaSection({ venue, sku }) {
         </div>
       </div>
 
-      {/* 2. Authentic Stats Bar */}
-      {profile && (
+      {/* 2. Authentic Stats Bar (Owner / Admin only for private stats) */}
+      {profile && canViewPrivateStats && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800 text-center">
           <div>
             <p className="text-lg font-extrabold text-slate-900 dark:text-white">{profile.stats?.posts || 0}</p>
@@ -258,11 +267,11 @@ export default function VenueMediaSection({ venue, sku }) {
       )}
 
       {/* 3. Tab Filter Buttons */}
-      <div className="flex items-center gap-2 border-b border-gray-100 dark:border-slate-800 pb-2">
+      <div className="flex items-center gap-2 border-b border-gray-100 dark:border-slate-800 pb-2.5">
         <button
           onClick={() => setActiveTab('posts')}
           className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${activeTab === 'posts'
-              ? 'bg-primary-600 text-white shadow-sm'
+              ? 'bg-gradient-to-r from-primary-500 to-primary-600 text-white shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
         >
@@ -273,18 +282,18 @@ export default function VenueMediaSection({ venue, sku }) {
         <button
           onClick={() => setActiveTab('videos')}
           className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${activeTab === 'videos'
-              ? 'bg-primary-600 text-white shadow-sm'
+              ? 'bg-gradient-to-r from-primary-500 to-primary-600 text-white shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
         >
           <Film className="w-3.5 h-3.5" />
-          Videos / Reels
+          Reels
         </button>
 
         <button
           onClick={() => setActiveTab('photos')}
           className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${activeTab === 'photos'
-              ? 'bg-primary-600 text-white shadow-sm'
+              ? 'bg-gradient-to-r from-primary-500 to-primary-600 text-white shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
         >
@@ -296,32 +305,31 @@ export default function VenueMediaSection({ venue, sku }) {
       {/* 4. Media Posts Grid */}
       {loading ? (
         <div className="py-12 flex items-center justify-center">
-          <div className="w-8 h-8 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
+          <div className="w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full animate-spin" />
         </div>
       ) : posts.length === 0 ? (
-        <div className="py-12 px-4 text-center rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-800 space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
+        <div className="py-12 px-4 text-center rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-800 space-y-3 bg-slate-50/40 dark:bg-slate-900/40">
+          <div className="w-12 h-12 rounded-full bg-primary-50 dark:bg-primary-950/40 border border-primary-100 dark:border-primary-800/50 text-primary-600 flex items-center justify-center mx-auto">
             <Camera className="w-6 h-6" />
           </div>
-          <p className="text-sm font-bold text-slate-700 dark:text-slate-300">No media posts published yet</p>
+          <p className="text-sm font-bold text-slate-800 dark:text-slate-200">No media posts published yet</p>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            The venue owner hasn't shared any {activeTab === 'videos' ? 'videos' : activeTab === 'photos' ? 'photos' : 'posts'} yet. Follow this venue to get notified when new setups are posted!
+            The venue owner hasn&apos;t shared any {activeTab === 'videos' ? 'reels' : activeTab === 'photos' ? 'photos' : 'posts'} yet. Follow this venue to get notified when new setups are posted!
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
           {posts.map((post) => (
             <div
               key={post._id}
               onClick={() => handleOpenPost(post)}
-              className="group relative aspect-[9/16] rounded-2xl overflow-hidden bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm cursor-pointer transition-all hover:shadow-xl hover:-translate-y-0.5"
+              className="group relative aspect-[4/5] rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-800 shadow-xs cursor-pointer transition-all hover:shadow-lg hover:-translate-y-0.5"
             >
               {post.mediaType === 'video' ? (
                 <div className="relative w-full h-full">
-                  <video
-                    src={post.mediaUrl}
-                    className="w-full h-full object-cover"
-                    preload="metadata"
+                  <LazyVideoThumbnail
+                    post={post}
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
                   <div className="absolute top-2.5 right-2.5 p-1.5 rounded-lg bg-black/70 text-white backdrop-blur-sm">
                     <Film className="w-3.5 h-3.5 text-purple-300" />
@@ -329,11 +337,10 @@ export default function VenueMediaSection({ venue, sku }) {
                 </div>
               ) : (
                 <div className="relative w-full h-full">
-                  <img
+                  <LazyImage
                     src={post.mediaUrl}
                     alt={post.title || 'Venue Photo'}
                     className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                    loading="lazy"
                   />
                   <div className="absolute top-2.5 right-2.5 p-1.5 rounded-lg bg-black/70 text-white backdrop-blur-sm">
                     <ImageIcon className="w-3.5 h-3.5 text-blue-300" />
@@ -341,23 +348,32 @@ export default function VenueMediaSection({ venue, sku }) {
                 </div>
               )}
 
-              {/* Bottom Gradient with Likes & Comments */}
+              {/* Bottom Gradient with Stats (Likes/Views for Owner/Admin only) */}
               <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/85 via-black/45 to-transparent text-white">
                 <p className="text-xs font-bold line-clamp-1 drop-shadow mb-1">{post.title || 'Venue Reel'}</p>
-                <div className="flex items-center justify-between text-[11px] text-white/90 font-semibold">
-                  <span className="flex items-center gap-1">
-                    <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500" />
-                    {post.likesCount || 0}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    {post.commentsCount || 0}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Eye className="w-3.5 h-3.5" />
-                    {post.viewsCount || 0}
-                  </span>
-                </div>
+                {canViewPrivateStats ? (
+                  <div className="flex items-center justify-between text-[11px] text-white/90 font-semibold">
+                    <span className="flex items-center gap-1">
+                      <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500" />
+                      {post.likesCount || 0}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      {post.commentsCount || 0}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Eye className="w-3.5 h-3.5" />
+                      {post.viewsCount || 0}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center text-[11px] text-white/90 font-semibold">
+                    <span className="flex items-center gap-1">
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      {post.commentsCount || 0}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -373,44 +389,19 @@ export default function VenueMediaSection({ venue, sku }) {
             businessName: venue?.businessName,
             profilePhoto: venue?.images?.[0] || profile?.profilePhoto,
             location: venue?.location,
-            sku: venueIdentifier
+            sku: venueIdentifier,
+            canViewStats: canViewPrivateStats,
+            owner: { id: venueOwnerId }
           }}
           token={token}
+          canViewStats={canViewPrivateStats}
           onClose={() => setActivePost(null)}
           onSelectPost={(p) => handleOpenPost(p)}
-          onToggleLike={(p) => handleToggleLike(p._id)}
-          onToggleSave={() => { }}
-          onAddComment={async (text) => {
-            if (!token) {
-              toast.error('Please log in to comment');
-              return;
-            }
-            try {
-              const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/media-profile/posts/${activePost._id}/comment`, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${token}`
-                },
-                body: JSON.stringify({ comment: text })
-              });
-              const data = await res.json();
-              if (data.success) {
-                const newComment = {
-                  userName: user?.name || 'You',
-                  text: text,
-                  createdAt: new Date().toISOString()
-                };
-                setActivePost((prev) => ({
-                  ...prev,
-                  comments: [...(prev.comments || []), newComment],
-                  commentsCount: (prev.commentsCount || 0) + 1
-                }));
-                toast.success('Comment posted!');
-              }
-            } catch (err) {
-              console.error('Error posting comment:', err);
-            }
+          onToggleLike={() => {}}
+          onToggleSave={() => {}}
+          onPostUpdated={(updatedPost) => {
+            setActivePost(updatedPost);
+            setPosts((prev) => prev.map((item) => (item._id === updatedPost._id ? updatedPost : item)));
           }}
         />
       )}

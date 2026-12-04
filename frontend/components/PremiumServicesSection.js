@@ -2,9 +2,10 @@
 
 import { useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
+import OptimizedImage from '@/components/common/OptimizedImage';
 import {
   Utensils, Sparkles, Camera, Music, Flower2, Truck, Shield,
-  Package, Star, MapPin, CheckCircle2, ArrowRight, Building2
+  Package, Star, MapPin, CheckCircle2, ArrowRight, Building2, Info, Briefcase
 } from 'lucide-react';
 
 const CATEGORY_ICONS = {
@@ -117,9 +118,12 @@ export default function PremiumServicesSection() {
                 >
                   {/* Card Image & Badges */}
                   <div className="relative aspect-[16/10] overflow-hidden bg-gray-100 dark:bg-slate-700">
-                    <img
+                    <OptimizedImage
                       src={cardImage}
                       alt={svc.title}
+                      fill
+                      quality={65}
+                      sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
@@ -132,12 +136,19 @@ export default function PremiumServicesSection() {
                       </span>
                     </div>
 
-                    {/* Top-Right Verified Badge */}
+                    {/* Top-Right Verified / Info Badge */}
                     <div className="absolute top-2.5 right-2.5">
-                      <span className="inline-flex items-center gap-1 bg-emerald-600 text-white text-[11px] font-bold px-2 py-0.5 rounded-full shadow-sm">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Verified
-                      </span>
+                      {svc.isVerified ? (
+                        <span className="inline-flex items-center gap-1 bg-emerald-600 text-white text-[11px] font-bold px-2 py-0.5 rounded-full shadow-sm">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Verified
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 bg-slate-800/85 text-white text-[11px] font-bold px-2 py-0.5 rounded-full shadow-sm">
+                          <Info className="h-3 w-3 text-amber-300" />
+                          Info
+                        </span>
+                      )}
                     </div>
 
                     {/* Bottom City Overlay */}
@@ -155,11 +166,34 @@ export default function PremiumServicesSection() {
                         {svc.title}
                       </h3>
 
-                      {/* Vendor / Company Name */}
-                      <div className="flex items-center gap-1 text-xs text-gray-500 dark:text-slate-400 mb-2">
-                        <Building2 className="h-3 w-3 text-gray-400 shrink-0" />
-                        <span className="truncate font-medium">{companyName}</span>
+                      {/* Vendor / Company Name + Experience */}
+                      <div className="flex items-center justify-between gap-1.5 text-xs text-gray-500 dark:text-slate-400 mb-1.5">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <Building2 className="h-3 w-3 text-gray-400 shrink-0" />
+                          <span className="truncate font-medium">{companyName}</span>
+                        </div>
+                        {Number(svc.experienceYears) > 0 && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-[10px] font-bold shrink-0">
+                            <Briefcase className="w-2.5 h-2.5" />
+                            {svc.experienceYears}+ Yrs Exp
+                          </span>
+                        )}
                       </div>
+
+                      {svc.specialization?.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mb-1">
+                          {svc.specialization.slice(0, 2).map((sp, i) => (
+                            <span key={i} className="text-[10px] bg-primary-50 dark:bg-primary-950/40 text-primary-700 dark:text-primary-300 px-1.5 py-0.5 rounded-full font-semibold">
+                              {sp}
+                            </span>
+                          ))}
+                          {svc.specialization.length > 2 && (
+                            <span className="text-[10px] text-gray-400 font-semibold self-center">
+                              +{svc.specialization.length - 2}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Rating & Pricing Row */}

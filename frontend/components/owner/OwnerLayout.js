@@ -5,10 +5,11 @@ import { useAuthStore } from '@/lib/store';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import NotificationBell from '@/components/NotificationBell';
+import VenueLimitUpgradeModal from '@/components/owner/VenueLimitUpgradeModal';
 import {
   Building2, Calendar, User, LogOut, Menu, X, 
   Home, Plus, ChevronLeft, ChevronRight, Bell, Tag, FileText, IndianRupee, MessageSquare, ClipboardList,
-  Sparkles, Camera, Users
+  Sparkles, Camera, Users, Lock
 } from 'lucide-react';
 
 export default function OwnerLayout({ children, title, subtitle }) {
@@ -19,6 +20,26 @@ export default function OwnerLayout({ children, title, subtitle }) {
   const [hydrated, setHydrated] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [ownerPlan, setOwnerPlan] = useState('pro');
+  const [subStatus, setSubStatus] = useState(null);
+  const [venueLimitModalOpen, setVenueLimitModalOpen] = useState(false);
+
+  const loadOwnerSubStatus = () => {
+    if (!token || user?.role !== 'owner') return;
+    fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'}/subscription/my-status`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success) {
+          setSubStatus(d);
+          if (d?.subscription?.plan) {
+            setOwnerPlan(d.subscription.plan);
+          }
+        }
+      })
+      .catch(() => {});
+  };
 
   useEffect(() => {
     setHydrated(true);
@@ -28,8 +49,18 @@ export default function OwnerLayout({ children, title, subtitle }) {
     if (!hydrated) return;
     if (!token || user?.role !== 'owner') {
       router.push('/login');
+      return;
     }
+    loadOwnerSubStatus();
   }, [token, user, hydrated, router]);
+
+  const venueLimitReached = Boolean(
+    subStatus &&
+      (subStatus.limitReached ||
+        ((subStatus.limits?.maxVenues ?? 1) < 99999 &&
+          (subStatus.usage?.venuesCount ?? subStatus.venuesCount ?? 0) >=
+            (subStatus.limits?.maxVenues ?? 1)))
+  );
 
   const handleLogout = () => {
     logout();
@@ -87,13 +118,34 @@ export default function OwnerLayout({ children, title, subtitle }) {
             const Icon = item.icon;
             const active = pathname === item.href || pathname.startsWith(item.href + '/');
             return (
-              <Link key={item.href} href={item.href} onClick={() => setSidebarOpen(false)}
+              <Link key={item.href} href={item.href}
+                onClick={(e) => {
+                  setSidebarOpen(false);
+                  if (item.href === '/register-venue' && venueLimitReached) {
+                    e.preventDefault();
+                    setVenueLimitModalOpen(true);
+                  }
+                }}
                 title={isCollapsed ? item.label : undefined}
                 className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
                   active ? 'bg-primary-500 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
                 } ${isCollapsed ? 'justify-center' : ''}`}>
                 <Icon className="w-4 h-4 flex-shrink-0" />
-                {!isCollapsed && item.label}
+                {!isCollapsed && (
+                  <span className="flex-1 flex items-center justify-between gap-2 truncate">
+                    <span className="truncate">{item.label}</span>
+                    {item.href === '/owner/push-notifications' && ownerPlan === 'starter' && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-100 text-amber-800 uppercase shrink-0">
+                        <Lock className="w-2.5 h-2.5" /> Pro
+                      </span>
+                    )}
+                    {item.href === '/register-venue' && venueLimitReached && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-rose-100 text-rose-700 uppercase shrink-0">
+                        <Lock className="w-2.5 h-2.5" /> Upgrade
+                      </span>
+                    )}
+                  </span>
+                )}
               </Link>
             );
           })}
@@ -153,6 +205,16 @@ export default function OwnerLayout({ children, title, subtitle }) {
           </div>
         </main>
       </div>
+      <VenueLimitUpgradeModal
+        isOpen={venueLimitModalOpen}
+        onClose={() => setVenueLimitModalOpen(false)}
+        initialSubStatus={subStatus}
+        onUpgraded={() => {
+          loadOwnerSubStatus();
+          setVenueLimitModalOpen(false);
+          router.push('/register-venue');
+        }}
+      />
     </div>
   );
 }

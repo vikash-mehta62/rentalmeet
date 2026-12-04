@@ -355,6 +355,8 @@ export default function OwnerVenueEditModal({
     }
   };
   const [apiVenueCategories, setApiVenueCategories] = useState([]);
+  const [venueTypeDocs, setVenueTypeDocs] = useState([]);
+  const [descriptionTouched, setDescriptionTouched] = useState(false);
 
   useEffect(() => {
     fetchVenueTypes();
@@ -365,6 +367,7 @@ export default function OwnerVenueEditModal({
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`);
       const data = await res.json();
       if (data.success && Array.isArray(data.venueTypes)) {
+        setVenueTypeDocs(data.venueTypes);
         setApiVenueCategories(data.venueTypes.map(vt => vt.name));
       }
     } catch (e) {
@@ -395,7 +398,6 @@ export default function OwnerVenueEditModal({
       area: '',
       pincode: '',
       googleMapLink: '',
-      parkingAvailability: 'None',
       parkingDetails: {
         type: 'None',
         carsCapacity: 0,
@@ -552,11 +554,34 @@ export default function OwnerVenueEditModal({
     termsAccepted: true
   });
 
-  const availableCategories = Array.from(new Set([
-    ...DEFAULT_VENUE_CATEGORIES,
-    ...apiVenueCategories,
-    ...(formData?.venueType || [])
-  ]));
+  const availableCategories = Array.from(new Set(
+    apiVenueCategories.length > 0
+      ? [...apiVenueCategories, ...(formData?.venueType || [])]
+      : [...DEFAULT_VENUE_CATEGORIES, ...(formData?.venueType || [])]
+  ));
+
+  useEffect(() => {
+    if (!venue || venueTypeDocs.length === 0) return;
+    const idMap = new Map(venueTypeDocs.map((vt) => [String(vt._id), vt.name]));
+    const linkedIds = Array.isArray(venue.venueTypeIds) ? venue.venueTypeIds : [];
+    if (linkedIds.length > 0) {
+      const canonical = linkedIds.map((id) => idMap.get(String(id))).filter(Boolean);
+      if (canonical.length > 0) {
+        setFormData((prev) => ({ ...prev, venueType: Array.from(new Set(canonical)) }));
+      }
+    }
+  }, [venue, venueTypeDocs]);
+
+  useEffect(() => {
+    if (!venue && !descriptionTouched && (!formData.description || !formData.description.trim()) && venueTypeDocs.length > 0) {
+      const descs = (formData.venueType || [])
+        .map((name) => venueTypeDocs.find((vt) => vt.name.toLowerCase() === String(name).toLowerCase())?.description)
+        .filter(Boolean);
+      if (descs.length > 0) {
+        setFormData((prev) => ({ ...prev, description: descs.join('\n\n').slice(0, 950) }));
+      }
+    }
+  }, [venue, venueTypeDocs]);
 
   // State & City Lists
   const stateOptions = State.getStatesOfCountry('IN').map((s) => ({
@@ -599,13 +624,12 @@ export default function OwnerVenueEditModal({
           area: venue.location?.area || '',
           pincode: venue.location?.pincode || '',
           googleMapLink: venue.location?.googleMapLink || '',
-          parkingAvailability: venue.parkingDetails?.type || venue.location?.parkingAvailability || 'None',
           parkingDetails: {
-            type: venue.parkingDetails?.type || venue.location?.parkingAvailability || 'None',
-            carsCapacity: venue.parkingDetails?.cars?.capacity || venue.location?.parkingDetails?.carsCapacity || 0,
-            twoWheelerCapacity: venue.parkingDetails?.twoWheelers?.capacity || venue.location?.parkingDetails?.twoWheelerCapacity || 0,
-            carCharges: venue.parkingDetails?.cars?.chargePerVehicle || venue.location?.parkingDetails?.carCharges || 0,
-            twoWheelerCharges: venue.parkingDetails?.twoWheelers?.chargePerVehicle || venue.location?.parkingDetails?.twoWheelerCharges || 0
+            type: venue.location?.parkingDetails?.type || 'None',
+            carsCapacity: venue.location?.parkingDetails?.carsCapacity || 0,
+            twoWheelerCapacity: venue.location?.parkingDetails?.twoWheelerCapacity || 0,
+            carCharges: venue.location?.parkingDetails?.carCharges || 0,
+            twoWheelerCharges: venue.location?.parkingDetails?.twoWheelerCharges || 0
           },
           nearestBusAuto: venue.location?.nearestBusAuto || '',
           nearestMetroTrain: venue.location?.nearestMetroTrain || ''
@@ -851,6 +875,9 @@ export default function OwnerVenueEditModal({
       const payload = {
         businessName: formData.businessName.trim(),
         venueType: formData.venueType,
+        venueTypeIds: venueTypeDocs
+          .filter((vt) => (formData.venueType || []).some((n) => String(n).toLowerCase() === vt.name.toLowerCase()))
+          .map((vt) => vt._id),
         foodType: formData.foodType,
         capacity: formData.capacity,
         areaSqft: Number(formData.areaSqft) || 1000,
@@ -861,27 +888,12 @@ export default function OwnerVenueEditModal({
 
         location: {
           ...formData.location,
-          parkingAvailability: formData.location.parkingDetails.type,
           parkingDetails: {
             ...formData.location.parkingDetails,
             carsCapacity: Number(formData.location.parkingDetails.carsCapacity || 0),
             twoWheelerCapacity: Number(formData.location.parkingDetails.twoWheelerCapacity || 0),
             carCharges: Number(formData.location.parkingDetails.carCharges || 0),
             twoWheelerCharges: Number(formData.location.parkingDetails.twoWheelerCharges || 0)
-          }
-        },
-
-        parkingDetails: {
-          type: formData.location.parkingDetails.type,
-          cars: {
-            capacity: Number(formData.location.parkingDetails.carsCapacity || 0),
-            chargePerVehicle: Number(formData.location.parkingDetails.carCharges || 0),
-            isChargeable: formData.location.parkingDetails.type === 'Paid'
-          },
-          twoWheelers: {
-            capacity: Number(formData.location.parkingDetails.twoWheelerCapacity || 0),
-            chargePerVehicle: Number(formData.location.parkingDetails.twoWheelerCharges || 0),
-            isChargeable: formData.location.parkingDetails.type === 'Paid'
           }
         },
 
@@ -1048,7 +1060,7 @@ export default function OwnerVenueEditModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-[120] bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
       <div className="bg-white dark:bg-slate-900 w-full max-w-5xl rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
 
         {/* ── Modal Header ──────────────────────────────────────────────────── */}
@@ -1098,23 +1110,30 @@ export default function OwnerVenueEditModal({
         </div>
 
         {/* ── 10 Tabs Horizontal Navigation ─────────────────────────────────── */}
-        <div className="border-b border-gray-200 dark:border-slate-800 bg-gray-50 dark:bg-slate-950 px-3 overflow-x-auto flex-shrink-0 no-scrollbar">
-          <div className="flex gap-1.5 py-2 min-w-max">
+        <div className="border-b border-gray-200 dark:border-slate-800 bg-gray-50 dark:bg-slate-950 px-3 flex-shrink-0">
+          <div className="flex flex-wrap gap-1.5 py-2">
             {TABS.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
+              const isOptional = ['catering', 'facilities', 'social'].includes(tab.id);
               return (
                 <button
                   key={tab.id}
+                  type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                     isActive
                       ? 'bg-primary-600 text-white shadow-sm scale-[1.02]'
                       : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-200/60 dark:hover:bg-slate-800'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
-                  <span>{tab.label}</span>
+                  <span>
+                    {tab.label}
+                    {!isOptional && (
+                      <span className={`font-black ml-0.5 ${isActive ? 'text-red-200' : 'text-red-500'}`}>*</span>
+                    )}
+                  </span>
                 </button>
               );
             })}
@@ -1181,7 +1200,18 @@ export default function OwnerVenueEditModal({
                             const updated = isSelected
                               ? formData.venueType.filter((t) => t !== cat)
                               : [...formData.venueType, cat];
-                            setFormData({ ...formData, venueType: updated });
+                            setFormData((prev) => {
+                              let nextDesc = prev.description;
+                              if (!currentVenueId || !descriptionTouched) {
+                                const autoDescs = updated
+                                  .map((name) => venueTypeDocs.find((vt) => vt.name.toLowerCase() === String(name).toLowerCase())?.description)
+                                  .filter(Boolean);
+                                if (autoDescs.length > 0) {
+                                  nextDesc = autoDescs.join('\n\n').slice(0, 950);
+                                }
+                              }
+                              return { ...prev, venueType: updated, description: nextDesc };
+                            });
                           }}
                           className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border flex items-center gap-1.5 cursor-pointer ${
                             isSelected
@@ -1331,7 +1361,7 @@ export default function OwnerVenueEditModal({
                 <textarea
                   rows={4}
                   value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                  onChange={(e) => { setDescriptionTouched(true); setFormData({ ...formData, description: e.target.value }); }}
                   className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-gray-300 dark:border-slate-700 dark:bg-slate-800 focus:ring-2 focus:ring-primary-500"
                   placeholder="Describe your venue ambiance, highlights, perfect use-cases (weddings, meetings, birthdays)..."
                 />
@@ -1555,7 +1585,6 @@ export default function OwnerVenueEditModal({
                         ...formData,
                         location: {
                           ...formData.location,
-                          parkingAvailability: opt,
                           parkingDetails: { ...formData.location.parkingDetails, type: opt }
                         }
                       })}

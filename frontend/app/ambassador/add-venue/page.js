@@ -88,9 +88,19 @@ const PHOTO_SLOTS = [
 
 export default function AmbassadorAddVenuePage() {
   const [apiVenueCategories, setApiVenueCategories] = useState([]);
+  const [venueTypeDocs, setVenueTypeDocs] = useState([]);
+  const [descriptionTouched, setDescriptionTouched] = useState(false);
 
   useEffect(() => {
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`)      .then(r => r.json())      .then(d => { if (d.success && Array.isArray(d.venueTypes)) setApiVenueCategories(d.venueTypes.map(vt => vt.name)); })      .catch(e => console.error('Error fetching venue types:', e));
+    fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`)
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && Array.isArray(d.venueTypes)) {
+          setVenueTypeDocs(d.venueTypes);
+          setApiVenueCategories(d.venueTypes.map(vt => vt.name));
+        }
+      })
+      .catch(e => console.error('Error fetching venue types:', e));
   }, []);
 
     const router = useRouter();
@@ -176,11 +186,11 @@ export default function AmbassadorAddVenuePage() {
     termsAccepted: false
   });
 
-  const availableCategories = Array.from(new Set([
-    ...DEFAULT_VENUE_CATEGORIES,
-    ...apiVenueCategories,
-    ...(formData?.categories || formData?.venueType || [])
-  ]));
+  const availableCategories = Array.from(new Set(
+    apiVenueCategories.length > 0
+      ? [...apiVenueCategories, ...(formData?.categories || formData?.venueType || [])]
+      : [...DEFAULT_VENUE_CATEGORIES, ...(formData?.categories || formData?.venueType || [])]
+  ));
 
   // UI helpers
   const [submitting, setSubmitting] = useState(false);
@@ -241,7 +251,14 @@ export default function AmbassadorAddVenuePage() {
       const updated = exists
         ? prev.categories.filter((c) => c !== cat)
         : [...prev.categories, cat];
-      return { ...prev, categories: updated };
+      let nextDesc = prev.description;
+      if (!descriptionTouched) {
+        const autoDescs = updated
+          .map((name) => venueTypeDocs.find((vt) => vt.name.toLowerCase() === String(name).toLowerCase())?.description)
+          .filter(Boolean);
+        nextDesc = autoDescs.join('\n\n').slice(0, 950);
+      }
+      return { ...prev, categories: updated, description: nextDesc };
     });
   };
 
@@ -548,6 +565,9 @@ export default function AmbassadorAddVenuePage() {
         businessName: formData.venueName.trim(),
         description: formData.description?.trim() || undefined,
         venueType: formData.categories,
+        venueTypeIds: venueTypeDocs
+          .filter((vt) => (formData.categories || []).some((n) => String(n).toLowerCase() === vt.name.toLowerCase()))
+          .map((vt) => vt._id),
         foodType: formData.foodType,
         capacity: formData.capacity,
         areaSqft: Number(formData.totalAreaSqft),
@@ -583,7 +603,6 @@ export default function AmbassadorAddVenuePage() {
             `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
               formData.venueName + ' ' + formData.city
             )}`,
-          parkingAvailability: formData.parkingType,
           parkingDetails: {
             type: formData.parkingType,
             carsCapacity: Number(formData.parkingCarsCapacity || 0),
@@ -981,7 +1000,7 @@ export default function AmbassadorAddVenuePage() {
               <textarea
                 rows={3}
                 value={formData.description}
-                onChange={(e) => handleChange('description', e.target.value)}
+                onChange={(e) => { setDescriptionTouched(true); handleChange('description', e.target.value); }}
                 placeholder="Brief description about the venue, facilities, suitable events..."
                 className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:ring-2 focus:ring-primary-500 focus:outline-none resize-none"
               />

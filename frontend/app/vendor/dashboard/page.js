@@ -1,22 +1,54 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/store';
 import VendorLayout from '@/components/vendor/VendorLayout';
 import Link from 'next/link';
-import toast from 'react-hot-toast';
 import {
   Plus, TrendingUp, Briefcase, CheckCircle2, Clock,
-  XCircle, AlertCircle, Edit, Eye, IndianRupee, MapPin
+  XCircle, AlertCircle, Edit, IndianRupee, MapPin, Users, UserCheck, BookOpen
 } from 'lucide-react';
+import CrmAnalyticsCharts from '@/components/dashboard/CrmAnalyticsCharts';
+import DashboardCustomizer, {
+  useDashboardPreferences,
+  DraggableDashboardSection
+} from '@/components/dashboard/DashboardCustomizer';
+
+const VENDOR_DASHBOARD_SECTIONS = [
+  { id: 'service_overview', label: 'Services Overview', description: 'Total, Approved, Pending, Draft services & enquiries' },
+  { id: 'booking_statuses', label: 'Booking Statuses Breakdown', description: 'Enquiry, Pending, Confirmed, Completed, Cancelled & Revenue cards' },
+  { id: 'customers', label: 'Customer Insights', description: 'Total Customers, Repeat Customers (>1 booking) & New Customers' },
+  { id: 'crm_charts', label: 'CRM Analytics Charts', description: '6-month bookings/revenue chart & top services' },
+  { id: 'my_services', label: 'My Services', description: 'Latest service listings & status' },
+  { id: 'recent_enquiries', label: 'Recent Bookings & Enquiries', description: 'Latest client enquiries & bookings' },
+];
 
 export default function VendorDashboard() {
   const { token } = useAuthStore();
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
-  const [stats, setStats] = useState({ total: 0, approved: 0, pending: 0, rejected: 0 });
+  const [draggedId, setDraggedId] = useState(null);
+  const [stats, setStats] = useState({
+    total: 0, approved: 0, pending: 0, draft: 0, rejected: 0,
+    totalCustomers: 0, repeatCustomers: 0, newCustomers: 0,
+    serviceBookingStats: { total: 0, enquiry: 0, pending: 0, confirmed: 0, completed: 0, cancelled: 0, totalRevenue: 0 },
+    crmCharts: { monthlyTrend: [], topServices: [] }
+  });
   const [services, setServices] = useState([]);
   const [recentBookings, setRecentBookings] = useState([]);
   const [bookingStats, setBookingStats] = useState({ total: 0, enquiry: 0 });
+
+  const {
+    prefs,
+    isVisible,
+    toggleVisibility,
+    moveSection,
+    reorderSections,
+    resetPreferences,
+    saving,
+    savedNotice
+  } = useDashboardPreferences('vendor', VENDOR_DASHBOARD_SECTIONS);
 
   useEffect(() => {
     if (token) fetchDashboard();
@@ -30,11 +62,11 @@ export default function VendorDashboard() {
         fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor/service-bookings`, { headers: { Authorization: `Bearer ${token}` } }),
       ]);
       const [svcData, statsData, bookData] = await Promise.all([svcRes.json(), statsRes.json(), bookRes.json()]);
-      if (svcData.success) setServices(svcData.services.slice(0, 5));
-      if (statsData.success) setStats(statsData.stats);
+      if (svcData.success) setServices((svcData.services || []).slice(0, 5));
+      if (statsData.success) setStats((prev) => ({ ...prev, ...statsData.stats }));
       if (bookData.success) {
-        setRecentBookings(bookData.bookings.slice(0, 3));
-        setBookingStats(bookData.stats);
+        setRecentBookings((bookData.bookings || []).slice(0, 5));
+        setBookingStats(bookData.stats || { total: 0, enquiry: 0 });
       }
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
@@ -66,34 +98,139 @@ export default function VendorDashboard() {
     );
   }
 
-  return (
-    <VendorLayout title="Dashboard" subtitle="Manage your services">
+  const sb = stats.serviceBookingStats || {};
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+  const sectionRenderers = {
+    service_overview: () => (
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         {[
-          { label: 'Total Services', value: stats.total,    color: 'bg-white border-gray-100',         text: 'text-gray-800' },
-          { label: 'Approved',       value: stats.approved, color: 'bg-green-50 border-green-200',     text: 'text-green-700' },
-          { label: 'Pending Review', value: stats.pending,  color: 'bg-yellow-50 border-yellow-200',   text: 'text-yellow-700' },
-          { label: 'Rejected',       value: stats.rejected, color: 'bg-red-50 border-red-200',         text: 'text-red-700' },
-          { label: 'Enquiries',      value: bookingStats.enquiry, color: 'bg-blue-50 border-blue-200', text: 'text-blue-700' },
-        ].map(({ label, value, color, text }) => (
-          <div key={label} className={`rounded-xl border shadow-sm p-4 ${color}`}>
+          { label: 'Total Services', value: stats.total || 0, href: '/vendor/services', color: 'bg-white border-gray-100', text: 'text-gray-800' },
+          { label: 'Approved', value: stats.approved || 0, href: '/vendor/services', color: 'bg-green-50 border-green-200', text: 'text-green-700' },
+          { label: 'Pending Review', value: stats.pending || 0, href: '/vendor/services', color: 'bg-yellow-50 border-yellow-200', text: 'text-yellow-700' },
+          { label: 'Draft / Rejected', value: (stats.draft || 0) + (stats.rejected || 0), href: '/vendor/services', color: 'bg-red-50 border-red-200', text: 'text-red-700' },
+          { label: 'Enquiries', value: sb.enquiry ?? bookingStats.enquiry ?? 0, href: '/vendor/bookings?status=enquiry', color: 'bg-blue-50 border-blue-200', text: 'text-blue-700' },
+        ].map(({ label, value, href, color, text }) => (
+          <button
+            key={label}
+            type="button"
+            onClick={() => router.push(href)}
+            className={`text-left rounded-xl border shadow-sm p-4 hover:shadow-md transition-all cursor-pointer ${color}`}
+          >
             <p className="text-xs text-gray-500 mb-1">{label}</p>
             <p className={`text-2xl font-bold ${text}`}>{value}</p>
-          </div>
+          </button>
         ))}
       </div>
+    ),
 
-      {/* My Services */}
-      <div className="bg-white rounded-2xl shadow-soft border border-gray-100 p-6 mb-6">
+    booking_statuses: () => (
+      <div className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-base font-bold text-gray-800 flex items-center gap-2">
+            <BookOpen className="w-4 h-4 text-primary-600" /> Service Booking Statuses
+          </h3>
+          <Link href="/vendor/bookings" className="text-xs font-semibold text-primary-600 hover:underline">
+            View All Bookings →
+          </Link>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          {[
+            { label: 'All Bookings', val: sb.total || 0, href: '/vendor/bookings', cls: 'bg-slate-50 border-slate-200 text-slate-800' },
+            { label: 'Confirmed', val: sb.confirmed || 0, href: '/vendor/bookings?status=confirmed', cls: 'bg-green-50 border-green-200 text-green-700' },
+            { label: 'Pending', val: sb.pending || 0, href: '/vendor/bookings?status=pending', cls: 'bg-amber-50 border-amber-200 text-amber-700' },
+            { label: 'Completed', val: sb.completed || 0, href: '/vendor/bookings?status=completed', cls: 'bg-blue-50 border-blue-200 text-blue-700' },
+            { label: 'Cancelled', val: sb.cancelled || 0, href: '/vendor/bookings?status=cancelled', cls: 'bg-red-50 border-red-200 text-red-700' },
+            { label: 'Total Revenue', val: `₹${(sb.totalRevenue || 0).toLocaleString('en-IN')}`, href: '/vendor/payments', cls: 'bg-purple-50 border-purple-200 text-purple-700' },
+          ].map((c) => (
+            <button
+              key={c.label}
+              type="button"
+              onClick={() => router.push(c.href)}
+              className={`text-left rounded-xl border p-4 hover:shadow-md transition-all cursor-pointer ${c.cls}`}
+            >
+              <p className="text-xl font-extrabold truncate">{c.val}</p>
+              <p className="text-xs font-bold mt-1">{c.label}</p>
+            </button>
+          ))}
+        </div>
+      </div>
+    ),
+
+    customers: () => (
+      <div className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-base font-bold text-gray-800 flex items-center gap-2">
+            <Users className="w-4 h-4 text-emerald-600" /> Customer CRM Overview
+          </h3>
+          <Link href="/vendor/customers" className="text-xs font-semibold text-primary-600 hover:underline">
+            View Customers →
+          </Link>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <button
+            type="button"
+            onClick={() => router.push('/vendor/customers')}
+            className="text-left rounded-xl border border-sky-200 bg-sky-50 p-4 hover:shadow-md transition-all cursor-pointer flex items-center justify-between"
+          >
+            <div>
+              <p className="text-xs font-bold text-sky-700 uppercase">Total Customers</p>
+              <p className="text-3xl font-black text-sky-900 mt-1">{stats.totalCustomers || 0}</p>
+              <p className="text-[11px] text-sky-600 mt-0.5">Unique booked clients</p>
+            </div>
+            <Users className="w-8 h-8 text-sky-500" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => router.push('/vendor/customers?filter=repeat')}
+            className="text-left rounded-xl border border-emerald-200 bg-emerald-50 p-4 hover:shadow-md transition-all cursor-pointer flex items-center justify-between"
+          >
+            <div>
+              <p className="text-xs font-bold text-emerald-700 uppercase">Repeat Customers (&gt;1 Booking)</p>
+              <p className="text-3xl font-black text-emerald-900 mt-1">{stats.repeatCustomers || 0}</p>
+              <p className="text-[11px] text-emerald-600 mt-0.5">Click to view repeat buyers</p>
+            </div>
+            <UserCheck className="w-8 h-8 text-emerald-500" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => router.push('/vendor/customers')}
+            className="text-left rounded-xl border border-violet-200 bg-violet-50 p-4 hover:shadow-md transition-all cursor-pointer flex items-center justify-between"
+          >
+            <div>
+              <p className="text-xs font-bold text-violet-700 uppercase">First-Time Clients</p>
+              <p className="text-3xl font-black text-violet-900 mt-1">{stats.newCustomers || 0}</p>
+              <p className="text-[11px] text-violet-600 mt-0.5">Potential repeat opportunities</p>
+            </div>
+            <TrendingUp className="w-8 h-8 text-violet-500" />
+          </button>
+        </div>
+      </div>
+    ),
+
+    crm_charts: () => (
+      <CrmAnalyticsCharts
+        monthlyTrend={stats.crmCharts?.monthlyTrend || []}
+        channelSplit={[
+          { name: 'Confirmed', value: sb.confirmed || 0 },
+          { name: 'Completed', value: sb.completed || 0 },
+          { name: 'Pending/Enquiry', value: (sb.pending || 0) + (sb.enquiry || 0) },
+          { name: 'Cancelled', value: sb.cancelled || 0 }
+        ]}
+        topEntities={stats.crmCharts?.topServices || []}
+        topEntityLabel="Top Performing Services"
+        subtitle="6-Month Service Booking & Revenue Performance"
+      />
+    ),
+
+    my_services: () => (
+      <div className="bg-white rounded-2xl shadow-soft border border-gray-100 p-6">
         <div className="flex items-center justify-between mb-5">
           <h2 className="text-xl font-bold text-gray-800">My Services</h2>
-          <div className="flex items-center gap-3">
-            <Link href="/vendor/services" className="text-primary-500 hover:text-primary-600 font-semibold flex items-center gap-1 text-sm">
-              View All <TrendingUp className="w-4 h-4" />
-            </Link>
-          </div>
+          <Link href="/vendor/services" className="text-primary-500 hover:text-primary-600 font-semibold flex items-center gap-1 text-sm">
+            View All <TrendingUp className="w-4 h-4" />
+          </Link>
         </div>
 
         {services.length === 0 ? (
@@ -130,12 +267,10 @@ export default function VendorDashboard() {
                   </div>
                   <div className="flex flex-col items-end gap-2 flex-shrink-0">
                     {getStatusBadge(svc.status)}
-                    <div className="flex gap-2">
-                      <Link href={`/vendor/services/${svc._id}`}
-                        className="p-1.5 text-primary-600 hover:bg-primary-50 rounded-lg transition-colors">
-                        <Edit className="w-4 h-4" />
-                      </Link>
-                    </div>
+                    <Link href={`/vendor/services/${svc._id}`}
+                      className="p-1.5 text-primary-600 hover:bg-primary-50 rounded-lg transition-colors">
+                      <Edit className="w-4 h-4" />
+                    </Link>
                   </div>
                 </div>
                 {svc.status === 'rejected' && svc.rejectionReason && (
@@ -148,14 +283,17 @@ export default function VendorDashboard() {
           </div>
         )}
       </div>
+    ),
 
-      {/* Recent Bookings */}
-      {recentBookings.length > 0 && (
-        <div className="bg-white rounded-2xl shadow-soft border border-gray-100 p-6 mb-6">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xl font-bold text-gray-800">Recent Enquiries</h2>
-            <Link href="/vendor/bookings" className="text-primary-500 hover:text-primary-600 font-semibold text-sm">View All</Link>
-          </div>
+    recent_enquiries: () => (
+      <div className="bg-white rounded-2xl shadow-soft border border-gray-100 p-6">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-xl font-bold text-gray-800">Recent Bookings &amp; Enquiries</h2>
+          <Link href="/vendor/bookings" className="text-primary-500 hover:text-primary-600 font-semibold text-sm">View All</Link>
+        </div>
+        {recentBookings.length === 0 ? (
+          <p className="text-sm text-gray-400 text-center py-6">No bookings received yet</p>
+        ) : (
           <div className="space-y-3">
             {recentBookings.map(b => (
               <div key={b._id} className="flex items-center justify-between p-3 bg-gray-50 rounded-xl">
@@ -174,19 +312,56 @@ export default function VendorDashboard() {
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
+    ),
+  };
 
-      {/* Add Service CTA */}
-      {services.length === 0 && (
-        <div className="mb-6">
-          <Link href="/vendor/services/new"
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-500 hover:bg-primary-600 text-white rounded-xl font-bold text-sm transition-colors">
-            <Plus className="w-4 h-4" /> Add New Service
-          </Link>
-        </div>
-      )}
+  const sectionLabelMap = Object.fromEntries(VENDOR_DASHBOARD_SECTIONS.map((s) => [s.id, s.label]));
+  const visibleOrder = prefs.order.filter((id) => isVisible(id) && sectionRenderers[id]);
 
+  return (
+    <VendorLayout title="Dashboard" subtitle="Manage your services • Drag sections or customize settings below">
+      <div className="space-y-6 pb-8">
+        {visibleOrder.map((secId, idx) => (
+          <DraggableDashboardSection
+            key={secId}
+            id={secId}
+            title={sectionLabelMap[secId] || secId}
+            draggedId={draggedId}
+            setDraggedId={setDraggedId}
+            onDropReorder={reorderSections}
+            onMoveUp={(id) => moveSection(id, 'up')}
+            onMoveDown={(id) => moveSection(id, 'down')}
+            isFirst={idx === 0}
+            isLast={idx === visibleOrder.length - 1}
+          >
+            {sectionRenderers[secId]()}
+          </DraggableDashboardSection>
+        ))}
+
+        {/* Add Service CTA */}
+        {services.length === 0 && (
+          <div>
+            <Link href="/vendor/services/new"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-500 hover:bg-primary-600 text-white rounded-xl font-bold text-sm transition-colors">
+              <Plus className="w-4 h-4" /> Add New Service
+            </Link>
+          </div>
+        )}
+
+        {/* Bottom Customization Settings */}
+        <DashboardCustomizer
+          sections={VENDOR_DASHBOARD_SECTIONS}
+          prefs={prefs}
+          onToggleVisibility={toggleVisibility}
+          onMoveSection={moveSection}
+          onReorderSections={reorderSections}
+          onReset={resetPreferences}
+          saving={saving}
+          savedNotice={savedNotice}
+        />
+      </div>
     </VendorLayout>
   );
 }

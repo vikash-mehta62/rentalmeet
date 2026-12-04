@@ -32,6 +32,69 @@ export const isWeekendDate = (date) => {
 
 export const getDateRateKey = (date) => (isWeekendDate(date) ? 'weekend' : 'weekday');
 
+export const toLocalDateOnly = (value) => {
+  if (!value) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime())
+      ? null
+      : new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  }
+  const text = String(value).trim();
+  const ymd = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymd) {
+    return new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+  }
+  const d = new Date(text);
+  return Number.isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+};
+
+export const getBookingDateList = (startDate, endDate) => {
+  const start = toLocalDateOnly(startDate);
+  if (!start) return [];
+  const rawEnd = toLocalDateOnly(endDate);
+  const end = rawEnd && rawEnd >= start ? rawEnd : start;
+
+  const list = [];
+  const cur = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  let safety = 0;
+  while (cur <= end && safety < 60) {
+    list.push(new Date(cur.getFullYear(), cur.getMonth(), cur.getDate()));
+    cur.setDate(cur.getDate() + 1);
+    safety += 1;
+  }
+  return list;
+};
+
+export const getMaxSelectableEndDate = (startDate, bookedDates = [], availableDays = []) => {
+  const start = toLocalDateOnly(startDate);
+  if (!start) return { maxDate: null, conflictDate: null };
+
+  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const bookedKeys = new Set(
+    (bookedDates || [])
+      .map(toLocalDateOnly)
+      .filter(Boolean)
+      .map((d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`)
+  );
+
+  let lastSafe = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  const cur = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  for (let i = 1; i <= 60; i++) {
+    cur.setDate(cur.getDate() + 1);
+    const key = `${cur.getFullYear()}-${cur.getMonth()}-${cur.getDate()}`;
+    const dayName = dayNames[cur.getDay()];
+    const dayDisallowed = Array.isArray(availableDays) && availableDays.length > 0 && !availableDays.includes(dayName);
+    if (bookedKeys.has(key) || dayDisallowed) {
+      return {
+        maxDate: lastSafe,
+        conflictDate: new Date(cur.getFullYear(), cur.getMonth(), cur.getDate())
+      };
+    }
+    lastSafe = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate());
+  }
+  return { maxDate: lastSafe, conflictDate: null };
+};
+
 export const positiveOr = (value, fallback = 0) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -67,7 +130,9 @@ export const calculateProfileCompletion = (venue = {}) => {
   if (hasPricing) score += 25;
 
   // 4. Photos / Gallery (15%)
-  const imgCount = venue.images?.length || 0;
+  const validImages = Array.isArray(venue.images) ? venue.images.filter(img => Boolean(typeof img === 'string' ? img.trim() : img?.url)) : [];
+  const imgCount = validImages.length;
+  const hasPhotos = imgCount >= 1;
   if (imgCount >= 1) score += 5;
   if (imgCount >= 3) score += 5;
   if (imgCount >= 5) score += 5;
@@ -87,11 +152,19 @@ export const calculateProfileCompletion = (venue = {}) => {
   let profileCompletion = Math.min(100, Math.max(0, score));
 
   // Strict Rule: If pricing is NOT configured, profile completion is capped at 65% so it can NEVER reach 70%
-  if (!hasPricing) {
+  if (!hasPricing || !hasPhotos) {
     profileCompletion = Math.min(65, profileCompletion);
   }
 
   return profileCompletion;
+};
+
+export const hasVenueConfiguredPhotos = (venue = {}) => {
+  if (!venue || !Array.isArray(venue.images)) return false;
+  return venue.images.some((img) => {
+    const u = typeof img === 'string' ? img.trim() : String(img?.url || '').trim();
+    return Boolean(u && u !== '/her-img2.jpg' && u !== '/hero-img.jpg');
+  });
 };
 
 export const hasVenueConfiguredPricing = (venue = {}) => {
@@ -117,7 +190,7 @@ export const isVenueVerified = (venue = {}) => {
   // 2. Profile completion score must be strictly >= 70%
   // No bypass fallbacks.
   const hasPricing = hasVenueConfiguredPricing(venue);
-  if (!hasPricing) return false;
+  if (!hasPricing || !hasVenueConfiguredPhotos(venue)) return false;
 
   // If backend computed isVerified: true with stored profileCompletion >= 70 from full document
   if (venue.isVerified === true && Number(venue.profileCompletion) >= 70) {
@@ -271,7 +344,7 @@ export const getVenueDurationBasePrice = (venue = {}, duration, date, options = 
 export const normalizeCustomPlatformFee = (custom = {}, settings = {}) => {
   const feeType = normalizeFeeType(custom?.feeType);
   const feeValue = numberOr(
-    custom?.feeValue !== undefined ? custom.feeValue : custom?.percentage,
+    custom?.feeValue,
     feeType === 'percentage' ? 5 : 0
   );
   const platformCGSTRate = numberOr(
@@ -288,8 +361,7 @@ export const normalizeCustomPlatformFee = (custom = {}, settings = {}) => {
     feeType,
     feeValue,
     platformCGSTRate,
-    platformSGSTRate,
-    percentage: feeType === 'percentage' ? feeValue : numberOr(custom?.percentage, 0)
+    platformSGSTRate
   };
 };
 
@@ -405,6 +477,20 @@ export const getVenuePricingMeta = (venue = {}, settings = {}, subtotal = 0) => 
     platformCGSTRate,
     platformSGSTRate
   };
+};
+
+export const getVenueMultiDayBasePrice = (venue = {}, duration, startDate, endDate, options = {}) => {
+  const isFullDay = String(duration) === '8' || String(duration) === '12';
+  if (!isFullDay || !endDate) {
+    return getVenueDurationBasePrice(venue, duration, startDate, options);
+  }
+  const dates = getBookingDateList(startDate, endDate);
+  if (dates.length <= 1) {
+    return getVenueDurationBasePrice(venue, duration, startDate, options);
+  }
+  return roundMoney(
+    dates.reduce((sum, dt) => sum + getVenueDurationBasePrice(venue, duration, dt, options), 0)
+  );
 };
 
 export const calculatePlatformFee = (subtotal, feeType, feeValue) => {

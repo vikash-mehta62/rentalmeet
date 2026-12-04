@@ -9,9 +9,10 @@ import toast from 'react-hot-toast';
 import {
   Search, Eye, X, CheckCircle, XCircle, Package, Plus, UserCheck,
   ChevronDown, ChevronUp, ExternalLink, CreditCard, MapPin, Calendar, Download,
-  ChevronLeft, ChevronRight, Edit3, PauseCircle
+  ChevronLeft, ChevronRight, Edit3, PauseCircle, Info
 } from 'lucide-react';
 import AdminVendorServiceQuickEditModal from '@/components/vendor/AdminVendorServiceQuickEditModal';
+import { matchesDateRange } from '@/lib/csvExport';
 
 const STATUS_STYLE = {
   draft:        'bg-gray-100 text-gray-500',
@@ -52,6 +53,9 @@ export default function AdminVendorServices() {
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [verifiedFilter, setVerifiedFilter] = useState('all'); // 'all' | 'verified' | 'info'
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [selected, setSelected] = useState(null);
   const [quickEditService, setQuickEditService] = useState(null);
   const [expanded, setExpanded] = useState({});
@@ -68,7 +72,10 @@ export default function AdminVendorServices() {
     try {
       const params = new URLSearchParams({ page, limit: LIMIT });
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (verifiedFilter !== 'all') params.set('verified', verifiedFilter);
       if (searchQuery) params.set('search', searchQuery);
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
 
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/vendor-services?${params}`, {
         headers: { Authorization: `Bearer ${token}` }
@@ -89,7 +96,7 @@ export default function AdminVendorServices() {
       setCurrentPage(1);
       fetchServices(1);
     }
-  }, [token, statusFilter, searchQuery]);
+  }, [token, statusFilter, verifiedFilter, searchQuery]);
 
   // Debounce search input
   useEffect(() => {
@@ -127,6 +134,7 @@ export default function AdminVendorServices() {
     try {
       const params = new URLSearchParams({ export: 'true' });
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (verifiedFilter !== 'all') params.set('verified', verifiedFilter);
       if (searchQuery) params.set('search', searchQuery);
 
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/vendor-services?${params}`, {
@@ -206,6 +214,26 @@ export default function AdminVendorServices() {
             <option value="rejected">Rejected</option>
             <option value="suspended">Suspended</option>
           </select>
+          <select value={verifiedFilter} onChange={e => setVerifiedFilter(e.target.value)}
+            className="px-4 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500 font-medium">
+            <option value="all">All Verification</option>
+            <option value="verified">Verified ✓</option>
+            <option value="info">Info Only ℹ</option>
+          </select>
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs text-gray-500">From</span>
+            <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            <span className="text-xs text-gray-500">To</span>
+            <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            {(startDate || endDate) && (
+              <button type="button" onClick={() => { setStartDate(''); setEndDate(''); }}
+                className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
+                Clear
+              </button>
+            )}
+          </div>
           <button onClick={handleExportCSV} disabled={exporting || totalServices === 0}
             className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50">
             <Download className="w-4 h-4" /> {exporting ? 'Exporting...' : `CSV (${totalServices})`}
@@ -224,7 +252,7 @@ export default function AdminVendorServices() {
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-100">
                 <tr>
-                  <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">#</th>
+                  <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Sr. No.</th>
                   <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Service</th>
                   <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Vendor</th>
                   <th className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase">Listed By</th>
@@ -241,7 +269,7 @@ export default function AdminVendorServices() {
                   <tr><td colSpan={10} className="text-center py-12 text-gray-400">Loading...</td></tr>
                 ) : services.length === 0 ? (
                   <tr><td colSpan={10} className="text-center py-12 text-gray-400">No services found</td></tr>
-                ) : services.map((svc, i) => (
+                ) : services.filter((s) => matchesDateRange(s.createdAt, startDate, endDate)).map((svc, i) => (
                   <tr key={svc._id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-4 py-3 text-xs text-gray-400">{(currentPage - 1) * LIMIT + i + 1}</td>
                     <td className="px-4 py-3">
@@ -285,6 +313,15 @@ export default function AdminVendorServices() {
                         <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_STYLE[svc.status] || STATUS_STYLE.draft}`}>
                           {svc.status}
                         </span>
+                        {svc.isVerified ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200">
+                            <CheckCircle className="w-2.5 h-2.5" /> Verified
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-700 border border-blue-200">
+                            <Info className="w-2.5 h-2.5" /> Info
+                          </span>
+                        )}
                         {svc.isBookingStopped && (
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
                             🚫 Bookings Paused
@@ -475,6 +512,7 @@ export default function AdminVendorServices() {
                       <table className="w-full text-xs">
                         <thead className="bg-gray-50">
                           <tr>
+                            <th className="px-3 py-2 text-left text-gray-500">Sr. No.</th>
                             <th className="px-3 py-2 text-left text-gray-500">Service</th>
                             <th className="px-3 py-2 text-left text-gray-500">Rate</th>
                             <th className="px-3 py-2 text-left text-gray-500">Unit</th>
@@ -485,6 +523,7 @@ export default function AdminVendorServices() {
                         <tbody className="divide-y divide-gray-100">
                           {selected.packages.filter(p => p.name).map((pkg, i) => (
                             <tr key={i}>
+                              <td className="px-3 py-2 font-semibold text-gray-500">{i + 1}</td>
                               <td className="px-3 py-2">{pkg.name}</td>
                               <td className="px-3 py-2 text-green-700 font-semibold">₹{pkg.price?.toLocaleString()}</td>
                               <td className="px-3 py-2">{pkg.unit}</td>

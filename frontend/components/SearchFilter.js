@@ -6,7 +6,7 @@ import {
   Search, Users, Calendar, ChevronDown, MapPin, Loader2,
   Building2, Briefcase, Presentation, Landmark, PartyPopper,
   TreePine, BedDouble, Utensils, Laptop, Home, BookOpen,
-  Flower2, Sparkles, X
+  Flower2, Sparkles, X, LocateFixed
 } from 'lucide-react';
 import DatePicker from 'react-datepicker';
 import CityAutocomplete from './CityAutocomplete';
@@ -37,6 +37,16 @@ export default function SearchFilter() {
   const [selectedVenueType, setSelectedVenueType] = useState('');
   const [selectedFoodType, setSelectedFoodType] = useState('');
   const [detectingLocation, setDetectingLocation] = useState(false);
+  const [detectedCoords, setDetectedCoords] = useState(null);
+
+  const notifyHomeLocation = (payload) => {
+    try {
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem('rm_user_location', JSON.stringify(payload));
+        window.dispatchEvent(new CustomEvent('rm-location-change', { detail: payload }));
+      }
+    } catch {}
+  };
 
   useEffect(() => {
     fetchVenueTypes();
@@ -109,16 +119,21 @@ export default function SearchFilter() {
         navigator.geolocation.getCurrentPosition(
           async (position) => {
             const { latitude, longitude } = position.coords;
+            setDetectedCoords({ lat: latitude, lng: longitude });
             const city = await getCityFromCoordinates(latitude, longitude);
             
             if (city) {
               setCityInput(city);
+              notifyHomeLocation({ city, lat: latitude, lng: longitude });
               toast.success(`Location detected: ${city}`);
             } else {
               // Fallback to IP-based location
               const ipCity = await getLocationFromIP();
               if (ipCity) {
                 setCityInput(ipCity);
+          notifyHomeLocation({ city: ipCity, lat: null, lng: null });
+              notifyHomeLocation({ city: ipCity, lat: null, lng: null });
+                notifyHomeLocation({ city: ipCity, lat: null, lng: null });
                 toast.success(`Location detected: ${ipCity}`);
               } else {
                 toast.error('Could not detect location');
@@ -133,6 +148,8 @@ export default function SearchFilter() {
             const ipCity = await getLocationFromIP();
             if (ipCity) {
               setCityInput(ipCity);
+          notifyHomeLocation({ city: ipCity, lat: null, lng: null });
+              notifyHomeLocation({ city: ipCity, lat: null, lng: null });
               toast.success(`Location detected: ${ipCity}`);
             } else {
               toast.error('Could not detect location. Please enter manually.');
@@ -150,6 +167,7 @@ export default function SearchFilter() {
         const ipCity = await getLocationFromIP();
         if (ipCity) {
           setCityInput(ipCity);
+          notifyHomeLocation({ city: ipCity, lat: null, lng: null });
           toast.success(`Location detected: ${ipCity}`);
         } else {
           toast.error('Location detection not available');
@@ -171,6 +189,11 @@ export default function SearchFilter() {
       params.append('location', cleanCity);
       params.append('city', cleanCity);
     }
+    if (detectedCoords?.lat && detectedCoords?.lng) {
+      params.append('lat', String(detectedCoords.lat));
+      params.append('lng', String(detectedCoords.lng));
+      params.append('sort', 'nearest');
+    }
     if (selectedVenueType) params.append('type', selectedVenueType);
     if (selectedFoodType) params.append('foodType', selectedFoodType);
     if (personsInput) params.append('capacity', personsInput);
@@ -181,10 +204,16 @@ export default function SearchFilter() {
 
   const handleCityClick = (city) => {
     setCityInput(city);
+    notifyHomeLocation({ city, lat: null, lng: null });
     const params = new URLSearchParams();
     params.append('location', city);
     params.append('city', city);
     if (searchQuery.trim()) params.append('search', searchQuery.trim());
+    if (detectedCoords?.lat && detectedCoords?.lng) {
+      params.append('lat', String(detectedCoords.lat));
+      params.append('lng', String(detectedCoords.lng));
+      params.append('sort', 'nearest');
+    }
     if (selectedVenueType) params.append('type', selectedVenueType);
     if (selectedFoodType) params.append('foodType', selectedFoodType);
     if (personsInput) params.append('capacity', personsInput);
@@ -276,23 +305,28 @@ export default function SearchFilter() {
 
           {/* 2. Location (City / Area) */}
           <div className="lg:col-span-2 flex items-center h-10 px-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 relative">
-            <MapPin className="mr-2 h-4 w-4 flex-shrink-0 text-[#F59F0A]" />
+            <MapPin className="mr-1.5 h-4 w-4 flex-shrink-0 text-[#F59F0A]" />
             <input
               type="text"
               placeholder="Location (Bhopal, Indore...)"
               value={cityInput}
-              onChange={(e) => setCityInput(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setCityInput(val);
+                notifyHomeLocation({ city: val.trim().split(',')[0].trim(), lat: detectedCoords?.lat || null, lng: detectedCoords?.lng || null });
+              }}
               onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-              className="w-full bg-transparent text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none pr-5"
+              className="w-full min-w-0 bg-transparent text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none"
             />
             <button
               type="button"
               onClick={detectCurrentLocation}
               disabled={detectingLocation}
               title="Detect Current Location"
-              className="text-[#F59F0A] hover:text-[#D97706] disabled:opacity-50"
+              className="ml-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 text-[#D97706] dark:text-amber-300 text-[10px] font-bold flex-shrink-0 transition-colors disabled:opacity-50 cursor-pointer"
             >
-              {detectingLocation ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />}
+              {detectingLocation ? <Loader2 className="h-3 w-3 animate-spin" /> : <LocateFixed className="h-3 w-3" />}
+              <span>Nearby</span>
             </button>
           </div>
 

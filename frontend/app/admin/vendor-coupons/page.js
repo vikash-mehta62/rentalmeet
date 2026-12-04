@@ -6,6 +6,7 @@ import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import { Tag, Plus, X, CheckCircle, XCircle, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 
@@ -28,6 +29,9 @@ export default function AdminVendorCouponsPage() {
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(EMPTY);
+  const [search, setSearch] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
   const inp = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500';
   const lbl = 'block text-xs font-semibold text-gray-600 mb-1';
@@ -148,15 +152,61 @@ export default function AdminVendorCouponsPage() {
   return (
     <AdminLayout title="Vendor Coupons" subtitle="Manage service coupons for vendors">
       <PermissionGuard permission="vendorCoupons">
-        <div className="flex items-center justify-between mb-6">
-          <p className="text-sm text-gray-500">{coupons.length} coupon(s)</p>
-          <button
-            onClick={() => setShowForm((p) => !p)}
-            className="flex items-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-semibold transition-colors"
-          >
-            {showForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-            {showForm ? 'Cancel' : 'New Vendor Coupon'}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search code, service, vendor..."
+              className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white" />
+            <span className="text-xs text-gray-500">From</span>
+            <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            <span className="text-xs text-gray-500">To</span>
+            <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+            {(search || startDate || endDate) && (
+              <button type="button" onClick={() => { setSearch(''); setStartDate(''); setEndDate(''); }}
+                className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
+                Reset
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const list = coupons.filter(c =>
+                  (!search || (String(c.code || '') + ' ' + String(c.service?.title || '') + ' ' + String(c.vendor?.name || '')).toLowerCase().includes(search.toLowerCase())) &&
+                  matchesDateRange(c.expiryDate || c.createdAt, startDate, endDate)
+                );
+                downloadCsv(
+                  'admin-vendor-coupons',
+                  ['Sr. No.', 'Code', 'Service', 'Vendor', 'Discount Type', 'Discount Value', 'Used', 'Max Uses', 'Expiry', 'Active'],
+                  list.map((c, i) => [
+                    i + 1,
+                    c.code || '',
+                    c.service?.title || 'All Services',
+                    c.vendor?.name || '',
+                    c.discountType || '',
+                    c.discountValue || 0,
+                    c.usedCount || 0,
+                    c.maxUses ?? 'Unlimited',
+                    c.expiryDate ? new Date(c.expiryDate).toLocaleDateString('en-IN') : '',
+                    c.isActive ? 'Yes' : 'No',
+                  ])
+                );
+              }}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold"
+            >
+              Export CSV
+            </button>
+            <button
+              onClick={() => setShowForm((p) => !p)}
+              className="flex items-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-semibold transition-colors"
+            >
+              {showForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              {showForm ? 'Cancel' : 'New Vendor Coupon'}
+            </button>
+          </div>
         </div>
 
         {showForm && (
@@ -270,6 +320,7 @@ export default function AdminVendorCouponsPage() {
           <table className="w-full text-sm">
             <thead className="bg-gray-50 border-b border-gray-100">
               <tr>
+                <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Sr. No.</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Code</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Service</th>
                 <th className="text-left px-4 py-3 text-xs font-bold text-gray-600 uppercase">Vendor</th>
@@ -283,15 +334,19 @@ export default function AdminVendorCouponsPage() {
             <tbody className="divide-y divide-gray-50">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-12 text-gray-400">Loading...</td>
+                  <td colSpan={9} className="text-center py-12 text-gray-400">Loading...</td>
                 </tr>
               ) : coupons.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-12 text-gray-400">No vendor coupons yet.</td>
+                  <td colSpan={9} className="text-center py-12 text-gray-400">No vendor coupons yet.</td>
                 </tr>
               ) : (
-                coupons.map((c) => (
+                coupons.filter(c =>
+                  (!search || (String(c.code || '') + ' ' + String(c.service?.title || '') + ' ' + String(c.vendor?.name || '')).toLowerCase().includes(search.toLowerCase())) &&
+                  matchesDateRange(c.expiryDate || c.createdAt, startDate, endDate)
+                ).map((c, idx) => (
                   <tr key={c._id} className="hover:bg-gray-50">
+                    <td className="px-4 py-3 text-xs font-semibold text-gray-500">{idx + 1}</td>
                     <td className="px-4 py-3">
                       <span className="font-black text-primary-600 tracking-wider text-sm flex items-center gap-1">
                         <Tag className="w-3 h-3" />{c.code}

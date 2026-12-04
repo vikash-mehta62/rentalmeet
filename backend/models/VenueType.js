@@ -20,6 +20,10 @@ const venueTypeSchema = new mongoose.Schema({
     type: String,
     trim: true
   },
+  keywords: [{
+    type: String,
+    trim: true
+  }],
   icon: {
     type: String,
     default: '🏢'
