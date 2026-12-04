@@ -4,7 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { shareItem } from '@/lib/share';
-import { getPostVideoStreamUrl } from '@/components/common/LazyMedia';
+import { getPostVideoStreamUrl, getSafeImageThumbnailUrl } from '@/components/common/LazyMedia';
 import {
   X,
   Heart,
@@ -374,7 +374,7 @@ export default function ReelModal({
               ref={videoRef}
               key={localPost._id || localPost.mediaUrl}
               src={getPostVideoStreamUrl(localPost)}
-              poster={localPost.thumbnailUrl || undefined}
+              poster={getSafeImageThumbnailUrl(localPost) || undefined}
               loop
               playsInline
               autoPlay

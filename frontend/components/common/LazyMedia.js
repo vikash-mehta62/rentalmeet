@@ -31,15 +31,36 @@ export function LazyImage({ src, alt = '', className = '' }) {
   );
 }
 
+export function isVideoMediaUrl(url = '') {
+  if (!url || typeof url !== 'string') return false;
+  const clean = url.split(/[?#]/)[0].toLowerCase().trim();
+  return /\.(mp4|mov|webm|mkv|avi|m4v)$/.test(clean);
+}
+
+export function getSafeImageThumbnailUrl(post) {
+  const thumb = post?.thumbnailUrl;
+  if (!thumb || typeof thumb !== 'string') return '';
+  if (post?.mediaType === 'video' && (isVideoMediaUrl(thumb) || thumb === post?.mediaUrl)) {
+    return '';
+  }
+  return thumb;
+}
+
 /**
  * Instagram-style lazy video thumbnail:
  * - Defers network requests completely until tile approaches viewport (IntersectionObserver).
- * - Uses thumbnail image if available (0 video bytes fetched), else streams metadata/first frame in 1MB chunk.
+ * - Uses real image thumbnail if available, else streams metadata/first frame in 1MB chunk.
  */
 export function LazyVideoThumbnail({ post, className = 'w-full h-full object-cover' }) {
   const containerRef = useRef(null);
   const [inView, setInView] = useState(false);
   const [ready, setReady] = useState(false);
+  const [thumbFailed, setThumbFailed] = useState(false);
+
+  useEffect(() => {
+    setThumbFailed(false);
+    setReady(false);
+  }, [post?._id, post?.thumbnailUrl, post?.mediaUrl]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -63,24 +84,28 @@ export function LazyVideoThumbnail({ post, className = 'w-full h-full object-cov
   }, []);
 
   const streamUrl = getPostVideoStreamUrl(post);
+  const safeThumb = !thumbFailed ? getSafeImageThumbnailUrl(post) : '';
 
   return (
-    <div ref={containerRef} className="relative w-full h-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+    <div ref={containerRef} className="relative w-full h-full bg-slate-900 overflow-hidden">
       {!ready && (
-        <div className="absolute inset-0 bg-gradient-to-br from-slate-200 via-slate-100 to-slate-200 dark:from-slate-800 dark:via-slate-700 dark:to-slate-800 animate-pulse flex items-center justify-center">
+        <div className="absolute inset-0 bg-gradient-to-br from-slate-800 via-slate-700 to-slate-800 animate-pulse flex items-center justify-center">
           <Film className="w-6 h-6 text-slate-400/70" />
         </div>
       )}
 
       {inView && (
-        post?.thumbnailUrl ? (
+        safeThumb ? (
           <img
-            src={post.thumbnailUrl}
-            alt={post.title || 'Reel preview'}
+            src={safeThumb}
+            alt={post?.title || 'Reel preview'}
             loading="lazy"
             decoding="async"
             onLoad={() => setReady(true)}
-            onError={() => setReady(true)}
+            onError={() => {
+              setThumbFailed(true);
+              setReady(false);
+            }}
             className={`${className} transition-opacity duration-300 ${ready ? 'opacity-100' : 'opacity-0'}`}
           />
         ) : (

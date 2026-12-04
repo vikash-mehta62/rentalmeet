@@ -279,12 +279,17 @@ exports.createMediaPost = async (req, res) => {
       parsedHashtags = hashtags.split(/[\s,]+/).map(h => h.startsWith('#') ? h : `#${h}`).filter(h => h.length > 1);
     }
 
+    const isVideoThumb = (val = '') => /\.(mp4|mov|webm|mkv|avi|m4v)(\?|#|$)/i.test(String(val).trim());
+    const safeThumbnailUrl = mediaType === 'video'
+      ? (thumbnailUrl && !isVideoThumb(thumbnailUrl) && thumbnailUrl !== mediaUrl ? thumbnailUrl : '')
+      : (thumbnailUrl || mediaUrl);
+
     const post = await MediaPost.create({
       venue: venue._id,
       owner: req.user._id,
       mediaType,
       mediaUrl,
-      thumbnailUrl: thumbnailUrl || mediaUrl,
+      thumbnailUrl: safeThumbnailUrl,
       title: title || `${venue.businessName} Post`,
       caption: caption || '',
       hashtags: parsedHashtags,
