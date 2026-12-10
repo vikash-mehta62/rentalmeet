@@ -1,4 +1,9 @@
 const PDFDocument = require('pdfkit');
+const {
+  generateExactPartnerCertificatePdf,
+  generateExactSubscriptionInvoicePdf,
+  generateExactVenueDossierPdf
+} = require('./exactJsPdfTemplates');
 
 const BRAND = {
   navy: '#0F172A',
@@ -462,9 +467,9 @@ async function generateServiceQuotationPdf(q = {}) {
 }
 
 module.exports = {
-  generateVenueDossierPdf,
-  generatePartnerCertificatePdf,
-  generateSubscriptionInvoicePdf,
+  generateVenueDossierPdf: generateExactVenueDossierPdf,
+  generatePartnerCertificatePdf: generateExactPartnerCertificatePdf,
+  generateSubscriptionInvoicePdf: generateExactSubscriptionInvoicePdf,
   generateBookingInvoicePdf,
   generateVenueQuotationPdf,
   generateInvitationPdf,
