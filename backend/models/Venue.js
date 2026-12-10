@@ -151,6 +151,11 @@ const venueSchema = new mongoose.Schema({
     type: Number,
     required: true
   },
+  startingPrice: {
+    type: Number,
+    default: 0,
+    index: true
+  },
   yearEstablished: {
     type: String,
     default: ''
@@ -187,7 +192,8 @@ const venueSchema = new mongoose.Schema({
   },
   taxSettings: {
     taxType: { type: String, enum: ['GST Included', 'GST Extra', 'GST Not Applicable'], default: 'GST Included' },
-    gstRate: { type: Number, default: 18 }
+    gstRate: { type: Number, default: 18 },
+    gstin: { type: String, default: '' }
   },
   
   // STEP 2: Location
@@ -200,12 +206,17 @@ const venueSchema = new mongoose.Schema({
     area: { type: String, default: '' },
     pincode: { type: String, default: '' },
     googleMapLink: { type: String, default: '' },
+    geoLocation: {
+      type: { type: String, enum: ['Point'] },
+      coordinates: { type: [Number], default: undefined } // [lng, lat]
+    },
     parkingDetails: {
       type: { type: String, enum: ['Free', 'Paid', 'Limited', 'None'], default: 'None' },
       carsCapacity: { type: Number, default: 0 },
       twoWheelerCapacity: { type: Number, default: 0 },
       carCharges: { type: Number, default: 0 },
-      twoWheelerCharges: { type: Number, default: 0 }
+      twoWheelerCharges: { type: Number, default: 0 },
+      valetAvailable: { type: Boolean, default: false }
     },
     nearestBusAuto: String,
     nearestMetroTrain: String
@@ -361,6 +372,10 @@ const venueSchema = new mongoose.Schema({
       packages: [
         {
           name: { type: String, default: '' },
+          description: { type: String, default: '' },
+          capacity: { type: String, default: '' },
+          photo: { type: String, default: '' },
+          photos: [{ type: String }],
           hourlyRate: { type: Number, default: 0 },
           halfDayRate: { type: Number, default: 0 },
           fullDayRate: { type: Number, default: 0 }
@@ -586,7 +601,7 @@ const venueSchema = new mongoose.Schema({
   // Catering Facility (Tab 4)
   cateringFacility: {
     available: { type: Boolean, default: false },
-    outsideCateringAllowed: { type: Boolean, default: true },
+    outsideCateringAllowed: { type: Boolean, default: false },
     beverages: [{
       name: String,
       available: Boolean,
@@ -695,6 +710,17 @@ const venueSchema = new mongoose.Schema({
     type: Date
   },
 
+  // Ambassador remark / action note for Admin review
+  ambassadorRemark: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  ambassadorRemarkUpdatedAt: {
+    type: Date,
+    default: null
+  },
+
   // Owner-controlled active/inactive toggle
   isActive: {
     type: Boolean,
@@ -705,6 +731,19 @@ const venueSchema = new mongoose.Schema({
   blockedDates: [{
     date: { type: Date, required: true },
     reason: { type: String, default: 'Blocked by owner' }
+  }],
+
+  // Temporary pre-payment checkout slot locks (auto-cleaned on expiry / booking completion)
+  activeHolds: [{
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    dateKey: { type: String, required: true },
+    bookingType: { type: String, enum: ['hourly', 'halfday', 'fullday', 'perpax', 'custom'], default: 'fullday' },
+    startTime: { type: String, default: '' },
+    endTime: { type: String, default: '' },
+    spaceId: { type: String, default: '' },
+    spaceName: { type: String, default: '' },
+    razorpayOrderId: { type: String, default: '' },
+    expiresAt: { type: Date, required: true }
   }],
   
   // Stats
@@ -748,6 +787,8 @@ const calculateVenueProfileCompletion = (venue = {}) => {
     (p.fullDay && (Number(p.fullDay.weekday) > 0 || Number(p.fullDay.weekend) > 0)) ||
     (p.onlyRent?.hourly?.rate > 0 || p.onlyRent?.halfDay?.rate > 0 || p.onlyRent?.fullDay?.rate > 0) ||
     (p.rentWithAmenities?.hourly?.rate > 0 || p.rentWithAmenities?.halfDay?.rate > 0 || p.rentWithAmenities?.fullDay?.rate > 0) ||
+    (p.customPricing?.hourly?.rate > 0 || p.customPricing?.halfDay?.rate > 0 || p.customPricing?.fullDay?.rate > 0) ||
+    (Array.isArray(p.customPricing?.packages) && p.customPricing.packages.some(sp => Number(sp?.hourlyRate) > 0 || Number(sp?.halfDayRate) > 0 || Number(sp?.fullDayRate) > 0)) ||
     (p.perPax && Object.values(p.perPax).some(pkg => Number(pkg?.rate) > 0)) ||
     (Number(venue.startingPrice) > 0)
   );
@@ -810,6 +851,51 @@ venueSchema.pre('save', async function (next) {
     }
   }
 
+  const {
+    normalizeCapacityValue,
+    computeVenueStartingPrice,
+    getFallbackCoordsForCity,
+  } = require('../utils/venueSyncHelper');
+
+  // Normalize capacity en-dash to hyphen so filter enums always match
+  if (this.capacity) {
+    this.capacity = normalizeCapacityValue(this.capacity);
+  }
+
+  // Ensure venueType names & venueTypeIds are always cleanly synced (no raw ObjectId strings)
+  try {
+    const { resolveVenueTypes } = require('../utils/venueTypeHelper');
+    const resolved = await resolveVenueTypes({ venueType: this.venueType, venueTypeIds: this.venueTypeIds });
+    if (resolved) {
+      if (resolved.venueType.length > 0) this.venueType = resolved.venueType;
+      if (resolved.venueTypeIds.length > 0) this.venueTypeIds = resolved.venueTypeIds;
+    }
+  } catch (vtErr) {}
+
+  // Sync startingPrice across all pricing models for accurate sort/filter
+  try {
+    const sp = computeVenueStartingPrice(this);
+    if (sp > 0) this.startingPrice = sp;
+  } catch (priceErr) {}
+
+  // Sync 2dsphere geoLocation (exact map link first -> keep existing pin -> city fallback so every venue stays pinned)
+  try {
+    const { extractGeoPointFromMapLink } = require('../utils/bookingAvailabilityHelper');
+    const pt = extractGeoPointFromMapLink(this.location?.googleMapLink);
+    if (pt) {
+      this.location = this.location || {};
+      this.location.geoLocation = pt;
+    } else if (!this.location?.geoLocation?.coordinates?.length && this.location?.city) {
+      const fbPt = getFallbackCoordsForCity(this.location.city, this._id);
+      if (fbPt) {
+        this.location = this.location || {};
+        this.location.geoLocation = fbPt;
+      } else {
+        this.location.geoLocation = undefined;
+      }
+    }
+  } catch (geoErr) {}
+
   // Calculate profile completion score (0-100%) and verified flag automatically
   try {
     const { profileCompletion, isVerified } = calculateVenueProfileCompletion(this);
@@ -822,11 +908,23 @@ venueSchema.pre('save', async function (next) {
   next();
 });
 
-// Automatic calculation on findOneAndUpdate / findByIdAndUpdate
+// Automatic calculation & data sync on findOneAndUpdate / findByIdAndUpdate
 venueSchema.pre('findOneAndUpdate', async function (next) {
   try {
     const update = this.getUpdate();
     if (!update) return next();
+
+    const {
+      normalizeCapacityValue,
+      computeVenueStartingPrice,
+      getFallbackCoordsForCity,
+    } = require('../utils/venueSyncHelper');
+
+    const target = update.$set || update;
+
+    if (target.capacity) {
+      target.capacity = normalizeCapacityValue(target.capacity);
+    }
 
     const docToUpdate = update.$set ? { ...update.$set } : { ...update };
     const existing = await this.model.findOne(this.getQuery()).lean();
@@ -837,14 +935,59 @@ venueSchema.pre('findOneAndUpdate', async function (next) {
       if (docToUpdate.documents) merged.documents = { ...existing.documents, ...docToUpdate.documents };
       if (docToUpdate.bankDetails) merged.bankDetails = { ...existing.bankDetails, ...docToUpdate.bankDetails };
 
-      const { profileCompletion, isVerified } = calculateVenueProfileCompletion(merged);
-      if (update.$set) {
-        update.$set.profileCompletion = profileCompletion;
-        update.$set.isVerified = isVerified;
-      } else {
-        update.profileCompletion = profileCompletion;
-        update.isVerified = isVerified;
+      if (docToUpdate.venueType || docToUpdate.venueTypeIds) {
+        try {
+          const { resolveVenueTypes } = require('../utils/venueTypeHelper');
+          const resolved = await resolveVenueTypes({
+            venueType: merged.venueType,
+            venueTypeIds: merged.venueTypeIds,
+          });
+          if (resolved) {
+            if (resolved.venueType.length > 0) {
+              target.venueType = resolved.venueType;
+              merged.venueType = resolved.venueType;
+            }
+            if (resolved.venueTypeIds.length > 0) {
+              target.venueTypeIds = resolved.venueTypeIds;
+              merged.venueTypeIds = resolved.venueTypeIds;
+            }
+          }
+        } catch {}
       }
+
+      const sp = computeVenueStartingPrice(merged);
+      if (sp > 0) {
+        target.startingPrice = sp;
+        merged.startingPrice = sp;
+      }
+
+      // Sync geoLocation if link/city updated or missing
+      try {
+        const { extractGeoPointFromMapLink } = require('../utils/bookingAvailabilityHelper');
+        const mapLink = docToUpdate['location.googleMapLink'] || merged.location?.googleMapLink;
+        const pt = extractGeoPointFromMapLink(mapLink);
+        const cityVal = docToUpdate['location.city'] || merged.location?.city;
+        if (pt) {
+          if (update.$set && docToUpdate.location) {
+            update.$set.location = { ...docToUpdate.location, geoLocation: pt };
+          } else {
+            target['location.geoLocation'] = pt;
+          }
+        } else if (!merged.location?.geoLocation?.coordinates?.length && cityVal) {
+          const fbPt = getFallbackCoordsForCity(cityVal, existing._id);
+          if (fbPt) {
+            if (update.$set && docToUpdate.location) {
+              update.$set.location = { ...docToUpdate.location, geoLocation: fbPt };
+            } else {
+              target['location.geoLocation'] = fbPt;
+            }
+          }
+        }
+      } catch {}
+
+      const { profileCompletion, isVerified } = calculateVenueProfileCompletion(merged);
+      target.profileCompletion = profileCompletion;
+      target.isVerified = isVerified;
     }
   } catch (err) {
     // Non-blocking
@@ -910,6 +1053,10 @@ venueSchema.index(
 venueSchema.index(
   { status: 1, isActive: 1, isVerified: -1, createdAt: -1 },
   { name: 'idx_venues_browse_newest' }
+);
+venueSchema.index(
+  { 'location.geoLocation': '2dsphere' },
+  { sparse: true, name: 'idx_venues_geo_2dsphere' }
 );
 
 // Auto-invalidate venue discovery cache on any write mutation

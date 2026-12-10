@@ -6,7 +6,8 @@ const { encrypt } = require('../utils/encryption');
 const { sendVenueSubmissionEmail, sendVenueOwnerWelcomeCredentialsEmail } = require('../utils/emailService');
 const { logAudit, logStatusChange, logSubmissionAttempt, extractClientIp } = require('../utils/auditLogger');
 const memoryCache = require('../utils/cache');
-const { resolveVenueTypes, getVenueSeoKeywords } = require('../utils/venueTypeHelper');
+const { resolveVenueTypes, getVenueSeoKeywords, buildVenueTypeQueryRegex, buildVenueTypeFilterCondition } = require('../utils/venueTypeHelper');
+const { getUnavailableVenueIdsForDate, extractGeoPointFromMapLink } = require('../utils/bookingAvailabilityHelper');
 
 const normalizeFoodType = (value) => {
   const key = String(value || '').toLowerCase().replace(/[\s_-]+/g, '');
@@ -299,7 +300,8 @@ exports.createVenue = async (req, res) => {
         carsCapacity: Number(pd.carsCapacity || pd.cars?.capacity || 0),
         twoWheelerCapacity: Number(pd.twoWheelerCapacity || pd.twoWheelers?.capacity || 0),
         carCharges: Number(pd.carCharges || pd.cars?.chargePerVehicle || 0),
-        twoWheelerCharges: Number(pd.twoWheelerCharges || pd.twoWheelers?.chargePerVehicle || 0)
+        twoWheelerCharges: Number(pd.twoWheelerCharges || pd.twoWheelers?.chargePerVehicle || 0),
+        valetAvailable: Boolean(pd.valetAvailable || pd.valetParking)
       };
     } else {
       venueData.location.parkingDetails = {
@@ -324,39 +326,8 @@ exports.createVenue = async (req, res) => {
     }
 
     // Auto-map pricing breakdown to legacy rates
-    venueData.pricing = venueData.pricing || {};
-    const baseRateModel = venueData.pricing.onlyRent || venueData.pricing.rentWithAmenities || venueData.pricing.customPricing;
-    if (baseRateModel) {
-      if (!venueData.pricing.perHour || (!venueData.pricing.perHour.weekday && !venueData.pricing.perHour.weekend)) {
-        venueData.pricing.perHour = {
-          weekday: Number(baseRateModel.hourly?.rate || 0),
-          weekend: Number(baseRateModel.hourly?.rate || 0)
-        };
-      }
-      if (!venueData.pricing.extraHourRate || (!venueData.pricing.extraHourRate.weekday && !venueData.pricing.extraHourRate.weekend)) {
-        venueData.pricing.extraHourRate = {
-          weekday: Number(baseRateModel.hourly?.extraPerHour || 0),
-          weekend: Number(baseRateModel.hourly?.extraPerHour || 0)
-        };
-      }
-      if (baseRateModel.halfDay?.rate && (!venueData.pricing.halfDay || !venueData.pricing.halfDay.weekday)) {
-        venueData.pricing.halfDay = {
-          weekday: Number(baseRateModel.halfDay.rate || 0),
-          weekend: Number(baseRateModel.halfDay.rate || 0)
-        };
-      }
-      if (baseRateModel.fullDay?.rate && (!venueData.pricing.fullDay || !venueData.pricing.fullDay.weekday)) {
-        venueData.pricing.fullDay = {
-          weekday: Number(baseRateModel.fullDay.rate || 0),
-          weekend: Number(baseRateModel.fullDay.rate || 0)
-        };
-      }
-      venueData.pricing.enabledOptions = {
-        perHour: !!(baseRateModel.hourly?.rate),
-        halfDay: !!(baseRateModel.halfDay?.rate),
-        fullDay: !!(baseRateModel.fullDay?.rate)
-      };
-    }
+    const { syncPricingLegacyRates } = require('../utils/venueSyncHelper');
+    venueData.pricing = syncPricingLegacyRates(venueData.pricing || {});
     
     // Resolve canonical venueType names & ObjectId references
     if (venueData.venueType || venueData.venueTypeIds) {
@@ -484,6 +455,31 @@ exports.createVenue = async (req, res) => {
     console.log('   - Images saved:', venue.images?.length || 0);
     console.log('   - Bank details encrypted:', !!venue.bankDetails?.accountNumber);
     
+    // Notify Admin if ambassador submitted a remark on the venue
+    if (req.user.role === 'ambassador' && venue.ambassadorRemark && venue.ambassadorRemark.trim()) {
+      try {
+        const Notification = require('../models/Notification');
+        if (!venue.ambassadorRemarkUpdatedAt) {
+          venue.ambassadorRemarkUpdatedAt = new Date();
+          await venue.save({ validateBeforeSave: false });
+        }
+        await Notification.create({
+          role: 'admin',
+          type: 'venue_remark',
+          title: `Ambassador Remark: ${venue.businessName}`,
+          body: `${req.user.name || 'Ambassador'}: ${venue.ambassadorRemark.trim()}`,
+          data: {
+            venueId: venue._id,
+            sku: venue.sku,
+            ambassadorName: req.user.name,
+            remark: venue.ambassadorRemark.trim()
+          }
+        });
+      } catch (notifErr) {
+        console.error('Failed to create admin remark notification:', notifErr.message);
+      }
+    }
+
     // Send confirmation email to submitter
     try {
       if (req.user.email) {
@@ -608,11 +604,270 @@ exports.uploadImages = async (req, res) => {
 };
 
 // Fields to NEVER expose on public routes
-const PUBLIC_VENUE_EXCLUDE = '-documents -bankDetails -ownerInfo.gstNumber -ownerInfo.panNumber -ownerInfo.fullName';
+const PUBLIC_VENUE_EXCLUDE = '-documents -bankDetails -ownerInfo.gstNumber -ownerInfo.panNumber -ownerInfo.fullName -activeHolds';
 
-// Slim projection for public listing cards (avoids transferring full descriptions/amenities/rules)
+// Slim projection for public listing cards (includes compact amenities fields for "+N more" count)
 const PUBLIC_VENUE_LIST_SELECT =
-  'sku businessName venueType location.city location.area location.state location.parkingDetails location.googleMapLink capacity foodType images pricing startingPrice rating reviewCount isVerified profileCompletion isBookingStopped bookingStopReason owner createdAt';
+  'sku businessName venueType location.city location.area location.state location.parkingDetails location.googleMapLink location.geoLocation capacity foodType images pricing startingPrice rating reviewCount isVerified profileCompletion isBookingStopped bookingStopReason amenities.basic.name amenities.basic.available amenities.beverages.name amenities.refreshmentFood.name amenities.lunchThalis.type amenities.lunchThalis.thaliType amenities.additional.name amenities.kitchenAccess.available amenities.diningArea.available owner createdAt';
+
+const PUBLIC_VENUE_MAP_SELECT =
+  'sku businessName venueType location.city location.area location.state location.googleMapLink location.geoLocation capacity images pricing startingPrice rating isVerified profileCompletion';
+
+function computeSlimStartingPrice(venue = {}) {
+  const p = venue?.pricing || {};
+  const candidates = [];
+  if (Number(p?.perHour?.weekday) > 0) candidates.push({ val: Number(p.perHour.weekday), label: '/hour' });
+  if (Number(p?.perHour?.weekend) > 0) candidates.push({ val: Number(p.perHour.weekend), label: '/hour' });
+  if (Number(p?.halfDay?.weekday) > 0) candidates.push({ val: Number(p.halfDay.weekday), label: '/half day' });
+  if (Number(p?.halfDay?.weekend) > 0) candidates.push({ val: Number(p.halfDay.weekend), label: '/half day' });
+  if (Number(p?.fullDay?.weekday) > 0) candidates.push({ val: Number(p.fullDay.weekday), label: '/full day' });
+  if (Number(p?.fullDay?.weekend) > 0) candidates.push({ val: Number(p.fullDay.weekend), label: '/full day' });
+  const onlyRent = p?.onlyRent || {};
+  if (Number(onlyRent.hourly?.rate) > 0) candidates.push({ val: Number(onlyRent.hourly.rate), label: '/hour' });
+  if (Number(onlyRent.halfDay?.rate) > 0) candidates.push({ val: Number(onlyRent.halfDay.rate), label: '/half day' });
+  if (Number(onlyRent.fullDay?.rate) > 0) candidates.push({ val: Number(onlyRent.fullDay.rate), label: '/full day' });
+  const rwa = p?.rentWithAmenities || {};
+  if (Number(rwa.hourly?.rate) > 0) candidates.push({ val: Number(rwa.hourly.rate), label: '/hour' });
+  if (Number(rwa.halfDay?.rate) > 0) candidates.push({ val: Number(rwa.halfDay.rate), label: '/half day' });
+  if (Number(rwa.fullDay?.rate) > 0) candidates.push({ val: Number(rwa.fullDay.rate), label: '/full day' });
+  const cp = p?.customPricing || {};
+  if (Number(cp.hourly?.rate) > 0) candidates.push({ val: Number(cp.hourly.rate), label: '/hour' });
+  if (Number(cp.halfDay?.rate) > 0) candidates.push({ val: Number(cp.halfDay.rate), label: '/half day' });
+  if (Number(cp.fullDay?.rate) > 0) candidates.push({ val: Number(cp.fullDay.rate), label: '/full day' });
+  if (Array.isArray(cp.packages)) {
+    cp.packages.forEach((sp) => {
+      if (Number(sp?.hourlyRate) > 0) candidates.push({ val: Number(sp.hourlyRate), label: '/hour' });
+      if (Number(sp?.halfDayRate) > 0) candidates.push({ val: Number(sp.halfDayRate), label: '/half day' });
+      if (Number(sp?.fullDayRate) > 0) candidates.push({ val: Number(sp.fullDayRate), label: '/full day' });
+    });
+  }
+  Object.values(p?.perPax || {}).forEach((pkg) => {
+    if (Number(pkg?.rate) > 0) candidates.push({ val: Number(pkg.rate), label: '/pax' });
+  });
+  if (candidates.length === 0) {
+    const fb = Number(venue?.startingPrice);
+    if (Number.isFinite(fb) && fb > 0) return { amount: fb, label: p?.mode === 'perPax' ? '/pax' : '' };
+    return { amount: 0, label: '' };
+  }
+  const min = candidates.reduce((a, b) => (b.val < a.val ? b : a), candidates[0]);
+  return { amount: min.val, label: min.label };
+}
+
+async function buildPublicVenueFilterQuery(reqQuery = {}) {
+  const {
+    state,
+    city,
+    location,
+    venueType,
+    capacity,
+    guests,
+    maxCapacity,
+    date,
+    bookingDate,
+    foodType,
+    minPrice,
+    maxPrice,
+    search,
+    ids,
+    neLat,
+    neLng,
+    swLat,
+    swLng
+  } = reqQuery;
+
+  let query = {};
+  const andConditions = [];
+
+  if (ids) {
+    const idArray = String(ids).split(',').map(s => s.trim()).filter(Boolean);
+    const validIds = idArray.filter(id => id.match(/^[0-9a-fA-F]{24}$/)).map(id => new mongoose.Types.ObjectId(id));
+    andConditions.push({
+      $or: [
+        { _id: { $in: validIds } },
+        { sku: { $in: idArray } }
+      ]
+    });
+  }
+
+  if (search) {
+    const searchRegex = { $regex: String(search).trim(), $options: 'i' };
+    andConditions.push({
+      $or: [
+        { businessName: searchRegex },
+        { 'location.city': searchRegex },
+        { 'location.area': searchRegex },
+        { 'location.address': searchRegex }
+      ]
+    });
+  }
+
+  const cleanState = state ? String(state).trim() : '';
+  if (cleanState) {
+    andConditions.push({ 'location.state': { $regex: cleanState, $options: 'i' } });
+  }
+  const cleanCity = city ? String(city).trim().split(',')[0].trim() : '';
+  const cleanLoc = location ? String(location).trim().split(',')[0].trim() : '';
+
+  if (cleanCity && cleanLoc) {
+    andConditions.push({ 'location.city': { $regex: cleanCity, $options: 'i' } });
+    if (cleanLoc.toLowerCase() !== cleanCity.toLowerCase()) {
+      const locRegex = { $regex: cleanLoc, $options: 'i' };
+      andConditions.push({
+        $or: [
+          { 'location.area': locRegex },
+          { 'location.address': locRegex }
+        ]
+      });
+    }
+  } else if (cleanCity) {
+    andConditions.push({ 'location.city': { $regex: cleanCity, $options: 'i' } });
+  } else if (cleanLoc) {
+    const locRegex = { $regex: cleanLoc, $options: 'i' };
+    andConditions.push({
+      $or: [
+        { 'location.city': locRegex },
+        { 'location.area': locRegex },
+        { 'location.address': locRegex }
+      ]
+    });
+  }
+
+  if (andConditions.length > 0) {
+    query.$and = [...(query.$and || []), ...andConditions];
+  }
+
+  if (venueType) {
+    const vtCond = await buildVenueTypeFilterCondition(venueType);
+    if (vtCond) {
+      query.$and = [...(query.$and || []), vtCond];
+    }
+  }
+
+  const capQuery = capacity || guests;
+  if (capQuery) {
+    const capStr = String(capQuery).trim().replace(/\u2013/g, '-');
+    const capEnums = Venue.schema.path('capacity')?.enumValues || [];
+
+    const parseBucketBounds = (label = '') => {
+      const lower = String(label).toLowerCase().replace(/\u2013/g, '-');
+      if (lower.includes('up to 10')) return [0, 10];
+      if (lower.includes('more than') || lower.includes('+')) {
+        const n = Number((lower.match(/\d+/) || [0])[0]);
+        return [n, Infinity];
+      }
+      const nums = lower.match(/\d+/g)?.map(Number).filter(Number.isFinite) || [];
+      if (nums.length === 1) return [nums[0], Infinity];
+      if (nums.length >= 2) return [nums[0], Math.max(...nums)];
+      return null;
+    };
+
+    if (/^\d+$/.test(capStr)) {
+      const minGuests = Number(capStr);
+      const matchingCaps = capEnums.filter((label) => {
+        const b = parseBucketBounds(label);
+        return b ? b[1] >= minGuests : false;
+      });
+      if (matchingCaps.length > 0) query.capacity = { $in: matchingCaps };
+    } else if (/^\d+\s*-\s*\d+$/.test(capStr) || /\+$/.test(capStr)) {
+      const reqBounds = parseBucketBounds(capStr);
+      const matchingCaps = reqBounds
+        ? capEnums.filter((label) => {
+            const b = parseBucketBounds(label);
+            return b && b[1] >= reqBounds[0] && b[0] <= reqBounds[1];
+          })
+        : [];
+      if (matchingCaps.length > 0) {
+        query.capacity = { $in: matchingCaps };
+      } else {
+        query.capacity = capStr;
+      }
+    } else {
+      query.capacity = capStr;
+    }
+  } else if (maxCapacity && Number(maxCapacity) > 0 && Number(maxCapacity) < 1000) {
+    const capMax = Number(maxCapacity);
+    const capEnums = Venue.schema.path('capacity')?.enumValues || [];
+    const matchingCaps = capEnums.filter((label) => {
+      const lower = String(label).toLowerCase().replace(/\u2013/g, '-');
+      if (lower.includes('up to 10')) return capMax >= 10;
+      const nums = lower.match(/\d+/g)?.map(Number).filter(Number.isFinite) || [];
+      return nums.length > 0 && nums[0] <= capMax;
+    });
+    if (matchingCaps.length > 0) query.capacity = { $in: matchingCaps };
+  }
+
+  const requestedDate = date || bookingDate;
+  if (requestedDate) {
+    const unavailableIds = await getUnavailableVenueIdsForDate(requestedDate);
+    if (unavailableIds.length > 0) {
+      query.$and = [...(query.$and || []), { _id: { $nin: unavailableIds } }];
+    }
+  }
+
+  const normalizedFoodType = normalizeFoodType(foodType);
+  if (normalizedFoodType) {
+    if (normalizedFoodType === 'Veg') {
+      query.$and = [
+        ...(query.$and || []),
+        {
+          $or: [
+            { foodType: 'Veg' },
+            { foodType: 'Both' },
+            { foodType: { $exists: false } },
+            { foodType: null },
+            { foodType: '' }
+          ]
+        }
+      ];
+    } else if (normalizedFoodType === 'Non Veg') {
+      query.$and = [
+        ...(query.$and || []),
+        {
+          $or: [
+            { foodType: 'Non Veg' },
+            { foodType: 'Both' }
+          ]
+        }
+      ];
+    } else {
+      query.foodType = normalizedFoodType;
+    }
+  }
+
+  if (minPrice || maxPrice) {
+    const priceCond = {};
+    if (minPrice && Number(minPrice) > 0) priceCond.$gte = Number(minPrice);
+    if (maxPrice && Number(maxPrice) > 0) {
+      priceCond.$gt = priceCond.$gte ? undefined : 0;
+      priceCond.$lte = Number(maxPrice);
+      if (priceCond.$gt === undefined) delete priceCond.$gt;
+    }
+    if (Object.keys(priceCond).length > 0) {
+      query.startingPrice = priceCond;
+    }
+  }
+
+  const boxNeLat = neLat !== undefined && neLat !== '' ? parseFloat(neLat) : NaN;
+  const boxNeLng = neLng !== undefined && neLng !== '' ? parseFloat(neLng) : NaN;
+  const boxSwLat = swLat !== undefined && swLat !== '' ? parseFloat(swLat) : NaN;
+  const boxSwLng = swLng !== undefined && swLng !== '' ? parseFloat(swLng) : NaN;
+  const hasBounds = [boxNeLat, boxNeLng, boxSwLat, boxSwLng].every(Number.isFinite);
+  if (hasBounds) {
+    query['location.geoLocation'] = {
+      $geoWithin: {
+        $box: [
+          [boxSwLng, boxSwLat],
+          [boxNeLng, boxNeLat]
+        ]
+      }
+    };
+  }
+
+  query.status = 'approved';
+  query.isActive = true;
+
+  return { query, requestedDate };
+}
 
 const trimCardImages = (images = [], maxCount = 5) => {
   if (!Array.isArray(images) || images.length === 0) return [];
@@ -655,139 +910,27 @@ const haversineKm = (lat1, lng1, lat2, lng2) => {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 };
 
-const PLAN_PRIORITY_SCORE = { custom: 30, enterprise: 30, business: 22, pro: 12, starter: 0 };
+const PLAN_PRIORITY_SCORE = { custom: 800, enterprise: 800, business: 600, pro: 400, starter: 0 };
+
+const isPaidSubscriptionPlan = (plan) => {
+  const key = String(plan || '').toLowerCase().trim();
+  return Boolean(key && key !== 'starter' && key !== 'free');
+};
 
 // @desc    Get all venues (with filters and pagination)
 // @route   GET /api/venues
 exports.getVenues = async (req, res) => {
   try {
-    const { 
-      city, 
-      location, 
-      venueType, 
-      capacity, 
-      status, 
-      foodType,
-      minPrice, 
-      maxPrice,
-      search,
-      ids,
+    const {
       lat,
       lng,
+      radiusKm,
       sort = 'recommended',
       page = 1,
       limit = 12
     } = req.query;
-    
-    let query = {};
-    const andConditions = [];
 
-    // Filter by specific IDs or SKUs (e.g. for Favorites/Wishlist)
-    if (ids) {
-      const idArray = String(ids).split(',').map(s => s.trim()).filter(Boolean);
-      const validIds = idArray.filter(id => id.match(/^[0-9a-fA-F]{24}$/)).map(id => new mongoose.Types.ObjectId(id));
-      andConditions.push({
-        $or: [
-          { _id: { $in: validIds } },
-          { sku: { $in: idArray } }
-        ]
-      });
-    }
-
-    // Search filter (business name, city, area)
-
-    if (search) {
-      const searchRegex = { $regex: String(search).trim(), $options: 'i' };
-      andConditions.push({
-        $or: [
-          { businessName: searchRegex },
-          { 'location.city': searchRegex },
-          { 'location.area': searchRegex },
-          { 'location.address': searchRegex }
-        ]
-      });
-    }
-    
-    // City & Location filters
-    const cleanCity = city ? String(city).trim().split(',')[0].trim() : '';
-    const cleanLoc = location ? String(location).trim().split(',')[0].trim() : '';
-
-    if (cleanCity && cleanLoc) {
-      andConditions.push({ 'location.city': { $regex: cleanCity, $options: 'i' } });
-      if (cleanLoc.toLowerCase() !== cleanCity.toLowerCase()) {
-        const locRegex = { $regex: cleanLoc, $options: 'i' };
-        andConditions.push({
-          $or: [
-            { 'location.area': locRegex },
-            { 'location.address': locRegex }
-          ]
-        });
-      }
-    } else if (cleanCity) {
-      andConditions.push({ 'location.city': { $regex: cleanCity, $options: 'i' } });
-    } else if (cleanLoc) {
-      const locRegex = { $regex: cleanLoc, $options: 'i' };
-      andConditions.push({
-        $or: [
-          { 'location.city': locRegex },
-          { 'location.area': locRegex },
-          { 'location.address': locRegex }
-        ]
-      });
-    }
-
-    if (andConditions.length > 0) {
-      query.$and = [...(query.$and || []), ...andConditions];
-    }
-    
-    // Venue type filter (case-insensitive, matches comma-separated venueTypes)
-    if (venueType) {
-      query.venueType = { $regex: String(venueType).trim(), $options: 'i' };
-    }
-    
-    // Capacity filter
-    if (capacity) query.capacity = capacity;
-
-    const normalizedFoodType = normalizeFoodType(foodType);
-    if (normalizedFoodType) {
-      if (normalizedFoodType === 'Veg') {
-        query.$and = [
-          ...(query.$and || []),
-          {
-            $or: [
-              { foodType: 'Veg' },
-              { foodType: 'Both' },
-              { foodType: { $exists: false } },
-              { foodType: null },
-              { foodType: '' }
-            ]
-          }
-        ];
-      } else if (normalizedFoodType === 'Non Veg') {
-        query.$and = [
-          ...(query.$and || []),
-          {
-            $or: [
-              { foodType: 'Non Veg' },
-              { foodType: 'Both' }
-            ]
-          }
-        ];
-      } else {
-        query.foodType = normalizedFoodType;
-      }
-    }
-    
-    // Price range filter
-    if (minPrice || maxPrice) {
-      query['pricing.perHour.weekday'] = {};
-      if (minPrice) query['pricing.perHour.weekday'].$gte = Number(minPrice);
-      if (maxPrice) query['pricing.perHour.weekday'].$lte = Number(maxPrice);
-    }
-    
-    // Status filter — public API always shows only approved & active venues
-    query.status = 'approved';
-    query.isActive = true;
+    const { query, requestedDate } = await buildPublicVenueFilterQuery(req.query);
     
     const pageNum = Math.max(1, parseInt(page) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 12));
@@ -807,35 +950,57 @@ exports.getVenues = async (req, res) => {
     } else if (sort === 'newest') {
       sortOption = { isVerified: -1, createdAt: -1 };
     } else if (sort === 'price_asc') {
-      sortOption = { 'pricing.perHour.weekday': 1, isVerified: -1 };
+      sortOption = { startingPrice: 1, isVerified: -1 };
     } else if (sort === 'price_desc') {
-      sortOption = { 'pricing.perHour.weekday': -1, isVerified: -1 };
+      sortOption = { startingPrice: -1, isVerified: -1 };
     }
 
     const useSmartRank = ['recommended', 'nearest', 'popular'].includes(sort) || hasGeo;
     const candidateLimit = useSmartRank ? Math.min(120, Math.max(60, pageNum * limitNum * 2)) : limitNum;
 
-    // 1. Geo-independent MongoDB Snapshot Cache (reused across ALL GPS coords & page sizes!)
-    const poolKey = `venues:pool:v4:${JSON.stringify({
+    const poolKey = `venues:pool:v6:${JSON.stringify({
       query,
       sortKey: sort === 'rating' || sort === 'newest' || sort === 'price_asc' || sort === 'price_desc' ? sort : 'default',
       skip: useSmartRank ? 0 : skip,
       candidateLimit,
-      includePopular: sort === 'popular'
+      includePopular: sort === 'popular',
+      geoSeed: hasGeo && sort === 'nearest' ? `${userLat.toFixed(2)},${userLng.toFixed(2)}` : null
     })}`;
 
     const { data: poolData, cacheState } = await memoryCache.getOrSWR(
       poolKey,
       async () => {
-        const [totalVenues, rawVenues] = await Promise.all([
+        const [totalVenues, baseVenues, geoNearVenues] = await Promise.all([
           Venue.countDocuments(query),
           Venue.find(query)
             .select(PUBLIC_VENUE_LIST_SELECT)
             .sort(sortOption)
             .skip(useSmartRank ? 0 : skip)
             .limit(candidateLimit)
-            .lean()
+            .lean(),
+          hasGeo && sort === 'nearest'
+            ? Venue.find({
+                ...query,
+                'location.geoLocation': {
+                  $nearSphere: {
+                    $geometry: { type: 'Point', coordinates: [userLng, userLat] },
+                    $maxDistance: 150000
+                  }
+                }
+              })
+                .select(PUBLIC_VENUE_LIST_SELECT)
+                .limit(60)
+                .lean()
+                .catch(() => [])
+            : Promise.resolve([])
         ]);
+
+        let rawVenues = baseVenues;
+        if (Array.isArray(geoNearVenues) && geoNearVenues.length > 0) {
+          const seenIds = new Set(baseVenues.map((v) => String(v._id)));
+          const extras = geoNearVenues.filter((v) => !seenIds.has(String(v._id)));
+          if (extras.length > 0) rawVenues = [...baseVenues, ...extras];
+        }
 
         const Booking = require('../models/Booking');
         const Coupon = require('../models/Coupon');
@@ -901,7 +1066,10 @@ exports.getVenues = async (req, res) => {
           const s = statsMap[idStr];
           const coupons = couponMap[idStr] || [];
           const ownerPlan = v.owner ? (planMap[String(v.owner)] || { plan: 'starter', score: 0 }) : { plan: 'starter', score: 0 };
-          const coords = extractCoordsFromMapLink(v.location?.googleMapLink);
+          const geoCoords = v.location?.geoLocation?.coordinates;
+          const coords = Array.isArray(geoCoords) && geoCoords.length === 2
+            ? { lng: geoCoords[0], lat: geoCoords[1] }
+            : extractCoordsFromMapLink(v.location?.googleMapLink);
           const obj = {
             ...v,
             images: trimCardImages(v.images, 5),
@@ -910,6 +1078,7 @@ exports.getVenues = async (req, res) => {
             activeCoupons: coupons,
             activeCouponCount: coupons.length,
             ownerPlan: ownerPlan.plan,
+            hasActiveSubscription: isPaidSubscriptionPlan(ownerPlan.plan),
             _planScore: ownerPlan.score,
             _coords: coords
           };
@@ -930,7 +1099,7 @@ exports.getVenues = async (req, res) => {
 
         return { totalVenues, items };
       },
-      { freshTtl: 30, staleTtl: 120 }
+      { freshTtl: requestedDate ? 5 : 30, staleTtl: requestedDate ? 15 : 120 }
     );
 
     // 2. Ultra-fast (<1ms) in-memory geo distance & smart ranking
@@ -940,6 +1109,7 @@ exports.getVenues = async (req, res) => {
         : null;
 
       let rankScore = 0;
+      if (item.hasActiveSubscription) rankScore += 10000;
       if (item.isVerified) rankScore += 5000;
       if (!item.isBookingStopped) rankScore += 500;
       if (Array.isArray(item.images) && item.images.some(img => Boolean(typeof img === 'string' ? img.trim() : img?.url))) {
@@ -961,14 +1131,24 @@ exports.getVenues = async (req, res) => {
       const { _planScore, _coords, ...clean } = item;
       return {
         ...clean,
+        coordinates: _coords || null,
         distanceKm,
         _rankScore: rankScore
       };
     });
 
+    const maxRadiusKm = radiusKm !== undefined && radiusKm !== '' ? parseFloat(radiusKm) : 0;
+    const isRadiusFiltered = hasGeo && Number.isFinite(maxRadiusKm) && maxRadiusKm > 0;
+    if (isRadiusFiltered) {
+      ranked = ranked.filter((v) => v.distanceKm !== null && v.distanceKm <= maxRadiusKm);
+    }
+    const effectiveTotal = isRadiusFiltered ? ranked.length : poolData.totalVenues;
+
     if (useSmartRank) {
       if (sort === 'nearest' && hasGeo) {
         ranked.sort((a, b) => {
+          const subDiff = Number(Boolean(b.hasActiveSubscription)) - Number(Boolean(a.hasActiveSubscription));
+          if (subDiff !== 0) return subDiff;
           const verDiff = Number(Boolean(b.isVerified)) - Number(Boolean(a.isVerified));
           if (verDiff !== 0) return verDiff;
           if (a.distanceKm !== null && b.distanceKm !== null && a.distanceKm !== b.distanceKm) {
@@ -980,12 +1160,16 @@ exports.getVenues = async (req, res) => {
         });
       } else if (sort === 'popular') {
         ranked.sort((a, b) => {
+          const subDiff = Number(Boolean(b.hasActiveSubscription)) - Number(Boolean(a.hasActiveSubscription));
+          if (subDiff !== 0) return subDiff;
           const verDiff = Number(Boolean(b.isVerified)) - Number(Boolean(a.isVerified));
           if (verDiff !== 0) return verDiff;
           return (b.totalBookings - a.totalBookings) || ((b._rankScore || 0) - (a._rankScore || 0));
         });
       } else {
         ranked.sort((a, b) => {
+          const subDiff = Number(Boolean(b.hasActiveSubscription)) - Number(Boolean(a.hasActiveSubscription));
+          if (subDiff !== 0) return subDiff;
           const verDiff = Number(Boolean(b.isVerified)) - Number(Boolean(a.isVerified));
           if (verDiff !== 0) return verDiff;
           return (b._rankScore || 0) - (a._rankScore || 0);
@@ -1001,9 +1185,9 @@ exports.getVenues = async (req, res) => {
     res.json({
       success: true,
       count: venuesWithStats.length,
-      total: poolData.totalVenues,
+      total: effectiveTotal,
       page: pageNum,
-      pages: Math.ceil(poolData.totalVenues / limitNum),
+      pages: Math.ceil(effectiveTotal / limitNum),
       venues: venuesWithStats
     });
   } catch (error) {
@@ -1015,8 +1199,149 @@ exports.getVenues = async (req, res) => {
   }
 };
 
+// @desc    Get chunked filtered venues with map coordinates (MakeMyTrip viewport/radius chunking for 1L+ scale)
+// @route   GET /api/venues/map-pins
+exports.getMapPins = async (req, res) => {
+  try {
+    const {
+      lat,
+      lng,
+      radiusKm,
+      sort = 'recommended',
+      page = 1,
+      limit = 60,
+    } = req.query;
+    const { query, requestedDate } = await buildPublicVenueFilterQuery(req.query);
+
+    const userLat = lat !== undefined && lat !== '' ? parseFloat(lat) : null;
+    const userLng = lng !== undefined && lng !== '' ? parseFloat(lng) : null;
+    const hasGeo = Number.isFinite(userLat) && Number.isFinite(userLng);
+    const maxRadiusKm = radiusKm !== undefined && radiusKm !== '' ? parseFloat(radiusKm) : 0;
+
+    // DB-level radius filter via 2dsphere index so queries remain fast at 1L–2L+ venues
+    if (hasGeo && Number.isFinite(maxRadiusKm) && maxRadiusKm > 0) {
+      const radiusCond = {
+        'location.geoLocation': {
+          $geoWithin: {
+            $centerSphere: [[userLng, userLat], maxRadiusKm / 6378.1]
+          }
+        }
+      };
+      if (query['location.geoLocation']) {
+        const boxCond = { 'location.geoLocation': query['location.geoLocation'] };
+        delete query['location.geoLocation'];
+        query.$and = [...(query.$and || []), boxCond, radiusCond];
+      } else {
+        query['location.geoLocation'] = radiusCond['location.geoLocation'];
+      }
+    }
+
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const chunkLimit = Math.min(100, Math.max(10, parseInt(limit, 10) || 60));
+    const skip = (pageNum - 1) * chunkLimit;
+
+    let sortOption = { isVerified: -1, profileCompletion: -1, createdAt: -1 };
+    if (sort === 'rating') sortOption = { isVerified: -1, rating: -1, reviewCount: -1 };
+    else if (sort === 'newest') sortOption = { isVerified: -1, createdAt: -1 };
+    else if (sort === 'price_asc') sortOption = { startingPrice: 1, isVerified: -1 };
+    else if (sort === 'price_desc') sortOption = { startingPrice: -1, isVerified: -1 };
+
+    const cacheKey = `venues:mapChunk:v1:${JSON.stringify({ query, sort, pageNum, chunkLimit })}`;
+    const { data: chunkData, cacheState } = await memoryCache.getOrSWR(
+      cacheKey,
+      async () => {
+        const [total, docs] = await Promise.all([
+          Venue.countDocuments(query),
+          Venue.find(query)
+            .select(PUBLIC_VENUE_MAP_SELECT)
+            .sort(sortOption)
+            .skip(skip)
+            .limit(chunkLimit)
+            .lean(),
+        ]);
+
+        const mapped = docs.map((v) => {
+          const geoCoords = v.location?.geoLocation?.coordinates;
+          const coords =
+            Array.isArray(geoCoords) && geoCoords.length === 2 && (geoCoords[0] !== 0 || geoCoords[1] !== 0)
+              ? { lng: geoCoords[0], lat: geoCoords[1] }
+              : extractCoordsFromMapLink(v.location?.googleMapLink);
+          const imgs = trimCardImages(v.images, 1);
+          const firstRaw = imgs[0];
+          const firstImg = typeof firstRaw === 'string' ? firstRaw : (firstRaw?.url || '');
+          const img = firstImg && !firstImg.startsWith('data:') ? firstImg : '';
+
+          let isVerified = Boolean(v.isVerified);
+          if (typeof v.profileCompletion !== 'number' || v.isVerified === undefined) {
+            const comp = Venue.calculateProfileCompletion ? Venue.calculateProfileCompletion(v) : null;
+            if (comp) isVerified = Boolean(comp.isVerified);
+          }
+          if (!img) isVerified = false;
+          const priceInfo = computeSlimStartingPrice(v);
+
+          return {
+            _id: v._id,
+            sku: v.sku,
+            businessName: v.businessName,
+            venueType: v.venueType,
+            location: {
+              city: v.location?.city || '',
+              area: v.location?.area || '',
+              state: v.location?.state || '',
+            },
+            capacity: v.capacity,
+            img,
+            minPrice: priceInfo.amount,
+            priceLabel: priceInfo.label,
+            rating: v.rating || 0,
+            isVerified,
+            coordinates: coords || null,
+          };
+        });
+
+        return { total, venues: mapped };
+      },
+      { freshTtl: requestedDate ? 5 : 45, staleTtl: requestedDate ? 15 : 180 }
+    );
+
+    let pins = chunkData.venues.map((v) => ({
+      ...v,
+      distanceKm:
+        hasGeo && v.coordinates
+          ? Number(haversineKm(userLat, userLng, v.coordinates.lat, v.coordinates.lng).toFixed(1))
+          : null,
+    }));
+
+    if (sort === 'nearest' && hasGeo) {
+      pins.sort((a, b) => {
+        if (a.distanceKm !== null && b.distanceKm !== null) return a.distanceKm - b.distanceKm;
+        if (a.distanceKm !== null) return -1;
+        if (b.distanceKm !== null) return 1;
+        return 0;
+      });
+    }
+
+    res.set('X-Cache', cacheState);
+    res.set('Cache-Control', 'private, no-cache, must-revalidate');
+    res.json({
+      success: true,
+      total: chunkData.total,
+      count: pins.length,
+      page: pageNum,
+      hasMore: skip + pins.length < chunkData.total,
+      venues: pins,
+    });
+  } catch (error) {
+    console.error('Get map pins error:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+};
+
 // @desc    Get unique locations (cities and areas)
-// @route   GET /api/venues/locations
+// @route   GET /api/venues/locations/all
 exports.getLocations = async (req, res) => {
   try {
     const cached = memoryCache.get('venues:locations');
@@ -1070,11 +1395,261 @@ exports.getLocations = async (req, res) => {
   }
 };
 
+const OYO_DEFAULT_CITIES = [
+  { city: 'Bangalore', state: 'Karnataka', lat: 12.9716, lng: 77.5946 },
+  { city: 'Chennai', state: 'Tamil Nadu', lat: 13.0827, lng: 80.2707 },
+  { city: 'Delhi', state: 'Delhi', lat: 28.6139, lng: 77.2090 },
+  { city: 'Gurgaon', state: 'Haryana', lat: 28.4595, lng: 77.0266 },
+  { city: 'Hyderabad', state: 'Telangana', lat: 17.3850, lng: 78.4867 },
+  { city: 'Kolkata', state: 'West Bengal', lat: 22.5726, lng: 88.3639 },
+  { city: 'Mumbai', state: 'Maharashtra', lat: 19.0760, lng: 72.8777 },
+  { city: 'Noida', state: 'Uttar Pradesh', lat: 28.5355, lng: 77.3910 },
+  { city: 'Pune', state: 'Maharashtra', lat: 18.5204, lng: 73.8567 },
+];
+
+// @desc    Get popular cities dynamically ranked by current location (or OYO defaults + live DB venues) + top localities
+// @route   GET /api/venues/popular-cities
+exports.getPopularCities = async (req, res) => {
+  try {
+    const { lat, lng, city: queryCity, state: queryState, limit = 8 } = req.query;
+    const limitNum = Math.min(12, Math.max(4, parseInt(limit, 10) || 8));
+
+    const headerCity = String(
+      queryCity ||
+      req.headers['cf-ipcity'] ||
+      req.headers['x-vercel-ip-city'] ||
+      req.headers['x-geo-city'] ||
+      ''
+    ).trim();
+
+    const userLat = lat !== undefined && lat !== '' ? parseFloat(lat) : null;
+    const userLng = lng !== undefined && lng !== '' ? parseFloat(lng) : null;
+    const hasGeo = Number.isFinite(userLat) && Number.isFinite(userLng);
+
+    const baseData = await memoryCache.getOrSWR(
+      'venues:popular_cities:base:v2',
+      async () => {
+        const venues = await Venue.find(
+          { status: 'approved', isActive: true },
+          'location.city location.state location.area location.geoLocation location.googleMapLink isVerified'
+        ).lean();
+
+        const cityMap = new Map();
+        for (const v of venues) {
+          const rawCity = String(v.location?.city || '').trim();
+          if (!rawCity) continue;
+          const key = rawCity.toLowerCase();
+
+          let entry = cityMap.get(key);
+          if (!entry) {
+            entry = {
+              city: rawCity,
+              state: String(v.location?.state || '').trim(),
+              venueCount: 0,
+              verifiedCount: 0,
+              latSum: 0,
+              lngSum: 0,
+              coordCount: 0,
+              areaCounts: new Map(),
+            };
+            cityMap.set(key, entry);
+          }
+
+          entry.venueCount += 1;
+          if (v.isVerified) entry.verifiedCount += 1;
+          if (!entry.state && v.location?.state) entry.state = String(v.location.state).trim();
+
+          const rawArea = String(v.location?.area || '')
+            .replace(/^[-,\s]+|[-,\s]+$/g, '')
+            .trim();
+          if (rawArea && rawArea.length >= 2 && rawArea.length <= 36 && rawArea.toLowerCase() !== key) {
+            entry.areaCounts.set(rawArea, (entry.areaCounts.get(rawArea) || 0) + 1);
+          }
+
+          const geoCoords = v.location?.geoLocation?.coordinates;
+          const coords = Array.isArray(geoCoords) && geoCoords.length === 2
+            ? { lat: geoCoords[1], lng: geoCoords[0] }
+            : extractCoordsFromMapLink(v.location?.googleMapLink);
+
+          if (coords) {
+            entry.latSum += coords.lat;
+            entry.lngSum += coords.lng;
+            entry.coordCount += 1;
+          }
+        }
+
+        const defaultLatLngMap = new Map();
+        OYO_DEFAULT_CITIES.forEach((d) => defaultLatLngMap.set(d.city.toLowerCase(), d));
+
+        const list = Array.from(cityMap.values()).map((entry) => {
+          const fallbackGeo = defaultLatLngMap.get(entry.city.toLowerCase());
+          const centroidLat = entry.coordCount > 0 ? entry.latSum / entry.coordCount : (fallbackGeo?.lat ?? null);
+          const centroidLng = entry.coordCount > 0 ? entry.lngSum / entry.coordCount : (fallbackGeo?.lng ?? null);
+          const localities = Array.from(entry.areaCounts.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 8)
+            .map(([area]) => area);
+
+          return {
+            city: entry.city,
+            state: entry.state || fallbackGeo?.state || '',
+            venueCount: entry.venueCount,
+            verifiedCount: entry.verifiedCount,
+            lat: centroidLat,
+            lng: centroidLng,
+            localities,
+          };
+        });
+
+        return { list, mapByKey: Object.fromEntries(list.map((c) => [c.city.toLowerCase(), c])) };
+      },
+      { freshTtl: 120, staleTtl: 300 }
+    );
+
+    const { list, mapByKey } = baseData.data;
+
+    let mode = 'default';
+    let targetState = String(queryState || '').trim().toLowerCase();
+    const headerCityLower = headerCity.toLowerCase();
+    if (!targetState && headerCityLower && mapByKey[headerCityLower]?.state) {
+      targetState = mapByKey[headerCityLower].state.toLowerCase();
+    }
+
+    let selected = [];
+
+    if (hasGeo) {
+      const withDist = list.map((c) => {
+        const dist = c.lat !== null && c.lng !== null
+          ? Number(haversineKm(userLat, userLng, c.lat, c.lng).toFixed(1))
+          : null;
+        return { ...c, distanceKm: dist };
+      });
+
+      const scoreCity = (c) => {
+        const sameStateBonus = targetState && (c.state || '').toLowerCase() === targetState ? 30 : 0;
+        const inventoryScore = Math.log2((c.venueCount || 0) + 1) * 28 + Math.log2((c.verifiedCount || 0) + 1) * 14;
+        const distPenalty = (c.distanceKm || 0) * 0.22;
+        return sameStateBonus + inventoryScore - distPenalty;
+      };
+      const nearby = withDist
+        .filter((c) => {
+          if (c.distanceKm === null || c.distanceKm > 350) return false;
+          if (headerCityLower && c.city.toLowerCase() === headerCityLower) return true;
+          return c.venueCount >= 3;
+        })
+        .sort((a, b) => {
+          const aExact = (headerCityLower && a.city.toLowerCase() === headerCityLower) || a.distanceKm <= 25 ? 1 : 0;
+          const bExact = (headerCityLower && b.city.toLowerCase() === headerCityLower) || b.distanceKm <= 25 ? 1 : 0;
+          if (aExact !== bExact) return bExact - aExact;
+          if (aExact && bExact) return a.distanceKm - b.distanceKm;
+          return scoreCity(b) - scoreCity(a);
+        });
+
+      if (nearby.length > 0) {
+        mode = 'nearby';
+        selected = nearby.slice(0, limitNum);
+      }
+    }
+
+    // If GPS matched fewer than limitNum cities (e.g. some nearby cities lack coordinates), add same-state top cities before national fallback
+    if ((selected.length === 0 || (mode === 'nearby' && selected.length < limitNum)) && (headerCityLower || targetState)) {
+      const seenSoFar = new Set(selected.map((c) => c.city.toLowerCase()));
+      const sameState = list
+        .filter((c) => {
+          const cCity = c.city.toLowerCase();
+          if (seenSoFar.has(cCity)) return false;
+          const cState = (c.state || '').toLowerCase();
+          return (headerCityLower && cCity === headerCityLower) || (targetState && cState === targetState);
+        })
+        .sort((a, b) => {
+          if (headerCityLower && a.city.toLowerCase() === headerCityLower) return -1;
+          if (headerCityLower && b.city.toLowerCase() === headerCityLower) return 1;
+          const aScore = (a.venueCount || 0) + (a.verifiedCount || 0) * 3;
+          const bScore = (b.venueCount || 0) + (b.verifiedCount || 0) * 3;
+          return bScore - aScore;
+        });
+
+      if (sameState.length > 0) {
+        if (selected.length === 0) mode = headerCityLower ? 'nearby' : 'state';
+        selected = [...selected, ...sameState.slice(0, limitNum - selected.length)];
+      }
+    }
+
+    // Default / fallback fill: combine OYO flagship metros + highest-inventory active DB cities
+    const seenKeys = new Set(selected.map((c) => c.city.toLowerCase()));
+    if (selected.length < limitNum) {
+      if (mode === 'default') {
+        // Put OYO metro hubs with active DB venues or default entries first, alongside top DB cities
+        for (const oyo of OYO_DEFAULT_CITIES) {
+          if (selected.length >= limitNum) break;
+          const k = oyo.city.toLowerCase();
+          if (!seenKeys.has(k)) {
+            seenKeys.add(k);
+            const dbEntry = mapByKey[k];
+            selected.push({
+              city: oyo.city,
+              state: dbEntry?.state || oyo.state,
+              venueCount: dbEntry?.venueCount || 0,
+              verifiedCount: dbEntry?.verifiedCount || 0,
+              lat: dbEntry?.lat ?? oyo.lat,
+              lng: dbEntry?.lng ?? oyo.lng,
+              distanceKm: null,
+              localities: dbEntry?.localities || [],
+            });
+          }
+        }
+      }
+      const dbTop = [...list].sort((a, b) => (b.verifiedCount - a.verifiedCount) || (b.venueCount - a.venueCount));
+      for (const c of dbTop) {
+        if (selected.length >= limitNum) break;
+        const k = c.city.toLowerCase();
+        if (!seenKeys.has(k)) {
+          seenKeys.add(k);
+          selected.push({ ...c, distanceKm: null });
+        }
+      }
+    }
+
+    const oyoDefaults = OYO_DEFAULT_CITIES.map((d) => {
+      const dbEntry = mapByKey[d.city.toLowerCase()];
+      return {
+        city: d.city,
+        state: dbEntry?.state || d.state,
+        venueCount: dbEntry?.venueCount || 0,
+        distanceKm: null,
+        isCurrent: false,
+        localities: dbEntry?.localities || [],
+      };
+    });
+
+    res.set('Cache-Control', 'private, max-age=60');
+    res.json({
+      success: true,
+      mode,
+      detectedCity: headerCity || selected[0]?.city || null,
+      cities: selected.map((c, idx) => ({
+        city: c.city,
+        state: c.state,
+        venueCount: c.venueCount,
+        distanceKm: c.distanceKm ?? null,
+        isCurrent:
+          (hasGeo && c.distanceKm !== null && c.distanceKm <= 25 && idx === 0) ||
+          Boolean(headerCityLower && c.city.toLowerCase() === headerCityLower),
+        localities: c.localities || [],
+      })),
+      oyoDefaults,
+    });
+  } catch (error) {
+    console.error('getPopularCities error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 // @desc    Get single venue by SKU
 // @route   GET /api/venues/sku/:sku
 exports.getVenueBySKU = async (req, res) => {
   try {
-    const cacheKey = `venues:sku:${req.params.sku}`;
+    const cacheKey = `venues:sku:v2:${req.params.sku}`;
     const cached = memoryCache.get(cacheKey);
     if (cached) {
       res.set('X-Cache', 'HIT');
@@ -1092,6 +1667,26 @@ exports.getVenueBySKU = async (req, res) => {
         success: false,
         message: 'Venue not found'
       });
+    }
+
+    if (venueObj.owner?._id) {
+      try {
+        const Subscription = require('../models/Subscription');
+        const now = new Date();
+        const activeSub = await Subscription.findOne({
+          owner: venueObj.owner._id,
+          status: 'active',
+          $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
+        })
+          .select('plan')
+          .sort('-createdAt')
+          .lean();
+        venueObj.ownerPlan = activeSub?.plan || 'starter';
+        venueObj.hasActiveSubscription = isPaidSubscriptionPlan(venueObj.ownerPlan);
+      } catch (_) {
+        venueObj.ownerPlan = 'starter';
+        venueObj.hasActiveSubscription = false;
+      }
     }
 
     if (typeof venueObj.profileCompletion !== 'number' || venueObj.isVerified === undefined) {
@@ -1141,6 +1736,25 @@ exports.getVenue = async (req, res) => {
     }
 
     const venueObj = venue.toObject ? venue.toObject() : venue;
+    if (venueObj.owner?._id) {
+      try {
+        const Subscription = require('../models/Subscription');
+        const now = new Date();
+        const activeSub = await Subscription.findOne({
+          owner: venueObj.owner._id,
+          status: 'active',
+          $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
+        })
+          .select('plan')
+          .sort('-createdAt')
+          .lean();
+        venueObj.ownerPlan = activeSub?.plan || 'starter';
+        venueObj.hasActiveSubscription = isPaidSubscriptionPlan(venueObj.ownerPlan);
+      } catch (_) {
+        venueObj.ownerPlan = 'starter';
+        venueObj.hasActiveSubscription = false;
+      }
+    }
     if (typeof venueObj.profileCompletion !== 'number' || venueObj.isVerified === undefined) {
       const comp = Venue.calculateProfileCompletion ? Venue.calculateProfileCompletion(venueObj) : null;
       if (comp) {
@@ -1280,7 +1894,8 @@ exports.updateVenue = async (req, res) => {
         carsCapacity: Number(pd.carsCapacity || pd.cars?.capacity || 0),
         twoWheelerCapacity: Number(pd.twoWheelerCapacity || pd.twoWheelers?.capacity || 0),
         carCharges: Number(pd.carCharges || pd.cars?.chargePerVehicle || 0),
-        twoWheelerCharges: Number(pd.twoWheelerCharges || pd.twoWheelers?.chargePerVehicle || 0)
+        twoWheelerCharges: Number(pd.twoWheelerCharges || pd.twoWheelers?.chargePerVehicle || 0),
+        valetAvailable: Boolean(pd.valetAvailable || pd.valetParking)
       };
     }
     if (req.body.location) delete req.body.location.parkingAvailability;
@@ -1451,23 +2066,25 @@ exports.getPublicPlatformSettings = async (req, res) => {
     res.json({
       success: true,
       settings: {
-        gstRate: settings.gstRate || 18,
+        gstRate: settings.gstRate ?? 18,
         platformFee: {
           feeType: platformFeeType,
           feeValue: platformFeeValue
         },
-        venueCGST: settings.venueCGST || 9,
-        venueSGST: settings.venueSGST || 9,
+        venueCGST: settings.venueCGST ?? 9,
+        venueSGST: settings.venueSGST ?? 9,
         venueHSN: settings.venueHSN || '',
-        platformCGST: settings.platformCGST || 9,
-        platformSGST: settings.platformSGST || 9,
+        platformCGST: settings.platformCGST ?? 9,
+        platformSGST: settings.platformSGST ?? 9,
         // Also expose flat fields for BookingForm compatibility
         platformFeeType,
         platformFeeValue,
         platformFeePercentage: platformFeeType === 'percentage' ? platformFeeValue : 0,
         gstInvoiceSignature: settings.gstInvoiceSignature || null,
         platformInvoiceSignature: settings.platformInvoiceSignature || null,
-        venueCostSlabs: settings.venueCostSlabs || []
+        venueCostSlabs: settings.venueCostSlabs || [],
+        venueOwnerCostSlabs: settings.venueOwnerCostSlabs || [],
+        venueCustomMultiplierRule: settings.venueCustomMultiplierRule || null
       }
     });
   } catch (error) {

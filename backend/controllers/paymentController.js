@@ -5,6 +5,7 @@ const ServiceBooking = require('../models/ServiceBooking');
 const PaymentAttempt = require('../models/PaymentAttempt');
 const { calculateServiceConfirmationDeadline } = require('../utils/confirmationDeadline');
 const { handleRefundWebhook, verifyWebhookSignature } = require('../utils/refundHelper');
+const { checkVenueSlotAvailability, acquireVenueBookingHold, settleVenueBookingHold } = require('../utils/bookingAvailabilityHelper');
 
 const getHeaderValue = (req, headerName) => {
   const normalizedName = headerName.toLowerCase();
@@ -49,6 +50,35 @@ const getRazorpayHeaderNames = (req) => {
 exports.createOrder = async (req, res) => {
   try {
     const { amount, bookingId, bookingType, targetTitle, targetId, bookingPayload } = req.body;
+    const numericAmount = Number(amount);
+    if (!Number.isFinite(numericAmount) || numericAmount < 1) {
+      return res.status(400).json({ success: false, message: 'Invalid payment amount' });
+    }
+    const isVenueCheckout = (bookingType || 'venue') === 'venue' && bookingPayload?.venue && bookingPayload?.bookingDate;
+
+    let preCheckDateKeys = null;
+    const checkoutSpace = bookingPayload?.selectedSpace || bookingPayload?.priceBreakdown?.selectedSpace || null;
+    if (isVenueCheckout) {
+      const avail = await checkVenueSlotAvailability({
+        venueId: bookingPayload.venue,
+        bookingDate: bookingPayload.bookingDate,
+        endDate: bookingPayload.bookingType === 'fullday' ? bookingPayload.endDate : undefined,
+        bookingType: bookingPayload.bookingType || 'fullday',
+        startTime: bookingPayload.startTime || '',
+        endTime: bookingPayload.endTime || '',
+        selectedSpace: checkoutSpace,
+        excludeUserIdForHold: req.user?._id || req.user?.id || null
+      });
+      if (!avail.available) {
+        return res.status(409).json({
+          success: false,
+          code: avail.code || 'SLOT_UNAVAILABLE',
+          message: avail.reason || 'Selected date/slot is no longer available.'
+        });
+      }
+      preCheckDateKeys = avail.dateKeys;
+    }
+
     const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
     const options = {
       amount: Math.round(amount * 100),
@@ -57,6 +87,22 @@ exports.createOrder = async (req, res) => {
       notes: { bookingId, bookingType: bookingType || 'venue' }
     };
     const order = await razorpay.orders.create(options);
+
+    // Acquire 10-minute slot hold immediately after Razorpay order is created
+    if (isVenueCheckout && preCheckDateKeys && (req.user?._id || req.user?.id)) {
+      await acquireVenueBookingHold({
+        venueId: bookingPayload.venue,
+        userId: req.user._id || req.user.id,
+        dateKeys: preCheckDateKeys,
+        bookingType: bookingPayload.bookingType || 'fullday',
+        startTime: bookingPayload.startTime || '',
+        endTime: bookingPayload.endTime || '',
+        selectedSpace: checkoutSpace,
+        razorpayOrderId: order.id
+      }).catch((holdErr) => {
+        console.warn('[PAYMENT] Failed to acquire BookingHold:', holdErr.message);
+      });
+    }
 
     // Store amount on ServiceBooking for reference
     if (bookingType === 'service' && bookingId) {
@@ -113,13 +159,17 @@ exports.updateAttemptStatus = async (req, res) => {
       ? { razorpaySubscriptionId }
       : null;
 
+    if (razorpayOrderId && (status === 'cancelled' || status === 'failed')) {
+      await settleVenueBookingHold(razorpayOrderId);
+    }
+
     if (!query) {
       return res.status(400).json({ success: false, message: 'Attempt identifier is required' });
     }
 
     const attempt = await PaymentAttempt.findOne(query);
     if (!attempt) {
-      return res.status(404).json({ success: false, message: 'Payment attempt not found' });
+      return res.json({ success: true, released: Boolean(razorpayOrderId), attempt: null });
     }
 
     // Never overwrite a paid attempt
@@ -130,6 +180,10 @@ exports.updateAttemptStatus = async (req, res) => {
     attempt.status = status;
     if (failureReason) attempt.failureReason = String(failureReason).slice(0, 500);
     await attempt.save();
+
+    if ((status === 'cancelled' || status === 'failed') && attempt.razorpayOrderId) {
+      await settleVenueBookingHold(attempt.razorpayOrderId, 'released');
+    }
 
     res.json({ success: true, attempt });
   } catch (error) {
@@ -204,10 +258,13 @@ exports.verifyPayment = async (req, res) => {
     if (!booking.paymentLedger.transactions) booking.paymentLedger.transactions = [];
 
     const txnAmount = paidAmount || booking.amount;
-    booking.paymentLedger.transactions.push({
-      txnId: razorpay_payment_id, type: 'payment', amount: txnAmount, status: 'completed',
-      note: `Razorpay payment — Order: ${razorpay_order_id}`, date: new Date()
-    });
+    const alreadyLogged = booking.paymentLedger.transactions.some((t) => t.txnId === razorpay_payment_id);
+    if (!alreadyLogged) {
+      booking.paymentLedger.transactions.push({
+        txnId: razorpay_payment_id, type: 'payment', amount: txnAmount, status: 'completed',
+        note: `Razorpay payment — Order: ${razorpay_order_id}`, date: new Date()
+      });
+    }
 
     const totalPaid = booking.paymentLedger.transactions
       .filter(t => ['payment', 'manual_payment'].includes(t.type) && t.status === 'completed')
@@ -219,6 +276,7 @@ exports.verifyPayment = async (req, res) => {
     if (totalPaid - totalRefunded >= booking.amount) booking.paymentStatus = 'paid';
     booking.paymentDetails = { razorpay_order_id, razorpay_payment_id, razorpay_signature, paidAt: new Date() };
     await booking.save();
+    await settleVenueBookingHold(razorpay_order_id, 'converted');
 
     await PaymentAttempt.updateMany(
       { razorpayOrderId: razorpay_order_id },
@@ -451,20 +509,27 @@ exports.handleRazorpayWebhook = async (req, res) => {
               attempt.createdRecordId = String(existingSub._id);
             }
           } else if (attempt.type === 'venue_booking') {
-            const existingBooking = await Booking.findOne({ 'paymentDetails.razorpay_payment_id': rzpPayEntity.id });
+            const existingBooking = await Booking.findOne({
+              $or: [
+                { 'paymentDetails.razorpay_payment_id': rzpPayEntity.id },
+                { 'paymentDetails.razorpay_order_id': rzpPayEntity.order_id }
+              ]
+            });
             if (!existingBooking && attempt.bookingId) {
               const b = await Booking.findById(attempt.bookingId);
               if (b && b.paymentStatus !== 'paid') {
                 if (!b.paymentLedger) b.paymentLedger = { transactions: [], adjustments: [] };
                 if (!b.paymentLedger.transactions) b.paymentLedger.transactions = [];
-                b.paymentLedger.transactions.push({
-                  txnId: rzpPayEntity.id,
-                  type: 'payment',
-                  amount: attempt.amount || b.amount,
-                  status: 'completed',
-                  note: `Webhook recovered — Order: ${rzpPayEntity.order_id}`,
-                  date: new Date()
-                });
+                if (!b.paymentLedger.transactions.some((t) => t.txnId === rzpPayEntity.id)) {
+                  b.paymentLedger.transactions.push({
+                    txnId: rzpPayEntity.id,
+                    type: 'payment',
+                    amount: attempt.amount || b.amount,
+                    status: 'completed',
+                    note: `Webhook recovered — Order: ${rzpPayEntity.order_id}`,
+                    date: new Date()
+                  });
+                }
                 b.paymentStatus = 'paid';
                 b.paymentDetails = {
                   razorpay_order_id: rzpPayEntity.order_id,
@@ -477,12 +542,16 @@ exports.handleRazorpayWebhook = async (req, res) => {
               }
             } else if (!existingBooking && attempt.bookingPayload?.venue && attempt.user) {
               const bp = attempt.bookingPayload;
-              const { buildBookingDateSequence } = require('../utils/venuePricing');
+              const { buildBookingDateSequence, calculateVenueOwnerPayout } = require('../utils/venuePricing');
               const resolvedDateSeq = buildBookingDateSequence(
                 bp.bookingDate,
                 bp.bookingType === 'fullday' ? bp.endDate : undefined,
                 bp.bookingType
               );
+              const recoveredAmt = attempt.amount || bp.amount;
+              const recoveredPayout = bp.priceBreakdown
+                ? calculateVenueOwnerPayout({ amount: recoveredAmt, priceBreakdown: bp.priceBreakdown })
+                : recoveredAmt;
               const bookingNumber = `BK-WH-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
               const recoveredBooking = await Booking.create({
                 bookingNumber,
@@ -495,10 +564,10 @@ exports.handleRazorpayWebhook = async (req, res) => {
                 startTime: bp.startTime,
                 endTime: bp.endTime,
                 bookingType: bp.bookingType,
-                amount: attempt.amount || bp.amount,
-                ownerEarnings: attempt.amount || bp.amount,
+                amount: recoveredAmt,
+                ownerEarnings: recoveredPayout,
                 selectedAmenities: bp.selectedAmenities || { basic: [], beverages: [], refreshmentFood: [], lunchThalis: [], additional: [] },
-                priceBreakdown: bp.priceBreakdown || { total: attempt.amount || bp.amount },
+                priceBreakdown: bp.priceBreakdown || { total: recoveredAmt },
                 customerDetails: bp.customerDetails || attempt.userSnapshot,
                 paymentStatus: 'paid',
                 paymentDetails: {
@@ -507,14 +576,14 @@ exports.handleRazorpayWebhook = async (req, res) => {
                   paidAt: new Date()
                 },
                 paymentLedger: {
-                  totalDue: attempt.amount || bp.amount,
-                  totalPaid: attempt.amount || bp.amount,
+                  totalDue: recoveredAmt,
+                  totalPaid: recoveredAmt,
                   amountDue: 0,
                   refundDue: 0,
                   transactions: [{
                     txnId: rzpPayEntity.id,
                     type: 'payment',
-                    amount: attempt.amount || bp.amount,
+                    amount: recoveredAmt,
                     status: 'completed',
                     note: `Webhook recovered — Order: ${rzpPayEntity.order_id}`,
                     date: new Date()
@@ -525,6 +594,7 @@ exports.handleRazorpayWebhook = async (req, res) => {
               attempt.createdRecordId = String(recoveredBooking._id);
               attempt.recoveredViaWebhook = true;
             }
+            await settleVenueBookingHold(rzpPayEntity.order_id, 'converted');
           } else if (attempt.type === 'service_booking') {
             const existingSb = await ServiceBooking.findOne({ 'paymentDetails.razorpay_payment_id': rzpPayEntity.id });
             if (!existingSb && attempt.bookingId) {
@@ -568,6 +638,7 @@ exports.handleRazorpayWebhook = async (req, res) => {
         console.error('[RAZORPAY_WEBHOOK] payment recovery error:', whErr);
       }
     } else if (payload?.event === 'payment.failed' && rzpPayEntity?.order_id) {
+      await settleVenueBookingHold(rzpPayEntity.order_id, 'released');
       await PaymentAttempt.updateMany(
         { razorpayOrderId: rzpPayEntity.order_id, status: { $ne: 'paid' } },
         {

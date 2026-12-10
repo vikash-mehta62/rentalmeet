@@ -10,6 +10,8 @@ import {
   FileText, Printer, ArrowRight, CreditCard, Check, AlertTriangle, Edit, History, X
 } from 'lucide-react';
 import OwnerLayout from '@/components/owner/OwnerLayout';
+import StateCityFilter from '@/components/common/StateCityFilter';
+import { getMergedVenueTypeOptions, matchesVenueTypeFilter, useVenueTypes } from '@/lib/venueCategories';
 import { downloadCsv } from '@/lib/csvExport';
 import toast from 'react-hot-toast';
 import html2canvas from 'html2canvas';
@@ -17,6 +19,7 @@ import jsPDF from 'jspdf';
 
 export default function OwnerOfflineBookingsPage() {
   const { token, user } = useAuthStore();
+  const { names: dynamicVenueTypes } = useVenueTypes();
   const [loading, setLoading] = useState(true);
   const [bookings, setBookings] = useState([]);
   const [venues, setVenues] = useState([]);
@@ -26,6 +29,9 @@ export default function OwnerOfflineBookingsPage() {
   // Filters state
   const [search, setSearch] = useState('');
   const [selectedVenue, setSelectedVenue] = useState('');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
+  const [venueTypeFilter, setVenueTypeFilter] = useState('all');
   const [bookingStatusFilter, setBookingStatusFilter] = useState('all');
 
   useEffect(() => {
@@ -118,7 +124,7 @@ export default function OwnerOfflineBookingsPage() {
     if (token) {
       fetchBookings(1);
     }
-  }, [selectedVenue, bookingStatusFilter, paymentStatusFilter, paymentModeFilter, eventTypeFilter, eventSlotFilter, minAmount, maxAmount, balanceOnly, sortBy, dateFilter, startDate, endDate]);
+  }, [selectedVenue, stateFilter, cityFilter, venueTypeFilter, bookingStatusFilter, paymentStatusFilter, paymentModeFilter, eventTypeFilter, eventSlotFilter, minAmount, maxAmount, balanceOnly, sortBy, dateFilter, startDate, endDate]);
 
   useEffect(() => {
     if (!token) return;
@@ -166,6 +172,9 @@ export default function OwnerOfflineBookingsPage() {
 
       if (search.trim()) params.append('search', search.trim());
       if (selectedVenue) params.append('venue', selectedVenue);
+      if (stateFilter !== 'all') params.append('state', stateFilter);
+      if (cityFilter !== 'all') params.append('city', cityFilter);
+      if (venueTypeFilter !== 'all') params.append('venueType', venueTypeFilter);
       if (bookingStatusFilter !== 'all') params.append('bookingStatus', bookingStatusFilter);
       if (paymentStatusFilter !== 'all') params.append('paymentStatus', paymentStatusFilter);
       if (paymentModeFilter !== 'all') params.append('paymentMode', paymentModeFilter);
@@ -585,9 +594,9 @@ export default function OwnerOfflineBookingsPage() {
       <div className="space-y-6">
 
         {/* ── TOP HEADER & ACTIONS ─────────────────────────────────────────── */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
-          <div>
-            <div className="flex items-center gap-2">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm min-w-0">
+          <div className="min-w-0">
+            <div className="flex items-center flex-wrap gap-2">
               <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Offline Bookings</h1>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary-50 text-primary-700 border border-primary-200">
                 Direct / Walk-In
@@ -598,10 +607,10 @@ export default function OwnerOfflineBookingsPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
             <button
               onClick={handleExportCSV}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm font-semibold rounded-xl transition-colors"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm font-semibold rounded-xl transition-colors whitespace-nowrap"
             >
               <Download className="w-4 h-4" />
               Export CSV
@@ -613,7 +622,7 @@ export default function OwnerOfflineBookingsPage() {
                 setSlotAvailability(null);
                 setCreateModalOpen(true);
               }}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-primary-600 hover:bg-primary-700 text-white text-sm font-semibold rounded-xl shadow-sm transition-all shadow-primary-200"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-primary-600 hover:bg-primary-700 text-white text-sm font-semibold rounded-xl shadow-sm transition-all shadow-primary-200 whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
               New Offline Booking
@@ -658,7 +667,9 @@ export default function OwnerOfflineBookingsPage() {
                 </div>
               </div>
               <p className="text-2xl font-bold text-emerald-600 mt-2">₹{stats.totalAmountCollected?.toLocaleString('en-IN')}</p>
-              <p className="text-xs text-gray-500 mt-1">Advance: ₹{stats.totalAdvanceCollected?.toLocaleString('en-IN')}</p>
+              <p className="text-xs text-gray-500 mt-1">
+                Upcoming Booking Advance: ₹{(stats.upcomingAdvanceAmount ?? 0).toLocaleString('en-IN')}
+              </p>
             </div>
 
             <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
@@ -715,9 +726,15 @@ export default function OwnerOfflineBookingsPage() {
                 className="w-full px-3 py-2 text-sm border border-gray-300 rounded-xl focus:ring-2 focus:ring-primary-500 focus:border-transparent outline-none bg-white"
               >
                 <option value="">All My Venues</option>
-                {venues.map(v => (
-                  <option key={v._id} value={v._id}>{v.businessName}</option>
-                ))}
+                {venues
+                  .filter(v =>
+                    (stateFilter === 'all' || (v.location?.state || '').toLowerCase().includes(stateFilter.toLowerCase())) &&
+                    (cityFilter === 'all' || (v.location?.city || '').toLowerCase().includes(cityFilter.toLowerCase())) &&
+                    matchesVenueTypeFilter(v, venueTypeFilter)
+                  )
+                  .map(v => (
+                    <option key={v._id} value={v._id}>{v.businessName}</option>
+                  ))}
               </select>
             </div>
 
@@ -748,6 +765,27 @@ export default function OwnerOfflineBookingsPage() {
                 <option value="Cancelled">Cancelled</option>
               </select>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-gray-100">
+            <StateCityFilter
+              stateValue={stateFilter}
+              cityValue={cityFilter}
+              onStateChange={(v) => { setStateFilter(v); setSelectedVenue(''); }}
+              onCityChange={(v) => { setCityFilter(v); setSelectedVenue(''); }}
+              extraStates={venues.map(v => v.location?.state).filter(Boolean)}
+              extraCities={venues.map(v => ({ state: v.location?.state, city: v.location?.city })).filter(x => x.city)}
+            />
+            <select
+              value={venueTypeFilter}
+              onChange={e => { setVenueTypeFilter(e.target.value); setSelectedVenue(''); }}
+              className="px-3 py-2 text-sm border border-gray-300 rounded-xl bg-white"
+            >
+              <option value="all">All Venue Types</option>
+              {getMergedVenueTypeOptions(dynamicVenueTypes, venues).map(vt => (
+                <option key={vt} value={vt}>{vt}</option>
+              ))}
+            </select>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-gray-100 text-xs font-medium">

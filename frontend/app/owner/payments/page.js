@@ -40,9 +40,10 @@ export default function OwnerPayments() {
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [historyBooking, setHistoryBooking] = useState(null);
-  const [wallet, setWallet] = useState({ pendingBalance: 0, completedBalance: 0, withdrawableBalance: 0, reservedAmount: 0, totalWithdrawn: 0, pendingCount: 0, completedCount: 0 });
+  const [wallet, setWallet] = useState({ pendingBalance: 0, completedBalance: 0, withdrawableBalance: 0, reservedAmount: 0, totalWithdrawn: 0, totalOwnerFeeDeducted: 0, pendingCount: 0, completedCount: 0 });
+  const [venueOwnerCostSlabs, setVenueOwnerCostSlabs] = useState([]);
   const [withdrawals, setWithdrawals] = useState([]);
-  const [withdrawModal, setWithdrawModal] = useState({ open: false, amount: '', accountHolderName: '', accountNumber: '', ifsc: '', bankName: '', upiId: '', submitting: false });
+  const [withdrawModal, setWithdrawModal] = useState({ open: false, amount: '', accountHolderName: '', accountNumber: '', ifsc: '', bankName: '', accountType: 'Savings', upiId: '', submitting: false });
   const LIMIT = 20;
 
   const fetchWallet = useCallback(async () => {
@@ -54,14 +55,16 @@ export default function OwnerPayments() {
       const data = await res.json();
       if (data.success) {
         if (data.wallet) setWallet(data.wallet);
+        if (Array.isArray(data.venueOwnerCostSlabs)) setVenueOwnerCostSlabs(data.venueOwnerCostSlabs);
         setWithdrawals(data.withdrawals || []);
         if (data.bankDetails) {
           setWithdrawModal(prev => ({
             ...prev,
             accountHolderName: prev.accountHolderName || data.bankDetails.accountHolderName || '',
             accountNumber: prev.accountNumber || data.bankDetails.accountNumber || '',
-            ifsc: prev.ifsc || data.bankDetails.ifsc || '',
+            ifsc: prev.ifsc || data.bankDetails.ifsc || data.bankDetails.ifscCode || '',
             bankName: prev.bankName || data.bankDetails.bankName || '',
+            accountType: prev.accountType || data.bankDetails.accountType || 'Savings',
             upiId: prev.upiId || data.bankDetails.upiId || ''
           }));
         }
@@ -118,6 +121,7 @@ export default function OwnerPayments() {
           accountNumber: withdrawModal.accountNumber,
           ifsc: withdrawModal.ifsc,
           bankName: withdrawModal.bankName,
+          accountType: withdrawModal.accountType,
           upiId: withdrawModal.upiId
         })
       });
@@ -215,6 +219,26 @@ export default function OwnerPayments() {
               <p className="text-[10px] text-slate-300 mt-0.5">Paid to your bank/UPI</p>
             </div>
           </div>
+
+          {venueOwnerCostSlabs.length > 0 && (
+            <div className="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-amber-300">Active Venue Fee Slabs (Deducted from Wallet):</span>
+                {[...venueOwnerCostSlabs]
+                  .sort((a, b) => Number(a.minCost || 0) - Number(b.minCost || 0))
+                  .map((s, idx) => (
+                    <span key={idx} className="px-2 py-0.5 rounded-lg bg-white/10 text-slate-100 text-[11px] font-semibold">
+                      {s.label || `₹${Number(s.minCost || 0).toLocaleString('en-IN')}+`}: {s.feeType === 'fixed' ? `₹${Number(s.feeValue || 0).toLocaleString('en-IN')}` : `${Number(s.feeValue || 0)}%`}
+                    </span>
+                  ))}
+              </div>
+              {wallet.totalOwnerFeeDeducted > 0 && (
+                <span className="text-rose-200 font-bold">
+                  Total Fee Deducted: ₹{Number(wallet.totalOwnerFeeDeducted || 0).toLocaleString('en-IN')}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Withdrawal Requests History */}
@@ -243,7 +267,17 @@ export default function OwnerPayments() {
                       <td className="px-3 py-2.5 text-gray-600">{new Date(w.createdAt).toLocaleDateString('en-IN')}</td>
                       <td className="px-3 py-2.5 text-right font-black text-gray-900">₹{Number(w.amount || 0).toLocaleString('en-IN')}</td>
                       <td className="px-3 py-2.5 text-gray-600">
-                        {w.bankSnapshot?.accountNumber ? `A/C ****${w.bankSnapshot.accountNumber.slice(-4)} (${w.bankSnapshot.ifsc})` : w.bankSnapshot?.upiId || '—'}
+                        {w.bankSnapshot?.accountNumber ? (
+                          <div>
+                            <div className="font-semibold text-gray-800">
+                              {w.bankSnapshot.bankName ? `${w.bankSnapshot.bankName} ` : ''}
+                              {w.bankSnapshot.accountType ? `(${w.bankSnapshot.accountType})` : ''}
+                            </div>
+                            <div className="text-[11px] text-gray-500">
+                              A/C ****{w.bankSnapshot.accountNumber.slice(-4)}{w.bankSnapshot.ifsc ? ` (${w.bankSnapshot.ifsc})` : ''}
+                            </div>
+                          </div>
+                        ) : w.bankSnapshot?.upiId || '—'}
                       </td>
                       <td className="px-3 py-2.5">
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
@@ -267,19 +301,26 @@ export default function OwnerPayments() {
         )}
 
         {/* Booking Payment Stats */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
           {[
-            { label: 'Total Revenue',  value: `₹${stats.totalRevenue?.toLocaleString('en-IN')}`, icon: TrendingUp, cls: 'bg-green-50 border-green-200 text-green-700' },
-            { label: 'Paid',           value: stats.paid,     icon: IndianRupee, cls: 'bg-white border-gray-100 text-gray-800' },
-            { label: 'Pending',        value: stats.pending,  icon: Clock,       cls: 'bg-yellow-50 border-yellow-200 text-yellow-700' },
-            { label: 'Refunded',       value: stats.refunded, icon: RefreshCw,   cls: 'bg-blue-50 border-blue-200 text-blue-700' },
-          ].map(({ label, value, icon: Icon, cls }) => (
-            <div key={label} className={`rounded-2xl border shadow-sm p-5 ${cls}`}>
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">{label}</p>
+            { label: 'Total Bookings', value: stats.total ?? ((stats.paid || 0) + (stats.pending || 0) + (stats.refunded || 0) + (stats.failed || 0)), icon: Building2, cls: 'bg-white border-gray-200 text-gray-800', filter: 'all' },
+            { label: 'Total Revenue',  value: `₹${(stats.totalRevenue || 0).toLocaleString('en-IN')}`, icon: TrendingUp, cls: 'bg-green-50 border-green-200 text-green-700', filter: null },
+            { label: 'Paid',           value: stats.paid || 0,     icon: IndianRupee, cls: 'bg-emerald-50 border-emerald-200 text-emerald-700', filter: 'paid' },
+            { label: 'Pending',        value: stats.pending || 0,  icon: Clock,       cls: 'bg-yellow-50 border-yellow-200 text-yellow-700', filter: 'pending' },
+            { label: 'Refunded',       value: stats.refunded || 0, sub: stats.totalRefunded ? `₹${Number(stats.totalRefunded).toLocaleString('en-IN')}` : null, icon: RefreshCw,   cls: 'bg-blue-50 border-blue-200 text-blue-700', filter: 'refunded' },
+            { label: 'Cancelled',      value: stats.cancelled || 0, icon: X,          cls: 'bg-orange-50 border-orange-200 text-orange-800', filter: 'cancelled' },
+          ].map(({ label, value, sub, icon: Icon, cls, filter }) => (
+            <div
+              key={label}
+              onClick={() => filter && setStatusFilter(filter)}
+              className={`rounded-2xl border shadow-sm p-4 ${cls} ${filter ? 'cursor-pointer hover:shadow-md transition-all' : ''} ${filter && statusFilter === filter ? 'ring-2 ring-primary-400' : ''}`}
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">{label}</p>
                 <Icon className="w-4 h-4 opacity-60" />
               </div>
-              <p className="text-2xl font-black">{value}</p>
+              <p className="text-xl font-black">{value}</p>
+              {sub && <p className="text-[11px] font-semibold opacity-75 mt-0.5">{sub}</p>}
             </div>
           ))}
         </div>
@@ -304,6 +345,8 @@ export default function OwnerPayments() {
             <option value="paid">Paid</option>
             <option value="pending">Pending</option>
             <option value="refunded">Refunded</option>
+            <option value="failed">Failed</option>
+            <option value="cancelled">Cancelled Bookings</option>
           </select>
           {venues.length > 0 && (
             <select
@@ -569,6 +612,27 @@ export default function OwnerPayments() {
                     onChange={e => setWithdrawModal(p => ({ ...p, accountHolderName: e.target.value }))}
                     className="w-full px-3 py-2 border border-gray-300 rounded-xl"
                   />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Bank Name</label>
+                  <input
+                    type="text"
+                    value={withdrawModal.bankName}
+                    onChange={e => setWithdrawModal(p => ({ ...p, bankName: e.target.value }))}
+                    placeholder="e.g. HDFC Bank, SBI"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Account Type</label>
+                  <select
+                    value={withdrawModal.accountType || 'Savings'}
+                    onChange={e => setWithdrawModal(p => ({ ...p, accountType: e.target.value }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white"
+                  >
+                    <option value="Savings">Savings</option>
+                    <option value="Current">Current</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block font-semibold text-gray-700 mb-1">UPI ID (Optional)</label>

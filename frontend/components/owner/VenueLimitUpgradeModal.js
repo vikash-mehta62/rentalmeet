@@ -104,12 +104,13 @@ export default function VenueLimitUpgradeModal({
     1;
   const currentRank = PLAN_RANK[currentPlanId] || 1;
 
-  // Show ONLY plans bigger than the owner's current plan (or expand custom if already on custom)
+  // Show ONLY plans bigger than the owner's current plan AND able to accommodate more venues than currently used
   const higherPlans = plans.filter((p) => {
     const key = p.planId || p.id;
     const rank = PLAN_RANK[key] || 0;
+    const planMax = key === 'custom' ? Infinity : Number(p.limits?.maxVenues || 0);
     if (currentPlanId === 'custom') return key === 'custom';
-    return rank > currentRank;
+    return rank > currentRank && planMax > venuesUsed;
   });
 
   const handleUpgrade = async (planKey) => {
@@ -117,7 +118,7 @@ export default function VenueLimitUpgradeModal({
       setUpgradingPlan(planKey);
       const loaded = await loadRazorpayScript();
       if (!loaded) {
-        toast.error('Payment gateway load nahi hua. Internet check karein.');
+        toast.error('Payment gateway failed to load. Please check your connection.');
         setUpgradingPlan(null);
         return;
       }
@@ -136,7 +137,7 @@ export default function VenueLimitUpgradeModal({
       });
       const dataOrder = await resOrder.json();
       if (!dataOrder?.success || !dataOrder?.order) {
-        toast.error(dataOrder?.message || 'Order create nahi ho paya');
+        toast.error(dataOrder?.message || 'Unable to create payment order');
         setUpgradingPlan(null);
         return;
       }
@@ -175,7 +176,7 @@ export default function VenueLimitUpgradeModal({
               toast.error(verifyData?.message || 'Payment verification failed');
             }
           } catch {
-            toast.error('Payment verify karne me error aaya');
+            toast.error('Error verifying payment');
           } finally {
             setUpgradingPlan(null);
           }
@@ -192,8 +193,8 @@ export default function VenueLimitUpgradeModal({
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
               body: JSON.stringify({
-                attemptId: orderData.attemptId,
-                razorpayOrderId: orderData.order?.id,
+                attemptId: dataOrder.attemptId,
+                razorpayOrderId: dataOrder.order?.id,
                 status: 'cancelled',
                 failureReason: 'Owner closed upgrade modal checkout'
               })
@@ -209,8 +210,8 @@ export default function VenueLimitUpgradeModal({
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
-            attemptId: orderData.attemptId,
-            razorpayOrderId: orderData.order?.id,
+            attemptId: dataOrder.attemptId,
+            razorpayOrderId: dataOrder.order?.id,
             status: 'failed',
             failureReason: resp?.error?.description || 'Payment failed'
           })
@@ -220,7 +221,7 @@ export default function VenueLimitUpgradeModal({
       });
       rzp.open();
     } catch {
-      toast.error('Upgrade start karne me dikkat aayi');
+      toast.error('Unable to initiate upgrade checkout');
       setUpgradingPlan(null);
     }
   };
@@ -239,10 +240,10 @@ export default function VenueLimitUpgradeModal({
                 <AlertTriangle className="w-3 h-3" /> Venue Limit Reached
               </span>
               <h2 className="text-lg sm:text-xl font-black">
-                Aapke Plan ki Venue Limit Khatam Ho Gayi Hai
+                Venue Listing Limit Reached for Your Current Plan
               </h2>
               <p className="text-xs text-slate-300 mt-1">
-                Current Plan: <strong className="text-white">{currentPlanName}</strong> ({venuesUsed} / {maxVenues >= 99999 ? 'Unlimited' : maxVenues} Venues Used). Naya venue add karne ke liye niche diye gaye bade plan par upgrade karein.
+                Current Plan: <strong className="text-white">{currentPlanName}</strong> ({venuesUsed} / {maxVenues >= 99999 ? 'Unlimited' : maxVenues} Venues Used). Please upgrade to a higher plan below to add a new venue.
               </p>
             </div>
           </div>
@@ -313,11 +314,11 @@ export default function VenueLimitUpgradeModal({
             </div>
           ) : higherPlans.length === 0 ? (
             <div className="p-6 text-center rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
-              Aap already highest plan par hain. Zyada venue slots ke liye{' '}
+              You are on the highest standard plan tier. For more venue slots, check the{' '}
               <Link href="/owner/subscription" onClick={onClose} className="font-bold underline">
                 Subscription Plans
               </Link>{' '}
-              page check karein ya support se contact karein.
+              page (Custom Plan) or contact support.
             </div>
           ) : (
             <div className={`grid grid-cols-1 ${higherPlans.length === 1 ? 'md:grid-cols-1 max-w-md mx-auto' : higherPlans.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'} gap-4`}>
@@ -452,7 +453,7 @@ export default function VenueLimitUpgradeModal({
             onClick={onClose}
             className="text-xs font-bold text-primary-600 hover:text-primary-700 inline-flex items-center gap-1"
           >
-            Full Plan Comparison Dekhein <ExternalLink className="w-3.5 h-3.5" />
+            View Full Plan Comparison <ExternalLink className="w-3.5 h-3.5" />
           </Link>
           <button
             type="button"

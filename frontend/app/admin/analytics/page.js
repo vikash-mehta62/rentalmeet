@@ -63,13 +63,14 @@ function AdminAnalyticsInner() {
   const [userRoleFilter, setUserRoleFilter] = useState('');
   const [pathFilter, setPathFilter] = useState('');
   const [includeBot, setIncludeBot] = useState(false);
+  const [includeAdmin, setIncludeAdmin] = useState(false);
 
   // Active Tab
   const [activeTab, setActiveTab] = useState('overview'); // overview, location, pages, funnel, utm, users, logs
 
   useEffect(() => {
     if (token) fetchAnalyticsData();
-  }, [token, range, startDate, endDate, stateFilter, cityFilter, userRoleFilter, pathFilter, includeBot]);
+  }, [token, range, startDate, endDate, stateFilter, cityFilter, userRoleFilter, pathFilter, includeBot, includeAdmin]);
 
   const fetchAnalyticsData = async () => {
     setLoading(true);
@@ -85,6 +86,7 @@ function AdminAnalyticsInner() {
       if (userRoleFilter) query.set('userRole', userRoleFilter);
       if (pathFilter) query.set('path', pathFilter);
       query.set('isBot', includeBot ? 'true' : 'false');
+      query.set('includeAdmin', includeAdmin ? 'true' : 'false');
 
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/analytics/admin/stats?${query.toString()}`, {
         headers: { Authorization: `Bearer ${token}` }
@@ -150,7 +152,25 @@ function AdminAnalyticsInner() {
               </div>
 
               {/* Action & Toggle Controls */}
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {data?.currentAdminIp && (
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-3 py-2 rounded-xl">
+                    <Globe className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Your IP:</span>
+                    <span className="font-mono font-bold">{data.currentAdminIp}</span>
+                  </div>
+                )}
+
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold text-gray-700 bg-amber-50/70 border border-amber-200 px-3 py-2 rounded-xl hover:bg-amber-50 transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={includeAdmin}
+                    onChange={(e) => setIncludeAdmin(e.target.checked)}
+                    className="w-4 h-4 rounded text-amber-500 focus:ring-amber-400"
+                  />
+                  <span>Include Admin Visits / IP</span>
+                </label>
+
                 <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold text-gray-700 bg-gray-50 border border-gray-200 px-3 py-2 rounded-xl">
                   <input
                     type="checkbox"
@@ -230,7 +250,9 @@ function AdminAnalyticsInner() {
                 <option value="customer">Customers Only</option>
                 <option value="vendor">Vendors Only</option>
                 <option value="owner">Venue Owners Only</option>
+                <option value="owner_staff">Owner Staff Only</option>
                 <option value="admin">Admins Only</option>
+                <option value="subadmin">Sub-Admins Only</option>
               </select>
               <input
                 type="text"
@@ -757,7 +779,7 @@ function AdminAnalyticsInner() {
               <div className="p-5 border-b border-gray-200 flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wide">Live Visitor Activity Stream</h3>
-                  <p className="text-xs text-gray-500">Real-time log of recent 50 page visits with masked IPs & stay duration</p>
+                  <p className="text-xs text-gray-500">Real-time log of recent 50 page visits with full IP addresses &amp; stay duration</p>
                 </div>
               </div>
               <div className="overflow-x-auto">
@@ -785,12 +807,19 @@ function AdminAnalyticsInner() {
                           <td className="py-3 px-4 whitespace-nowrap">
                             {log.userEmail ? (
                               <div>
-                                <p className="font-bold text-gray-900">{log.userName || 'User'}</p>
+                                <div className="flex items-center gap-1.5">
+                                  <p className="font-bold text-gray-900">{log.userName || 'User'}</p>
+                                  {(log.userRole === 'admin' || log.userRole === 'subadmin') && (
+                                    <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                      {log.userRole}
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="text-[10px] text-gray-400">{log.userEmail}</p>
                               </div>
                             ) : (
                               <span className="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-gray-100 text-gray-600">
-                                Guest
+                                {log.userRole && log.userRole !== 'guest' ? log.userRole : 'Guest'}
                               </span>
                             )}
                           </td>
@@ -803,8 +832,8 @@ function AdminAnalyticsInner() {
                           <td className="py-3 px-4 font-bold text-emerald-600 whitespace-nowrap">
                             {fmtDuration(log.durationSeconds)}
                           </td>
-                          <td className="py-3 px-4 text-gray-500 font-mono text-[11px] whitespace-nowrap">
-                            {log.ipMasked}
+                          <td className="py-3 px-4 text-gray-800 font-mono text-[11px] font-semibold whitespace-nowrap">
+                            {log.ip || log.ipMasked || 'Unknown'}
                           </td>
                           <td className="py-3 px-4 whitespace-nowrap">
                             <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-blue-50 text-blue-700 border border-blue-100">

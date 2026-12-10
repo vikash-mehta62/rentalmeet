@@ -89,7 +89,7 @@ function AnalyticsTrackerContent() {
 
   // Main Tracking Effect on Route Change or Auth User Change
   useEffect(() => {
-    if (typeof window === 'undefined' || pathname?.startsWith('/admin')) return;
+    if (typeof window === 'undefined') return;
 
     // Send final duration for previous visit if switching pages
     if (currentVisitIdRef.current) {

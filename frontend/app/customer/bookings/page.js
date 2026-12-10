@@ -91,9 +91,9 @@ export default function CustomerBookings() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Fetch platform settings once
+  // Fetch public platform settings once
   useEffect(() => {
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/platform-settings`)
+    fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues/platform-settings/public`)
       .then(r => r.json()).then(d => { if (d.success) setPlatformSettings(d.settings); }).catch(() => {});
   }, []);
 
@@ -520,6 +520,12 @@ export default function CustomerBookings() {
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <div>
                         <h3 className="text-base font-black text-slate-800 truncate">{booking.venue?.businessName}</h3>
+                        {(booking.priceBreakdown?.selectedSpace?.name || booking.selectedSpace?.name) && (
+                          <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-purple-50 text-purple-800 border border-purple-200">
+                            Area: {booking.priceBreakdown?.selectedSpace?.name || booking.selectedSpace?.name}
+                            {(booking.priceBreakdown?.selectedSpace?.capacity || booking.selectedSpace?.capacity) ? ` (${booking.priceBreakdown?.selectedSpace?.capacity || booking.selectedSpace?.capacity})` : ''}
+                          </span>
+                        )}
                         <p className="text-xs text-gray-500 flex items-center gap-1 mt-0.5">
                           <MapPin className="w-3 h-3"/>{booking.venue?.location?.city}, {booking.venue?.location?.area}
                         </p>
@@ -625,7 +631,14 @@ export default function CustomerBookings() {
             <div className="flex items-center justify-between p-5 border-b border-gray-100 dark:border-slate-700">
               <div>
                 <h2 className="text-lg font-black text-slate-900 dark:text-slate-100">{selectedBooking.venue?.businessName}</h2>
-                <p className="text-xs text-gray-500 mt-0.5">#{selectedBooking.bookingNumber || selectedBooking._id.slice(-8).toUpperCase()}</p>
+                <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                  <p className="text-xs text-gray-500">#{selectedBooking.bookingNumber || selectedBooking._id.slice(-8).toUpperCase()}</p>
+                  {(selectedBooking.priceBreakdown?.selectedSpace?.name || selectedBooking.selectedSpace?.name) && (
+                    <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-purple-50 text-purple-800 border border-purple-200">
+                      Area: {selectedBooking.priceBreakdown?.selectedSpace?.name || selectedBooking.selectedSpace?.name}
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="flex items-center gap-3">
                 <span className={`px-3 py-1 rounded-full text-xs font-bold ${

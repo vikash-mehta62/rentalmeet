@@ -7,6 +7,12 @@ const User = require('../models/User');
 const { upload } = require('../middleware/upload');
 const { uploadToStorage } = require('../config/storage');
 const { logAudit, logStatusChange, extractClientIp } = require('../utils/auditLogger');
+const memoryCache = require('../utils/cache');
+
+const invalidateServiceCache = () => {
+  memoryCache.del('services:categories');
+  memoryCache.delByPrefix('public:vendor-services:');
+};
 
 router.use(protect, authorize('vendor'));
 
@@ -298,6 +304,7 @@ router.post('/services', async (req, res) => {
       return res.status(400).json({ success: false, message: 'You can only add a maximum of one service.' });
     }
     const service = await VendorService.create({ ...req.body, vendor: req.user.id, status: 'draft' });
+    invalidateServiceCache();
     res.status(201).json({ success: true, service });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
@@ -311,6 +318,7 @@ router.put('/services/:id', async (req, res) => {
       { new: true, runValidators: false }
     );
     if (!service) return res.status(404).json({ success: false, message: 'Not found' });
+    invalidateServiceCache();
     res.json({ success: true, service });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
@@ -319,6 +327,7 @@ router.put('/services/:id', async (req, res) => {
 router.delete('/services/:id', async (req, res) => {
   try {
     await VendorService.findOneAndDelete({ _id: req.params.id, vendor: req.user.id });
+    invalidateServiceCache();
     res.json({ success: true, message: 'Deleted' });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
@@ -332,6 +341,7 @@ router.post('/services/:id/submit', async (req, res) => {
       { new: true }
     );
     if (!service) return res.status(404).json({ success: false, message: 'Not found' });
+    invalidateServiceCache();
     res.json({ success: true, service, message: 'Submitted for review!' });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
@@ -365,6 +375,7 @@ router.put('/services/:id/resubmit', async (req, res) => {
     });
 
     await service.save();
+    invalidateServiceCache();
 
     logStatusChange(req, {
       category: 'VENDOR',
@@ -409,6 +420,7 @@ router.put('/services/:id/toggle-active', async (req, res) => {
     });
 
     await service.save();
+    invalidateServiceCache();
 
     logStatusChange(req, {
       category: 'VENDOR',
@@ -436,6 +448,7 @@ router.put('/services/:id/blocked-dates', async (req, res) => {
       { new: true }
     );
     if (!service) return res.status(404).json({ success: false, message: 'Not found' });
+    invalidateServiceCache();
     res.json({ success: true, service, message: 'Blocked dates updated' });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
@@ -462,18 +475,20 @@ router.get('/service-bookings', async (req, res) => {
       .populate('service', 'title category')
       .sort('-createdAt');
 
-    const [enquiryCount, pendingCount, confirmedCount, cancelledCount] = await Promise.all([
+    const [enquiryCount, pendingCount, confirmedCount, completedCount, cancelledCount] = await Promise.all([
       ServiceBooking.countDocuments({ vendor: req.user.id, status: 'enquiry' }),
       ServiceBooking.countDocuments({ vendor: req.user.id, status: 'pending' }),
       ServiceBooking.countDocuments({ vendor: req.user.id, status: 'confirmed' }),
+      ServiceBooking.countDocuments({ vendor: req.user.id, status: 'completed' }),
       ServiceBooking.countDocuments({ vendor: req.user.id, status: 'cancelled' }),
     ]);
 
     const stats = {
-      total:     pendingCount + confirmedCount + cancelledCount,
+      total:     enquiryCount + pendingCount + confirmedCount + completedCount + cancelledCount,
       enquiry:   enquiryCount,
       pending:   pendingCount,
       confirmed: confirmedCount,
+      completed: completedCount,
       cancelled: cancelledCount,
     };
     res.json({ success: true, bookings, stats });
@@ -485,15 +500,13 @@ router.get('/payments', async (req, res) => {
   try {
     const ServiceBooking = require('../models/ServiceBooking');
     const { status, startDate, endDate, page = 1, limit = 20 } = req.query;
-    const filter = { 
-      vendor: req.user.id,
-      status: 'completed',
-      'paymentDetails.razorpay_payment_id': { $exists: true, $ne: null, $ne: '' }
+    const filter = {
+      vendor: req.user.id
     };
-    if (status && status !== 'all') {
+    if (status === 'cancelled') {
+      filter.status = 'cancelled';
+    } else if (status && status !== 'all') {
       filter.paymentStatus = status;
-    } else {
-      filter.paymentStatus = 'paid';
     }
     if (startDate || endDate) {
       filter.createdAt = {};
@@ -515,12 +528,23 @@ router.get('/payments', async (req, res) => {
       ServiceBooking.countDocuments(filter)
     ]);
 
-    const allBookings = await ServiceBooking.find({ vendor: req.user.id }).select('paymentStatus pricing amount');
+    const allBookings = await ServiceBooking.find({ vendor: req.user.id }).select('status paymentStatus pricing amount refundDetails');
+    const paidList = allBookings.filter(b => b.paymentStatus === 'paid');
+    const pendingList = allBookings.filter(b => b.paymentStatus === 'pending');
+    const failedList = allBookings.filter(b => b.paymentStatus === 'failed');
+    const refundedList = allBookings.filter(b => b.paymentStatus === 'refunded');
+    const cancelledList = allBookings.filter(b => b.status === 'cancelled');
+    const otherList = allBookings.filter(b => !['paid', 'pending', 'failed', 'refunded'].includes(b.paymentStatus));
     const stats = {
-      totalRevenue: allBookings.filter(b => b.paymentStatus === 'paid').reduce((s, b) => s + (b.pricing?.total || b.amount || 0), 0),
-      paid: allBookings.filter(b => b.paymentStatus === 'paid').length,
-      pending: allBookings.filter(b => b.paymentStatus === 'pending').length,
-      failed: allBookings.filter(b => b.paymentStatus === 'failed').length,
+      total: allBookings.length,
+      totalRevenue: paidList.reduce((s, b) => s + (b.pricing?.total || b.amount || 0), 0),
+      totalRefunded: refundedList.reduce((s, b) => s + (b.refundDetails?.refundAmount || b.pricing?.total || b.amount || 0), 0),
+      paid: paidList.length,
+      pending: pendingList.length,
+      failed: failedList.length,
+      refunded: refundedList.length,
+      other: otherList.length,
+      cancelled: cancelledList.length,
     };
 
     res.json({ success: true, bookings, total, totalPages: Math.ceil(total / parseInt(limit)), stats });
@@ -531,7 +555,9 @@ router.get('/payments', async (req, res) => {
 router.get('/service-quotation-downloads', async (req, res) => {
   try {
     const ServiceQuotationDownload = require('../models/ServiceQuotationDownload');
-    const records = await ServiceQuotationDownload.find({ vendor: req.user.id }).sort('-downloadedAt');
+    const records = await ServiceQuotationDownload.find({ vendor: req.user.id })
+      .populate('service', 'title category city state')
+      .sort('-downloadedAt');
     res.json({ success: true, records });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });

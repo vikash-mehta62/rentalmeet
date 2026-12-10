@@ -19,6 +19,7 @@ const REQUIRED_S3_ENV = [
 ];
 
 let s3Client;
+const testUploads = new Map();
 
 const getMissingS3Config = () => REQUIRED_S3_ENV.filter((key) => !process.env[key]);
 
@@ -106,6 +107,22 @@ const uploadToStorage = async (fileBuffer, folder, options = {}) => {
   let contentType = detectContentType(fileBuffer, options.contentType);
   let extension = getSafeExtension(options.originalName, contentType);
 
+  if (process.env.NODE_ENV === 'test') {
+    const key = crypto.randomUUID();
+    testUploads.set(key, { buffer: Buffer.from(fileBuffer), contentType });
+    const url = `http://127.0.0.1:${process.env.PORT || 5001}/__test/storage/${key}`;
+    return {
+      secure_url: url,
+      url,
+      public_id: key,
+      key,
+      format: extension,
+      bytes: fileBuffer.length,
+      resource_type: contentType.startsWith('image/') ? 'image' : 'raw',
+      storage: 'test'
+    };
+  }
+
   // Compress & normalize uploaded photos (max 1600px WebP) so list & gallery images stay lightweight
   if (sharp && COMPRESSIBLE_IMAGE_TYPES.has(contentType) && !options.skipCompression) {
     try {
@@ -160,6 +177,11 @@ const uploadToStorage = async (fileBuffer, folder, options = {}) => {
 const deleteFromStorage = async (publicId) => {
   if (!publicId) return;
 
+  if (process.env.NODE_ENV === 'test') {
+    testUploads.delete(String(publicId));
+    return;
+  }
+
   await getS3Client().send(new DeleteObjectCommand({
     Bucket: process.env.AWS_S3_BUCKET,
     Key: publicId
@@ -171,6 +193,7 @@ module.exports = {
   deleteFromStorage,
   getS3PublicBaseUrl,
   getS3Client,
+  getTestUpload: (id) => testUploads.get(String(id)) || null,
   HeadObjectCommand,
   GetObjectCommand
 };

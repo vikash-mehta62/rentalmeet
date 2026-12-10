@@ -114,7 +114,7 @@ export default function AdminCoupons() {
   const lbl = "block text-xs font-semibold text-gray-600 mb-1";
 
   return (
-    <AdminLayout title="Admin Coupons" subtitle="Global coupons — apply to all venues">
+    <AdminLayout title="Venue Coupons" subtitle="Global coupons — apply to all venues">
       <PermissionGuard permission="coupons">
 
         <>

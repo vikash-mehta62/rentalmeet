@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useVenueFormStore, useAuthStore } from '@/lib/store';
 import toast from 'react-hot-toast';
 import { CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
+import TermsPointList from '@/components/common/TermsPointList';
 
 const DEFAULT_TERMS = `RentalMeet Venue Owner Agreement
 
@@ -130,7 +131,8 @@ export default function Step7Terms() {
           selectedPricingModels: formData.pricing?.selectedPricingModels || ['Only Rent'],
           onlyRent: formData.pricing?.onlyRent || {},
           rentWithAmenities: formData.pricing?.rentWithAmenities || {},
-          perPax: formData.pricing?.perPax || {}
+          perPax: formData.pricing?.perPax || {},
+          customPricing: formData.pricing?.customPricing || {}
         },
         availability: {
           openingTime: formData.pricing?.openingTime || '09:00',
@@ -304,16 +306,16 @@ export default function Step7Terms() {
       </div>
 
       <div className="bg-white border border-dark-200 rounded-xl p-6 max-h-96 overflow-y-auto">
-        <h4 className="font-bold text-dark-800 mb-4">RentalMeet Venue Owner Agreement</h4>
-        
         {loadingTerms ? (
           <div className="flex items-center justify-center py-8">
             <Loader2 className="w-6 h-6 animate-spin text-primary-500" />
           </div>
         ) : (
-          <pre className="whitespace-pre-wrap text-sm text-dark-600 font-sans leading-relaxed">
-            {termsText}
-          </pre>
+          <TermsPointList
+            text={termsText}
+            defaultTitle="RentalMeet Venue Owner Agreement"
+            badgeClass="bg-primary-100 text-primary-700 border border-primary-200"
+          />
         )}
       </div>
 

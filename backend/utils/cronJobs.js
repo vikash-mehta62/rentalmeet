@@ -8,6 +8,13 @@ const {
 } = require('./confirmationDeadline');
 const { normalizeRefundAttempt } = require('./refundHelper');
 const { sendBookingNotifications } = require('./bookingNotificationHelper');
+const Subscription = require('../models/Subscription');
+const ServiceBooking = require('../models/ServiceBooking');
+const Notification = require('../models/Notification');
+const {
+  sendSubscriptionExpiryReminderEmail,
+  sendUpcomingEventReminderEmail
+} = require('./emailService');
 
 /**
  * Process refund via Razorpay — refund goes back to original payment source
@@ -282,8 +289,169 @@ const startAutoDeleteCron = () => {
     } catch (err) {
       console.error('[CRON] Auto-delete cron error:', err.message);
     }
-  });
-  console.log('[CRON] Auto-delete cron started (daily midnight)');
+  }, { timezone: 'Asia/Kolkata' });
+  console.log('[CRON] Auto-delete cron started (daily midnight IST)');
 };
 
-module.exports = { startAutoCancelCron, startAutoDeleteCron };
+/**
+ * Subscription Expiry & Renewal Reminders (7d / 3d / 1d / 0d expired)
+ * Exported directly for testability + invoked by 6-hourly cron.
+ */
+const runSubscriptionExpiryReminders = async () => {
+  const now = new Date();
+  const activeSubs = await Subscription.find({
+    status: 'active',
+    plan: { $ne: 'starter' },
+    expiryDate: { $ne: null }
+  }).populate('owner', 'name email');
+
+  let checked = 0;
+  let notified = 0;
+
+  for (const sub of activeSubs) {
+    checked += 1;
+    const expTime = new Date(sub.expiryDate).getTime();
+    const msLeft = expTime - now.getTime();
+    const daysLeft = Math.ceil(msLeft / (1000 * 60 * 60 * 24));
+    const ownerEmail = sub.owner?.email;
+    const ownerName = sub.owner?.name;
+
+    let triggerBucket = null;
+    if (msLeft <= 0) {
+      sub.status = 'expired';
+      if (!sub.notificationSentExpired) {
+        triggerBucket = 0;
+        sub.notificationSentExpired = true;
+      }
+      await sub.save();
+    } else if (daysLeft <= 1 && !sub.notificationSent1Day) {
+      triggerBucket = 1;
+      sub.notificationSent1Day = true;
+      await sub.save();
+    } else if (daysLeft <= 3 && !sub.notificationSent3Days) {
+      triggerBucket = 3;
+      sub.notificationSent3Days = true;
+      await sub.save();
+    } else if (daysLeft <= 7 && !sub.notificationSent7Days) {
+      triggerBucket = 7;
+      sub.notificationSent7Days = true;
+      await sub.save();
+    }
+
+    if (triggerBucket !== null) {
+      notified += 1;
+      if (ownerEmail) {
+        await sendSubscriptionExpiryReminderEmail({
+          ownerEmail,
+          ownerName,
+          subscription: sub,
+          daysLeft: triggerBucket
+        }).catch(() => {});
+      }
+      if (sub.owner?._id) {
+        await Notification.create({
+          userId: sub.owner._id,
+          role: 'owner',
+          type: 'subscription',
+          title: triggerBucket === 0 ? 'Subscription Expired' : `Plan Expiring in ${triggerBucket} Day${triggerBucket === 1 ? '' : 's'}`,
+          body: triggerBucket === 0
+            ? `Your ${String(sub.plan || '').toUpperCase()} subscription has expired. Renew now to restore priority visibility and Trusted status.`
+            : `Your ${String(sub.plan || '').toUpperCase()} subscription expires in ${triggerBucket} day${triggerBucket === 1 ? '' : 's'}.`,
+          data: { subscriptionId: sub.subscriptionId, daysLeft: triggerBucket }
+        }).catch(() => {});
+      }
+    }
+  }
+
+  return { checked, notified };
+};
+
+const startSubscriptionReminderCron = () => {
+  cron.schedule('0 */6 * * *', async () => {
+    try {
+      const res = await runSubscriptionExpiryReminders();
+      if (res.notified > 0) {
+        console.log(`[CRON] Subscription expiry reminders sent: ${res.notified}/${res.checked}`);
+      }
+    } catch (err) {
+      console.error('[CRON] Subscription reminder cron error:', err.message);
+    }
+  }, { timezone: 'Asia/Kolkata' });
+  console.log('[CRON] Subscription expiry reminder cron started (every 6 hours IST)');
+};
+
+/**
+ * 24-Hour Upcoming Event Reminders (Venues + Vendor Services)
+ * Sends email once to Customer & Owner/Vendor ~24h before event date.
+ */
+const runUpcomingEventReminders = async () => {
+  const now = new Date();
+  const windowEnd = new Date(now.getTime() + 26 * 60 * 60 * 1000);
+
+  const [venueBookings, serviceBookings] = await Promise.all([
+    Booking.find({
+      status: 'confirmed',
+      reminder24hSent: { $ne: true },
+      bookingDate: { $gte: now, $lte: windowEnd }
+    })
+      .populate('customer', 'name email')
+      .populate({
+        path: 'venue',
+        select: 'businessName owner',
+        populate: { path: 'owner', select: 'name email' }
+      }),
+    ServiceBooking.find({
+      status: 'confirmed',
+      reminder24hSent: { $ne: true },
+      eventDate: { $gte: now, $lte: windowEnd }
+    })
+      .populate('customer', 'name email')
+      .populate('vendor', 'name email')
+      .populate('service', 'title')
+  ]);
+
+  let sentCount = 0;
+
+  for (const vb of venueBookings) {
+    vb.reminder24hSent = true;
+    await vb.save();
+    await sendUpcomingEventReminderEmail({ booking: vb, bookingType: 'venue' }).catch(() => {});
+    sentCount += 1;
+  }
+
+  for (const sb of serviceBookings) {
+    sb.reminder24hSent = true;
+    await sb.save();
+    await sendUpcomingEventReminderEmail({ booking: sb, bookingType: 'service' }).catch(() => {});
+    sentCount += 1;
+  }
+
+  return {
+    venueCount: venueBookings.length,
+    serviceCount: serviceBookings.length,
+    sentCount
+  };
+};
+
+const startEventReminderCron = () => {
+  cron.schedule('0 */2 * * *', async () => {
+    try {
+      const res = await runUpcomingEventReminders();
+      if (res.sentCount > 0) {
+        console.log(`[CRON] 24h upcoming event reminders sent: ${res.sentCount}`);
+      }
+    } catch (err) {
+      console.error('[CRON] Event reminder cron error:', err.message);
+    }
+  }, { timezone: 'Asia/Kolkata' });
+  console.log('[CRON] 24h event reminder cron started (every 2 hours IST)');
+};
+
+module.exports = {
+  startAutoCancelCron,
+  startAutoDeleteCron,
+  runSubscriptionExpiryReminders,
+  startSubscriptionReminderCron,
+  runUpcomingEventReminders,
+  startEventReminderCron
+};

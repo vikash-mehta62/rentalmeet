@@ -5,6 +5,7 @@ import { useAuthStore } from '@/lib/store';
 import VendorLayout from '@/components/vendor/VendorLayout';
 import Link from 'next/link';
 import ListFilterBar from '@/components/common/ListFilterBar';
+import { buildStateFilterOptions, buildCityFilterOptions } from '@/components/common/StateCityFilter';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import toast from 'react-hot-toast';
 import {
@@ -111,6 +112,9 @@ export default function VendorServices() {
   const [filtered, setFiltered] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -133,10 +137,13 @@ export default function VendorServices() {
   useEffect(() => {
     let f = [...services];
     if (statusFilter !== 'all') f = f.filter(s => s.status === statusFilter);
+    if (categoryFilter !== 'all') f = f.filter(s => (s.category || '').toLowerCase() === categoryFilter.toLowerCase());
+    if (stateFilter !== 'all') f = f.filter(s => (s.state || '').toLowerCase().includes(stateFilter.toLowerCase()));
+    if (cityFilter !== 'all') f = f.filter(s => (s.city || '').toLowerCase().includes(cityFilter.toLowerCase()));
     if (search) f = f.filter(s => s.title?.toLowerCase().includes(search.toLowerCase()) || s.category?.toLowerCase().includes(search.toLowerCase()) || s.city?.toLowerCase().includes(search.toLowerCase()));
     if (startDate || endDate) f = f.filter(s => matchesDateRange(s.createdAt, startDate, endDate));
     setFiltered(f);
-  }, [services, statusFilter, search, startDate, endDate]);
+  }, [services, statusFilter, categoryFilter, stateFilter, cityFilter, search, startDate, endDate]);
 
   const handleDelete = async (id) => {
     if (!confirm('Delete this service?')) return;
@@ -233,12 +240,36 @@ export default function VendorServices() {
               { value: 'draft', label: 'Draft' },
             ],
           },
+          {
+            key: 'category',
+            label: 'Category',
+            value: categoryFilter,
+            onChange: setCategoryFilter,
+            options: [
+              { value: 'all', label: 'All Categories' },
+              ...Array.from(new Set(services.map(s => s.category).filter(Boolean))).sort().map(c => ({ value: c, label: c })),
+            ],
+          },
+          {
+            key: 'state',
+            label: 'State',
+            value: stateFilter,
+            onChange: (val) => { setStateFilter(val); setCityFilter('all'); },
+            options: buildStateFilterOptions(services.map(s => s.state).filter(Boolean)),
+          },
+          {
+            key: 'city',
+            label: 'City',
+            value: cityFilter,
+            onChange: setCityFilter,
+            options: buildCityFilterOptions(stateFilter, services.map(s => ({ state: s.state, city: s.city })).filter(x => x.city)),
+          },
         ]}
         startDate={startDate}
         endDate={endDate}
         onStartDateChange={setStartDate}
         onEndDateChange={setEndDate}
-        onReset={() => { setSearch(''); setStatusFilter('all'); setStartDate(''); setEndDate(''); }}
+        onReset={() => { setSearch(''); setStatusFilter('all'); setCategoryFilter('all'); setStateFilter('all'); setCityFilter('all'); setStartDate(''); setEndDate(''); }}
         onExportCsv={() => downloadCsv(
           'vendor-services',
           ['Sr. No.', 'Title', 'Category', 'City', 'Starting Price', 'Status', 'Active', 'Created At'],

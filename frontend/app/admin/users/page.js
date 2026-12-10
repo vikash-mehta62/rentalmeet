@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { matchesDateRange } from '@/lib/csvExport';
+import StateCityFilter from '@/components/common/StateCityFilter';
 
 export default function AdminUsers() {
   const { token } = useAuthStore();
@@ -19,6 +20,8 @@ export default function AdminUsers() {
   const [vendors, setVendors] = useState([]);
   const [activeTab, setActiveTab] = useState('customers'); // customers, owners, vendors
   const [statusFilter, setStatusFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
   const [repeatOnly, setRepeatOnly] = useState(false);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -49,10 +52,12 @@ export default function AdminUsers() {
       const q = searchQuery.toLowerCase();
       const matchesSearch = !q || v.name?.toLowerCase().includes(q) || v.email?.toLowerCase().includes(q) || v.phone?.includes(q);
       const matchesStatus = statusFilter === 'all' || (statusFilter === 'active' ? v.isActive : !v.isActive);
+      const matchesState = stateFilter === 'all' || (v.state || v.profile?.address?.state || '').toLowerCase().includes(stateFilter.toLowerCase());
+      const matchesCity = cityFilter === 'all' || (v.city || v.profile?.address?.city || '').toLowerCase().includes(cityFilter.toLowerCase());
       const matchesDate = matchesDateRange(v.createdAt, startDate, endDate);
-      return matchesSearch && matchesStatus && matchesDate;
+      return matchesSearch && matchesStatus && matchesState && matchesCity && matchesDate;
     });
-  }, [vendors, searchQuery, statusFilter, startDate, endDate]);
+  }, [vendors, searchQuery, statusFilter, stateFilter, cityFilter, startDate, endDate]);
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [pwdLoading, setPwdLoading] = useState(false);
@@ -79,7 +84,7 @@ export default function AdminUsers() {
 
   useEffect(() => {
     if (token) fetchUsers();
-  }, [token, activeTab, statusFilter, searchQuery, currentPage, startDate, endDate, repeatOnly]);
+  }, [token, activeTab, statusFilter, stateFilter, cityFilter, searchQuery, currentPage, startDate, endDate, repeatOnly]);
 
   const fetchUsers = async () => {
     if (activeTab === 'vendors') return;
@@ -87,6 +92,8 @@ export default function AdminUsers() {
       const params = new URLSearchParams({ page: repeatOnly ? 1 : currentPage, limit: repeatOnly ? 500 : ITEMS_PER_PAGE });
       if (activeTab !== 'vendors') params.set('role', activeTab === 'customers' ? 'customer' : 'owner');
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (stateFilter !== 'all') params.set('state', stateFilter);
+      if (cityFilter !== 'all') params.set('city', cityFilter);
       if (searchQuery) params.set('search', searchQuery);
       if (startDate) params.set('startDate', startDate);
       if (endDate) params.set('endDate', endDate);
@@ -488,9 +495,9 @@ export default function AdminUsers() {
 
       {/* Filters */}
       <div className="bg-white rounded-lg shadow-soft border border-gray-100 p-4 mb-6">
-        <div className="flex flex-col md:flex-row gap-4">
+        <div className="flex flex-wrap gap-3 items-center">
           {/* Search */}
-          <div className="flex-1 relative">
+          <div className="flex-1 min-w-[200px] relative">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
             <input
               type="text"
@@ -500,6 +507,15 @@ export default function AdminUsers() {
               className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500"
             />
           </div>
+
+          <StateCityFilter
+            stateValue={stateFilter}
+            cityValue={cityFilter}
+            onStateChange={(v) => { setStateFilter(v); setCurrentPage(1); }}
+            onCityChange={(v) => { setCityFilter(v); setCurrentPage(1); }}
+            extraStates={[...allUsers.map(u => u.state), ...vendors.map(v => v.state)].filter(Boolean)}
+            extraCities={[...allUsers.map(u => ({ state: u.state, city: u.city })), ...vendors.map(v => ({ state: v.state, city: v.city }))].filter(x => x.city)}
+          />
 
           {/* Status Filter */}
           <div className="flex items-center gap-2">

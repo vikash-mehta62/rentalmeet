@@ -8,24 +8,9 @@ import { Building2, Users, FileText, Maximize2, UtensilsCrossed } from 'lucide-r
 
 
 const capacityOptions = [
-  'Up to 10', '10-25', '25–50', '50–100', '100–150', '150–200', '200-300',
+  'Up to 10', '10-25', '25-50', '50-100', '100-150', '150-200', '200-300',
   '300-400', '400-500', '500-700', '700-1000', '1000-1500', '1500-2000', '2000+',
   '10-20', '20-30', '30-40', '40-50', '100-200', 'More than 2000'
-];
-
-const DEFAULT_VENUE_CATEGORIES = [
-  'Meeting Hall',
-  'Restaurant',
-  'Conference Hall',
-  'Co-Work Space',
-  'Auditorium',
-  'Guest House',
-  'Banquet Hall',
-  'Training Center',
-  'Farm House',
-  'Marriage Garden',
-  'Hotel',
-  'Play Zone'
 ];
 
 export default function Step1BasicInfo() {
@@ -70,9 +55,8 @@ export default function Step1BasicInfo() {
     }
   };
 
-  // Combine default categories, API categories, and currently selected ones (deduplicated)
+  // Combine live API categories and currently selected ones (no hardcoded fallback)
   const availableCategories = Array.from(new Set([
-    ...DEFAULT_VENUE_CATEGORIES,
     ...apiVenueTypes,
     ...selectedVenueTypes
   ]));

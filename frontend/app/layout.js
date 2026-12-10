@@ -6,6 +6,7 @@ import ChatbotWidget from '@/components/ChatbotWidget'
 import AnalyticsTracker from '@/components/AnalyticsTracker'
 import GlobalImageLightbox from '@/components/common/GlobalImageLightbox'
 import GlobalShareSheet from '@/components/common/GlobalShareSheet'
+import RazorpayTestShim from '@/components/testing/RazorpayTestShim'
 import Script from 'next/script'
 import { Suspense } from 'react'
 
@@ -37,6 +38,7 @@ export const metadata = {
     google: 'uTqA47_wan_8NNEFA6uAII7f8cPyO4ry1L8FezkrbuE',
     other: {
       'p:domain_verify': '38bdcfb2a4a0c881ddbd7293c52adc39',
+      'business-profile-verification': 'd6eddpLjOGx4s3Pirz6h-YYevP9puAtvLedEZklpdpY',
     },
   },
   icons: {
@@ -73,30 +75,35 @@ export default function RootLayout({ children }) {
     <html lang="en" className={`${inter.variable} ${playfair.variable} ${jetbrainsMono.variable}`}>
       <head>
         {/* Google Tag Manager */}
-        <Script
-          id="gtm-script"
-          strategy="afterInteractive"
-          dangerouslySetInnerHTML={{
-            __html: `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+        {process.env.NEXT_PUBLIC_PAYMENT_TEST_MODE !== 'true' && (
+          <Script
+            id="gtm-script"
+            strategy="afterInteractive"
+            dangerouslySetInnerHTML={{
+              __html: `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
 new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
 j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
 })(window,document,'script','dataLayer','GTM-5JDF8FK4');`,
-          }}
-        />
+            }}
+          />
+        )}
         {/* End Google Tag Manager */}
       </head>
       <body className="font-sans antialiased">
         {/* Google Tag Manager (noscript) */}
-        <noscript>
-          <iframe
-            src="https://www.googletagmanager.com/ns.html?id=GTM-5JDF8FK4"
-            height="0"
-            width="0"
-            style={{ display: 'none', visibility: 'hidden' }}
-          />
-        </noscript>
+        {process.env.NEXT_PUBLIC_PAYMENT_TEST_MODE !== 'true' && (
+          <noscript>
+            <iframe
+              src="https://www.googletagmanager.com/ns.html?id=GTM-5JDF8FK4"
+              height="0"
+              width="0"
+              style={{ display: 'none', visibility: 'hidden' }}
+            />
+          </noscript>
+        )}
         {/* End Google Tag Manager (noscript) */}
+        <RazorpayTestShim />
         <ThemeInitializer />
         <Suspense fallback={null}>
           <AnalyticsTracker />

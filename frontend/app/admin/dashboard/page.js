@@ -13,8 +13,9 @@ import DashboardCustomizer, {
 } from '@/components/dashboard/DashboardCustomizer';
 
 const ADMIN_DASHBOARD_SECTIONS = [
-  { id: 'venues', label: 'Venues & Online Bookings', description: 'Venue approvals, online bookings, completed, cancelled & quotations' },
-  { id: 'offline_bookings', label: 'Offline Bookings & Online Status Breakdown', description: 'Confirmed, Pending, Tentative, Completed & Offline Revenue' },
+  { id: 'venues', label: 'Venues', description: 'Total venues, approved, pending, rejected & suspended listings' },
+  { id: 'online_bookings', label: 'Online Bookings', description: 'Total online venue bookings, confirmed, pending, completed, cancelled & quotations' },
+  { id: 'offline_bookings', label: 'Offline Bookings', description: 'Offline desk bookings: total, confirmed, tentative, completed, cancelled & revenue' },
   { id: 'customers', label: 'Customers & Repeat Booking Analytics', description: 'Total customers, active booked users & repeat customers (>1 booking)' },
   { id: 'vendors', label: 'Vendors & Services', description: 'Registered vendors, services & service bookings' },
   { id: 'users', label: 'Platform Users', description: 'Total users, owners, customers & vendors' },
@@ -78,7 +79,7 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [draggedId, setDraggedId] = useState(null);
   const [stats, setStats] = useState({
-    totalVenues: 0, pendingVenues: 0, approvedVenues: 0,
+    totalVenues: 0, pendingVenues: 0, approvedVenues: 0, rejectedVenues: 0, suspendedVenues: 0,
     totalUsers: 0, totalOwners: 0, totalCustomers: 0, totalVendors: 0,
     uniqueBookedCustomers: 0, repeatCustomers: 0,
     totalBookings: 0, pendingBookings: 0, confirmedBookings: 0, completedBookings: 0, cancelledBookings: 0, cancelledServiceBookings: 0,
@@ -135,27 +136,37 @@ export default function AdminDashboard() {
   const sectionRenderers = {
     venues: () => (
       <Section icon={Building2} title="Venues" iconColor="text-blue-500">
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-          <StatCard label="Total Venues"    value={stats.totalVenues}             sub={`${stats.approvedVenues} approved`}   color="blue"   onClick={() => go('/admin/venues')} />
-          <StatCard label="Approved"        value={stats.approvedVenues}          sub="Live on platform"                     color="green"  onClick={() => go('/admin/venues?status=approved')} />
-          <StatCard label="Pending"         value={stats.pendingVenues}           sub="Awaiting approval"                    color="yellow" onClick={() => go('/admin/venues?status=pending')} />
-          <StatCard label="Venue Bookings"  value={stats.totalBookings}           sub={`${stats.pendingBookings} pending`}   color="violet" onClick={() => go('/admin/bookings')} />
-          <StatCard label="Completed"       value={stats.completedBookings}       sub="Bookings done"                        color="teal"   onClick={() => go('/admin/bookings?status=completed')} />
-          <StatCard label="Cancelled"       value={stats.cancelledBookings || 0}  sub="Venue bookings"                       color="red"    onClick={() => go('/admin/bookings?status=cancelled')} />
-          <StatCard label="Quotation DLs"   value={stats.totalQuotationDownloads} sub="Downloaded"                           color="indigo" onClick={() => go('/admin/quotation-downloads')} />
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          <StatCard label="Total Venues" value={stats.totalVenues}           sub={`${stats.approvedVenues} approved`} color="blue"   onClick={() => go('/admin/venues')} />
+          <StatCard label="Approved"     value={stats.approvedVenues}        sub="Live on platform"                   color="green"  onClick={() => go('/admin/venues?status=approved')} />
+          <StatCard label="Pending"      value={stats.pendingVenues}         sub="Awaiting approval"                  color="yellow" onClick={() => go('/admin/venues?status=pending')} />
+          <StatCard label="Rejected"     value={stats.rejectedVenues || 0}   sub="Needs correction"                   color="red"    onClick={() => go('/admin/venues?status=rejected')} />
+          <StatCard label="Suspended"    value={stats.suspendedVenues || 0}  sub="Paused listings"                    color="amber"  onClick={() => go('/admin/venues?status=suspended')} />
+        </div>
+      </Section>
+    ),
+
+    online_bookings: () => (
+      <Section icon={BookOpen} title="Online Bookings" iconColor="text-violet-600">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <StatCard label="Total Bookings"           value={stats.totalBookings || 0}           sub={`${stats.pendingBookings || 0} pending`} color="violet"  onClick={() => go('/admin/bookings')} />
+          <StatCard label="Pending for Confirmation" value={stats.pendingBookings || 0}         sub="Needs action"                            color="amber"   onClick={() => go('/admin/bookings?status=pending')} />
+          <StatCard label="Confirmed Booking"        value={stats.confirmedBookings || 0}       sub="Active online"                           color="emerald" onClick={() => go('/admin/bookings?status=confirmed')} />
+          <StatCard label="Completed Booking"        value={stats.completedBookings || 0}       sub="Bookings done"                           color="teal"    onClick={() => go('/admin/bookings?status=completed')} />
+          <StatCard label="Cancel Booking"           value={stats.cancelledBookings || 0}       sub="Cancelled online"                        color="red"     onClick={() => go('/admin/bookings?status=cancelled')} />
+          <StatCard label="Quotation DLs"            value={stats.totalQuotationDownloads || 0} sub="Downloaded"                              color="indigo"  onClick={() => go('/admin/quotation-downloads')} />
         </div>
       </Section>
     ),
 
     offline_bookings: () => (
-      <Section icon={ClipboardList} title="Online & Offline Booking Statuses" iconColor="text-orange-500">
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-          <StatCard label="Online Confirmed"  value={stats.confirmedBookings || 0} sub="Active online"      color="emerald" onClick={() => go('/admin/bookings?status=confirmed')} />
-          <StatCard label="Online Pending"    value={stats.pendingBookings || 0}   sub="Needs action"       color="amber"   onClick={() => go('/admin/bookings?status=pending')} />
-          <StatCard label="Offline Total"     value={offline.total || 0}           sub={`₹${(offline.revenue || 0).toLocaleString('en-IN')}`} color="orange" onClick={() => go('/admin/offline-bookings')} />
-          <StatCard label="Offline Confirmed" value={offline.confirmed || 0}       sub="Confirmed offline"  color="green"   onClick={() => go('/admin/offline-bookings?status=Confirmed')} />
-          <StatCard label="Offline Tentative" value={offline.tentative || 0}       sub="Tentative holds"    color="yellow"  onClick={() => go('/admin/offline-bookings?status=Tentative')} />
-          <StatCard label="Offline Completed" value={offline.completed || 0}       sub={`${offline.cancelled || 0} cancelled`} color="sky" onClick={() => go('/admin/offline-bookings?status=Completed')} />
+      <Section icon={ClipboardList} title="Offline Bookings" iconColor="text-orange-500">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          <StatCard label="Total Bookings"    value={offline.total || 0}     sub={`₹${(offline.revenue || 0).toLocaleString('en-IN')}`} color="orange" onClick={() => go('/admin/offline-bookings')} />
+          <StatCard label="Tentative"         value={offline.tentative || 0} sub="Pending confirmation" color="yellow" onClick={() => go('/admin/offline-bookings?status=Tentative')} />
+          <StatCard label="Confirmed Booking" value={offline.confirmed || 0} sub="Confirmed offline"    color="green"  onClick={() => go('/admin/offline-bookings?status=Confirmed')} />
+          <StatCard label="Completed Booking" value={offline.completed || 0} sub="Events completed"     color="sky"    onClick={() => go('/admin/offline-bookings?status=Completed')} />
+          <StatCard label="Cancel Booking"    value={offline.cancelled || 0} sub="Cancelled offline"    color="rose"   onClick={() => go('/admin/offline-bookings?status=Cancelled')} />
         </div>
       </Section>
     ),

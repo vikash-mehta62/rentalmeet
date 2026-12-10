@@ -33,7 +33,7 @@ const visitLogSchema = new mongoose.Schema({
   },
   userRole: {
     type: String,
-    enum: ['guest', 'customer', 'owner', 'vendor', 'admin', 'subadmin', 'employee', 'ambassador'],
+    enum: ['guest', 'customer', 'owner', 'owner_staff', 'vendor', 'admin', 'subadmin', 'employee', 'ambassador'],
     default: 'guest',
     index: true,
   },

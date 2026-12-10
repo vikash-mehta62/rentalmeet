@@ -6,6 +6,7 @@ const VendorProfile = require('../models/VendorProfile');
 const { decrypt } = require('./encryption');
 const { calculateVenueOwnerPayout } = require('./venuePricing');
 const { ensureRazorpayLinkedAccount } = require('./razorpayAccountHelper');
+const { sendBookingSettlementEmail } = require('./emailService');
 
 const getRazorpayErrorInfo = (err) => {
   const error = err?.error || err?.response?.data?.error || {};
@@ -119,6 +120,24 @@ exports.settleBooking = async (bookingId, bookingType, manualOptions = null) => 
         );
       } catch (err) {
         console.error('[SETTLEMENT] Settlement push notification error:', err.message);
+      }
+      try {
+        const isSuccess = b.settlementStatus === 'settled';
+        if (beneficiaryUser?.email) {
+          await sendBookingSettlementEmail({
+            email: beneficiaryUser.email,
+            recipientName: beneficiaryUser.name,
+            roleLabel: bookingType === 'service' ? 'Service Vendor' : 'Venue Owner',
+            booking: b,
+            bookingType,
+            settlementAmount: payoutAmount,
+            transactionId: b.settlementDetails?.transactionId,
+            status: isSuccess ? 'settled' : 'failed',
+            remarks: b.settlementDetails?.remarks
+          });
+        }
+      } catch (emailErr) {
+        console.error('[SETTLEMENT] Settlement email error:', emailErr.message);
       }
     };
 
@@ -243,6 +262,17 @@ exports.settleBooking = async (bookingId, bookingType, manualOptions = null) => 
 
       await booking.save();
       console.log(`[SETTLEMENT] ✅ [SIMULATION] Automatic settlement completed for ${booking.bookingNumber}`);
+
+      // If venue booking, credit 25% profit share to ambassador (if listed via ambassador within 12 months)
+      if (bookingType === 'venue') {
+        try {
+          const { processBookingProfitShare } = require('./ambassadorRewardHelper');
+          await processBookingProfitShare(booking);
+        } catch (ambErr) {
+          console.error('[AMBASSADOR] Error processing booking profit share:', ambErr.message);
+        }
+      }
+
       await triggerPush(booking);
       return booking;
     }

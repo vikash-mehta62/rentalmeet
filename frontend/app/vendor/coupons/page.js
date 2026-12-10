@@ -5,6 +5,8 @@ import { useAuthStore } from '@/lib/store';
 import VendorLayout from '@/components/vendor/VendorLayout';
 import toast from 'react-hot-toast';
 import { Tag, Plus, X, Trash2, ToggleLeft, ToggleRight, Copy } from 'lucide-react';
+import ListFilterBar from '@/components/common/ListFilterBar';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 
 const EMPTY = { serviceId: '', code: '', discountType: 'percentage', discountValue: '', maxDiscount: '', minBookingAmount: '', maxUses: '', expiryDate: '' };
 
@@ -16,6 +18,12 @@ export default function VendorCoupons() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY);
   const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [serviceFilter, setServiceFilter] = useState('all');
+  const [discountTypeFilter, setDiscountTypeFilter] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
     if (!token) return;
@@ -69,16 +77,102 @@ export default function VendorCoupons() {
 
   const inp = 'w-full px-3 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 outline-none';
 
+  const filteredCoupons = coupons.filter((c) => {
+    const expired = Boolean(c.expiryDate && new Date() > new Date(c.expiryDate));
+    if (statusFilter === 'active' && (!c.isActive || expired)) return false;
+    if (statusFilter === 'inactive' && c.isActive !== false) return false;
+    if (statusFilter === 'expired' && !expired) return false;
+    if (discountTypeFilter !== 'all' && c.discountType !== discountTypeFilter) return false;
+    if (serviceFilter !== 'all' && String(c.service?._id || c.service || '') !== serviceFilter) return false;
+    if (search) {
+      const hay = `${c.code || ''} ${c.service?.title || ''}`.toLowerCase();
+      if (!hay.includes(search.toLowerCase())) return false;
+    }
+    return matchesDateRange(c.expiryDate || c.createdAt, startDate, endDate);
+  });
+
   return (
     <VendorLayout title="Service Coupons" subtitle="Manage discount coupons for your services">
-      <div className="flex items-center justify-between mb-6">
-        <p className="text-sm text-gray-500">{coupons.length} coupon(s)</p>
+      <div className="flex items-center justify-between mb-4">
+        <p className="text-sm text-gray-500">{filteredCoupons.length} of {coupons.length} coupon(s)</p>
         <button onClick={() => setShowForm(p => !p)}
           className="flex items-center gap-2 px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white rounded-xl text-sm font-semibold transition-colors">
           {showForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
           {showForm ? 'Cancel' : 'New Coupon'}
         </button>
       </div>
+
+      <ListFilterBar
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search coupon code or service..."
+        filters={[
+          {
+            key: 'status',
+            label: 'Status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { value: 'all', label: 'All Status' },
+              { value: 'active', label: 'Active' },
+              { value: 'inactive', label: 'Inactive' },
+              { value: 'expired', label: 'Expired' },
+            ],
+          },
+          {
+            key: 'discountType',
+            label: 'Type',
+            value: discountTypeFilter,
+            onChange: setDiscountTypeFilter,
+            options: [
+              { value: 'all', label: 'All Types' },
+              { value: 'percentage', label: 'Percentage (%)' },
+              { value: 'fixed', label: 'Fixed (₹)' },
+            ],
+          },
+          ...(services.length > 0
+            ? [{
+                key: 'service',
+                label: 'Service',
+                value: serviceFilter,
+                onChange: setServiceFilter,
+                options: [
+                  { value: 'all', label: 'All Services' },
+                  ...services.map((s) => ({ value: s._id, label: s.title })),
+                ],
+              }]
+            : []),
+        ]}
+        startDate={startDate}
+        endDate={endDate}
+        onStartDateChange={setStartDate}
+        onEndDateChange={setEndDate}
+        onReset={() => {
+          setSearch('');
+          setStatusFilter('all');
+          setServiceFilter('all');
+          setDiscountTypeFilter('all');
+          setStartDate('');
+          setEndDate('');
+        }}
+        onExport={() =>
+          downloadCsv(
+            'vendor-coupons',
+            ['Sr. No.', 'Code', 'Service', 'Type', 'Value', 'Used', 'Max Uses', 'Expiry', 'Status'],
+            filteredCoupons.map((c, idx) => [
+              idx + 1,
+              c.code || '',
+              c.service?.title || '',
+              c.discountType || '',
+              c.discountValue || 0,
+              c.usedCount || 0,
+              c.maxUses ?? 'Unlimited',
+              c.expiryDate ? new Date(c.expiryDate).toLocaleDateString('en-IN') : '',
+              c.isActive ? 'Active' : 'Inactive',
+            ])
+          )
+        }
+      />
 
       {showForm && (
         <form onSubmit={handleCreate} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6">
@@ -135,15 +229,15 @@ export default function VendorCoupons() {
 
       {loading ? (
         <div className="flex items-center justify-center py-16"><div className="w-10 h-10 border-4 border-primary-500 border-t-transparent rounded-full animate-spin" /></div>
-      ) : coupons.length === 0 ? (
+      ) : filteredCoupons.length === 0 ? (
         <div className="bg-white rounded-2xl border border-gray-100 p-12 text-center">
           <Tag className="w-14 h-14 text-gray-300 mx-auto mb-3" />
-          <p className="text-gray-500 font-medium">No coupons yet</p>
+          <p className="text-gray-500 font-medium">{coupons.length === 0 ? 'No coupons yet' : 'No coupons match your filters'}</p>
           <p className="text-gray-400 text-sm mt-1">Create coupons to offer discounts on your services</p>
         </div>
       ) : (
         <div className="space-y-3">
-          {coupons.map(c => {
+          {filteredCoupons.map(c => {
             const expired = c.expiryDate && new Date() > new Date(c.expiryDate);
             const limitReached = c.maxUses !== null && c.usedCount >= c.maxUses;
             return (

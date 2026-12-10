@@ -1,9 +1,13 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { useAuthStore } from '@/lib/store';
 import toast from 'react-hot-toast';
 import { State, City } from 'country-state-city';
+import CustomSpacesEditor from '@/components/venue-form/CustomSpacesEditor';
+
+const LocationPinPicker = dynamic(() => import('@/components/map/LocationPinPicker'), { ssr: false });
 import {
   X,
   Save,
@@ -30,6 +34,7 @@ import {
 } from 'lucide-react';
 import { uploadToStorage, uploadDocument } from '@/lib/storage';
 import { DEFAULT_VENUE_CATEGORIES } from '@/lib/venueCategories';
+import TermsPointList from '@/components/common/TermsPointList';
 
 // ── 12 Specific Categories ──────────────────────────────────────
 const VENUE_CATEGORIES = [
@@ -42,18 +47,18 @@ const VENUE_CATEGORIES = [
   'Banquet Hall',
   'Training Center',
   'Farm House',
-  'Marriage Garden',
+  'Wedding Venue',
   'Hotel',
-  'Play Zone'
+  'Turf & Club'
 ];
 
 const CAPACITY_OPTIONS = [
   'Up to 10',
   '10-25',
-  '25–50',
-  '50–100',
-  '100–150',
-  '150–200',
+  '25-50',
+  '50-100',
+  '100-150',
+  '150-200',
   '200-300',
   '300-400',
   '400-500',
@@ -199,23 +204,23 @@ const DEFAULT_BASIC_AMENITIES = [
 ];
 
 const DEFAULT_BEVERAGES = [
-  { name: 'Tea (Regular / Masala)', available: true, ratePerUnit: 15 },
-  { name: 'Coffee (Hot / Cold)', available: true, ratePerUnit: 25 },
-  { name: 'Soft Drinks / Mocktails', available: true, ratePerUnit: 40 },
-  { name: 'Mineral Water Bottles', available: true, ratePerUnit: 20 }
+  { name: 'Tea (Regular / Masala)', available: false, ratePerUnit: 15 },
+  { name: 'Coffee (Hot / Cold)', available: false, ratePerUnit: 25 },
+  { name: 'Soft Drinks / Mocktails', available: false, ratePerUnit: 40 },
+  { name: 'Mineral Water Bottles', available: false, ratePerUnit: 20 }
 ];
 
 const DEFAULT_BREAKFAST = [
-  { name: 'Poha & Jalebi', available: true, ratePerPlate: 60, items: 'Poha, Jalebi, Sev, Chutney' },
-  { name: 'Idli, Vada & Sambar', available: true, ratePerPlate: 80, items: '2 Idli, 1 Vada, Sambar, Coconut Chutney' },
-  { name: 'Aloo / Paneer Paratha', available: true, ratePerPlate: 90, items: '2 Parathas, Curd, Pickle, Butter' },
-  { name: 'Puri Sabzi & Sweet', available: true, ratePerPlate: 100, items: '4 Puris, Aloo Sabzi, Halwa, Pickle' }
+  { name: 'Poha & Jalebi', available: false, ratePerPlate: 60, items: 'Poha, Jalebi, Sev, Chutney' },
+  { name: 'Idli, Vada & Sambar', available: false, ratePerPlate: 80, items: '2 Idli, 1 Vada, Sambar, Coconut Chutney' },
+  { name: 'Aloo / Paneer Paratha', available: false, ratePerPlate: 90, items: '2 Parathas, Curd, Pickle, Butter' },
+  { name: 'Puri Sabzi & Sweet', available: false, ratePerPlate: 100, items: '4 Puris, Aloo Sabzi, Halwa, Pickle' }
 ];
 
 const DEFAULT_LUNCH_DINNER = [
-  { name: 'Standard Veg Buffet', available: true, foodType: 'Veg', ratePerPlate: 350, items: 'Paneer Sabzi, Dal Tadka, Seasonal Veg, Jeera Rice, Rotis, Gulab Jamun, Salad' },
-  { name: 'Deluxe Veg Buffet', available: true, foodType: 'Veg', ratePerPlate: 500, items: '2 Paneer Sabzis, Dal Makhani, Pulao, Naan/Roti, 2 Sweets, Ice Cream, Starter' },
-  { name: 'Non-Veg Special Buffet', available: true, foodType: 'Non-Veg', ratePerPlate: 650, items: 'Chicken Curry, Mutton/Fish, Veg Sabzi, Biryani, Breads, Dessert, Starters' }
+  { name: 'Standard Veg Buffet', available: false, foodType: 'Veg', ratePerPlate: 350, items: 'Paneer Sabzi, Dal Tadka, Seasonal Veg, Jeera Rice, Rotis, Gulab Jamun, Salad' },
+  { name: 'Deluxe Veg Buffet', available: false, foodType: 'Veg', ratePerPlate: 500, items: '2 Paneer Sabzis, Dal Makhani, Pulao, Naan/Roti, 2 Sweets, Ice Cream, Starter' },
+  { name: 'Non-Veg Special Buffet', available: false, foodType: 'Non-Veg', ratePerPlate: 650, items: 'Chicken Curry, Mutton/Fish, Veg Sabzi, Biryani, Breads, Dessert, Starters' }
 ];
 
 const DEFAULT_ADDITIONAL_FACILITIES = [
@@ -258,7 +263,7 @@ const TABS = [
 // Helper to merge existing amenities with full categorized defaults
 const mergeAmenitiesWithDefaults = (existingList = []) => {
   if (!existingList || existingList.length === 0) {
-    return DEFAULT_BASIC_AMENITIES.map(a => ({ ...a }));
+    return DEFAULT_BASIC_AMENITIES.map(a => ({ ...a, available: false }));
   }
 
   const normalize = (n) => (n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -293,10 +298,10 @@ const mergeAmenitiesWithDefaults = (existingList = []) => {
         type: matched.type || def.type,
         rate: matched.rate !== undefined ? matched.rate : def.rate,
         rateType: matched.rateType || def.rateType,
-        available: matched.available !== undefined ? matched.available : true
+        available: matched.available !== undefined ? Boolean(matched.available) : true
       };
     }
-    return { ...def };
+    return { ...def, available: false };
   });
 
   // Any custom amenity added by user
@@ -311,6 +316,7 @@ const mergeAmenitiesWithDefaults = (existingList = []) => {
       if (!isDefault) {
         customItems.push({
           ...item,
+          available: item.available !== undefined ? Boolean(item.available) : true,
           category: item.category || 'Other'
         });
       }
@@ -318,6 +324,19 @@ const mergeAmenitiesWithDefaults = (existingList = []) => {
   });
 
   return [...merged, ...customItems];
+};
+
+const normalizeOwnerPricingModels = (list) => {
+  if (!Array.isArray(list) || list.length === 0) return ['Only Rent'];
+  const mapped = list.map((m) => {
+    const k = String(m || '').toLowerCase().replace(/[\s_()\-]+/g, '');
+    if (k === 'onlyrent') return 'Only Rent';
+    if (k === 'rentwithamenities' || k === 'rentincludedamenities' || k.includes('amenities')) return 'Rent with Amenities';
+    if (k === 'perpax') return 'Per Pax';
+    if (k === 'custompricing' || k === 'custompricemodel' || k === 'custom') return 'Custom Price Model';
+    return m;
+  }).filter(Boolean);
+  return mapped.length > 0 ? [...new Set(mapped)] : ['Only Rent'];
 };
 
 export default function OwnerVenueEditModal({
@@ -379,9 +398,9 @@ export default function OwnerVenueEditModal({
   // Comprehensive Form State
   const [formData, setFormData] = useState({
     businessName: '',
-    venueType: ['Meeting Hall'],
+    venueType: [],
     foodType: 'Veg',
-    capacity: '50–100',
+    capacity: '50-100',
     areaSqft: 1000,
     yearEstablished: '',
     floor: 'Ground Floor',
@@ -410,19 +429,19 @@ export default function OwnerVenueEditModal({
     },
 
     amenities: {
-      basic: DEFAULT_BASIC_AMENITIES.map(a => ({ ...a }))
+      basic: DEFAULT_BASIC_AMENITIES.map(a => ({ ...a, available: false }))
     },
 
     cateringFacility: {
       available: false,
-      outsideCateringAllowed: true,
-      beverages: DEFAULT_BEVERAGES,
-      breakfast: DEFAULT_BREAKFAST,
-      lunchDinner: DEFAULT_LUNCH_DINNER
+      outsideCateringAllowed: false,
+      beverages: DEFAULT_BEVERAGES.map(x => ({ ...x })),
+      breakfast: DEFAULT_BREAKFAST.map(x => ({ ...x })),
+      lunchDinner: DEFAULT_LUNCH_DINNER.map(x => ({ ...x }))
     },
 
     additionalFacilities: DEFAULT_ADDITIONAL_FACILITIES,
-    servicesAvailable: ['Catering', 'Decor & Floral', 'Security & Bouncer'],
+    servicesAvailable: [],
 
     pricing: {
       selectedPricingModels: ['Only Rent'],
@@ -448,7 +467,8 @@ export default function OwnerVenueEditModal({
         name: '',
         hourly: { rate: 0, extraPerHour: 0 },
         halfDay: { rate: 0, extraPerHour: 0 },
-        fullDay: { rate: 0, extraPerHour: 0 }
+        fullDay: { rate: 0, extraPerHour: 0 },
+        packages: []
       },
       advanceBookingRule: '1 Day',
       confirmationHours: 3,
@@ -554,11 +574,10 @@ export default function OwnerVenueEditModal({
     termsAccepted: true
   });
 
-  const availableCategories = Array.from(new Set(
-    apiVenueCategories.length > 0
-      ? [...apiVenueCategories, ...(formData?.venueType || [])]
-      : [...DEFAULT_VENUE_CATEGORIES, ...(formData?.venueType || [])]
-  ));
+  const availableCategories = Array.from(new Set([
+    ...apiVenueCategories,
+    ...(formData?.venueType || [])
+  ]));
 
   useEffect(() => {
     if (!venue || venueTypeDocs.length === 0) return;
@@ -606,7 +625,7 @@ export default function OwnerVenueEditModal({
         businessName: venue.businessName || '',
         venueType: Array.isArray(venue.venueType) ? venue.venueType : (venue.venueType ? [venue.venueType] : []),
         foodType: venue.foodType || 'Veg',
-        capacity: venue.capacity || '50–100',
+        capacity: venue.capacity || '50-100',
         areaSqft: venue.areaSqft || 1000,
         yearEstablished: venue.yearEstablished || '',
         floor: venue.floor || 'Ground Floor',
@@ -640,20 +659,25 @@ export default function OwnerVenueEditModal({
         },
 
         cateringFacility: {
-          available: venue.cateringFacility?.available ?? false,
-          outsideCateringAllowed: venue.cateringFacility?.outsideCateringAllowed ?? true,
-          beverages: venue.cateringFacility?.beverages?.length ? venue.cateringFacility.beverages : DEFAULT_BEVERAGES,
-          breakfast: venue.cateringFacility?.breakfast?.length ? venue.cateringFacility.breakfast : DEFAULT_BREAKFAST,
-          lunchDinner: venue.cateringFacility?.lunchDinner?.length ? venue.cateringFacility.lunchDinner : DEFAULT_LUNCH_DINNER
+          available: Boolean(
+            venue.cateringFacility?.available ||
+            (venue.cateringFacility?.beverages || []).some(b => b.available) ||
+            (venue.cateringFacility?.breakfast || []).some(b => b.available) ||
+            (venue.cateringFacility?.lunchDinner || []).some(b => b.available)
+          ),
+          outsideCateringAllowed: venue.cateringFacility?.outsideCateringAllowed ?? false,
+          beverages: venue.cateringFacility?.beverages?.length ? venue.cateringFacility.beverages : DEFAULT_BEVERAGES.map(x => ({ ...x })),
+          breakfast: venue.cateringFacility?.breakfast?.length ? venue.cateringFacility.breakfast : DEFAULT_BREAKFAST.map(x => ({ ...x })),
+          lunchDinner: venue.cateringFacility?.lunchDinner?.length ? venue.cateringFacility.lunchDinner : DEFAULT_LUNCH_DINNER.map(x => ({ ...x }))
         },
 
         additionalFacilities: venue.additionalFacilities?.length ? venue.additionalFacilities : DEFAULT_ADDITIONAL_FACILITIES,
-        servicesAvailable: venue.servicesAvailable?.length ? venue.servicesAvailable : ['Catering', 'Decor & Floral', 'Security & Bouncer'],
+        servicesAvailable: Array.isArray(venue.servicesAvailable) ? venue.servicesAvailable : [],
 
         pricing: {
           ...prev.pricing,
           ...(venue.pricing || {}),
-          selectedPricingModels: venue.pricing?.selectedPricingModels?.length ? venue.pricing.selectedPricingModels : ['Only Rent'],
+          selectedPricingModels: normalizeOwnerPricingModels(venue.pricing?.selectedPricingModels),
           onlyRent: {
             hourly: {
               rate: venue.pricing?.onlyRent?.hourly?.rate ?? venue.pricing?.perHour?.weekday ?? 0,
@@ -721,7 +745,8 @@ export default function OwnerVenueEditModal({
             fullDay: {
               rate: venue.pricing?.customPricing?.fullDay?.rate ?? 0,
               extraPerHour: venue.pricing?.customPricing?.fullDay?.extraPerHour ?? 0
-            }
+            },
+            packages: Array.isArray(venue.pricing?.customPricing?.packages) ? venue.pricing.customPricing.packages : []
           },
           advanceBookingRule: venue.pricing?.advanceBookingRule || venue.availability?.advanceBookingRule || '1 Day',
           confirmationHours: venue.pricing?.confirmationHours ?? venue.availability?.confirmationHours ?? 3,
@@ -868,6 +893,19 @@ export default function OwnerVenueEditModal({
       return;
     }
 
+    if (!currentVenueId) {
+      if (!Array.isArray(formData.venueType) || formData.venueType.length === 0) {
+        toast.error('Please select at least 1 Venue Type in Tab 1 first');
+        setActiveTab('basic');
+        return;
+      }
+      if (!formData.location?.state || !formData.location?.city || !formData.location?.address?.trim()) {
+        toast.error('Please fill Address, State & City in Tab 2 to register your venue first');
+        setActiveTab('location');
+        return;
+      }
+    }
+
     setSavingTab(true);
     const toastId = toast.loading(`Saving ${tabName}...`);
 
@@ -897,7 +935,10 @@ export default function OwnerVenueEditModal({
           }
         },
 
-        amenities: formData.amenities,
+        amenities: {
+          ...formData.amenities,
+          basic: (formData.amenities?.basic || []).filter((a) => Boolean(a.available))
+        },
         cateringFacility: formData.cateringFacility,
         additionalFacilities: formData.additionalFacilities,
         servicesAvailable: formData.servicesAvailable,
@@ -1565,6 +1606,16 @@ export default function OwnerVenueEditModal({
                     <span>Auto-Detect GPS</span>
                   </button>
                 </div>
+                <LocationPinPicker
+                  googleMapLink={formData.location.googleMapLink}
+                  city={formData.location.city}
+                  state={formData.location.state}
+                  onPickLocation={({ googleMapLink }) => setFormData((prev) => ({
+                    ...prev,
+                    location: { ...prev.location, googleMapLink }
+                  }))}
+                  className="mt-3"
+                />
               </div>
 
               {/* Parking Availability */}
@@ -1712,10 +1763,10 @@ export default function OwnerVenueEditModal({
                   <div className="flex items-center gap-2">
                     <h3 className="text-sm font-bold text-gray-900 dark:text-white">Amenities & Facilities</h3>
                     <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-primary-100 dark:bg-primary-950/60 text-primary-700 dark:text-primary-300 border border-primary-200">
-                      Total {(formData.amenities.basic || []).length} Facilities
+                      {(formData.amenities.basic || []).filter(a => Boolean(a.available)).length} / {(formData.amenities.basic || []).length} Selected
                     </span>
                   </div>
-                  <p className="text-xs text-gray-500">Configure free included amenities or charge extra per service.</p>
+                  <p className="text-xs text-gray-500">Tick available facilities and set free included or paid extra rates.</p>
                 </div>
                 <button
                   type="button"
@@ -1725,9 +1776,10 @@ export default function OwnerVenueEditModal({
                       setFormData({
                         ...formData,
                         amenities: {
+                          ...formData.amenities,
                           basic: [
                             ...formData.amenities.basic,
-                            { name: newAmenityName.trim(), category: 'Other', type: 'Included', rate: 0, rateType: 'Fixed' }
+                            { name: newAmenityName.trim(), category: 'Other', type: 'Included', rate: 0, rateType: 'Fixed', available: true }
                           ]
                         }
                       });
@@ -1754,34 +1806,55 @@ export default function OwnerVenueEditModal({
 
                   if (itemsWithOriginalIndices.length === 0) return null;
 
+                  const enabledCatCount = itemsWithOriginalIndices.filter(a => Boolean(a.available)).length;
+
                   return (
                     <div key={cat} className="space-y-3">
-                      <div className="flex items-center gap-2 pt-2 border-b border-gray-200 dark:border-slate-800 pb-1.5">
-                        <span className="text-xs font-bold uppercase tracking-wider text-primary-700 dark:text-primary-300">
-                          {cat}
-                        </span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-gray-400 font-bold">
-                          {itemsWithOriginalIndices.length} Items
-                        </span>
+                      <div className="flex items-center justify-between pt-2 border-b border-gray-200 dark:border-slate-800 pb-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold uppercase tracking-wider text-primary-700 dark:text-primary-300">
+                            {cat}
+                          </span>
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-100 dark:bg-slate-800 text-gray-600 dark:text-gray-400 font-bold">
+                            {enabledCatCount}/{itemsWithOriginalIndices.length} Selected
+                          </span>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {itemsWithOriginalIndices.map((amenity) => {
                           const idx = amenity.originalIndex;
+                          const isChecked = Boolean(amenity.available);
                           return (
                             <div
                               key={idx}
-                              className="p-3.5 rounded-2xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex flex-col justify-between gap-2.5 shadow-2xs"
+                              className={`p-3.5 rounded-2xl border flex flex-col justify-between gap-2.5 shadow-2xs transition-all ${
+                                isChecked
+                                  ? 'border-primary-300 dark:border-primary-700 bg-white dark:bg-slate-800'
+                                  : 'border-gray-200 dark:border-slate-700 bg-gray-50/70 dark:bg-slate-800/40 opacity-75'
+                              }`}
                             >
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs font-bold text-gray-800 dark:text-gray-200">
-                                  {amenity.name}
-                                </span>
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="flex items-center gap-2 cursor-pointer select-none flex-1">
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={(e) => {
+                                      const updated = [...formData.amenities.basic];
+                                      updated[idx] = { ...updated[idx], available: e.target.checked };
+                                      setFormData({ ...formData, amenities: { ...formData.amenities, basic: updated } });
+                                    }}
+                                    className="w-4 h-4 rounded text-primary-600 focus:ring-primary-500 border-gray-300 cursor-pointer"
+                                  />
+                                  <span className={`text-xs font-bold ${isChecked ? 'text-gray-900 dark:text-white' : 'text-gray-500 dark:text-gray-400'}`}>
+                                    {amenity.name}
+                                  </span>
+                                </label>
                                 <button
                                   type="button"
                                   onClick={() => {
                                     const updated = formData.amenities.basic.filter((_, i) => i !== idx);
-                                    setFormData({ ...formData, amenities: { basic: updated } });
+                                    setFormData({ ...formData, amenities: { ...formData.amenities, basic: updated } });
                                   }}
                                   className="text-gray-400 hover:text-red-500 p-1 cursor-pointer"
                                   title="Remove amenity"
@@ -1790,6 +1863,7 @@ export default function OwnerVenueEditModal({
                                 </button>
                               </div>
 
+                              {isChecked && (
                               <div className="flex items-center gap-2 pt-1 border-t border-gray-100 dark:border-slate-700/60">
                                 <div className="flex rounded-lg bg-gray-100 dark:bg-slate-700 p-0.5 text-[11px] font-bold">
                                   <button
@@ -1854,6 +1928,7 @@ export default function OwnerVenueEditModal({
                                   </div>
                                 )}
                               </div>
+                            )}
                             </div>
                           );
                         })}
@@ -1889,18 +1964,43 @@ export default function OwnerVenueEditModal({
                     Specify meal items, buffet rates and outside catering permissions.
                   </p>
                 </div>
-                <label className="flex items-center gap-2 text-xs font-bold text-gray-800 dark:text-gray-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.cateringFacility.outsideCateringAllowed}
-                    onChange={(e) => setFormData({
-                      ...formData,
-                      cateringFacility: { ...formData.cateringFacility, outsideCateringAllowed: e.target.checked }
-                    })}
-                    className="rounded text-primary-600"
-                  />
-                  <span>Outside Catering Allowed</span>
-                </label>
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-2 text-xs font-bold text-gray-800 dark:text-gray-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formData.cateringFacility.available)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setFormData({
+                          ...formData,
+                          cateringFacility: {
+                            ...formData.cateringFacility,
+                            available: checked,
+                            ...(checked ? {} : {
+                              beverages: (formData.cateringFacility.beverages || []).map(b => ({ ...b, available: false })),
+                              breakfast: (formData.cateringFacility.breakfast || []).map(b => ({ ...b, available: false })),
+                              lunchDinner: (formData.cateringFacility.lunchDinner || []).map(b => ({ ...b, available: false }))
+                            })
+                          }
+                        });
+                      }}
+                      className="rounded text-primary-600"
+                    />
+                    <span>In-house Catering Available</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-bold text-gray-800 dark:text-gray-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.cateringFacility.outsideCateringAllowed}
+                      onChange={(e) => setFormData({
+                        ...formData,
+                        cateringFacility: { ...formData.cateringFacility, outsideCateringAllowed: e.target.checked }
+                      })}
+                      className="rounded text-primary-600"
+                    />
+                    <span>Outside Catering Allowed</span>
+                  </label>
+                </div>
               </div>
 
               {/* 1. Beverages Section */}
@@ -1918,6 +2018,7 @@ export default function OwnerVenueEditModal({
                           ...formData,
                           cateringFacility: {
                             ...formData.cateringFacility,
+                            available: true,
                             beverages: [...formData.cateringFacility.beverages, { name: name.trim(), available: true, ratePerUnit: 20 }]
                           }
                         });
@@ -1939,9 +2040,13 @@ export default function OwnerVenueEditModal({
                           onChange={(e) => {
                             const updated = [...formData.cateringFacility.beverages];
                             updated[idx] = { ...updated[idx], available: e.target.checked };
+                            const anyAvail = e.target.checked ||
+                              updated.some(x => x.available) ||
+                              (formData.cateringFacility.breakfast || []).some(x => x.available) ||
+                              (formData.cateringFacility.lunchDinner || []).some(x => x.available);
                             setFormData({
                               ...formData,
-                              cateringFacility: { ...formData.cateringFacility, beverages: updated }
+                              cateringFacility: { ...formData.cateringFacility, available: anyAvail, beverages: updated }
                             });
                           }}
                           className="rounded text-primary-600"
@@ -1999,6 +2104,7 @@ export default function OwnerVenueEditModal({
                           ...formData,
                           cateringFacility: {
                             ...formData.cateringFacility,
+                            available: true,
                             breakfast: [...formData.cateringFacility.breakfast, { name: name.trim(), available: true, ratePerPlate: 80, items: '' }]
                           }
                         });
@@ -2021,9 +2127,13 @@ export default function OwnerVenueEditModal({
                             onChange={(e) => {
                               const updated = [...formData.cateringFacility.breakfast];
                               updated[idx] = { ...updated[idx], available: e.target.checked };
+                              const anyAvail = e.target.checked ||
+                                (formData.cateringFacility.beverages || []).some(x => x.available) ||
+                                updated.some(x => x.available) ||
+                                (formData.cateringFacility.lunchDinner || []).some(x => x.available);
                               setFormData({
                                 ...formData,
-                                cateringFacility: { ...formData.cateringFacility, breakfast: updated }
+                                cateringFacility: { ...formData.cateringFacility, available: anyAvail, breakfast: updated }
                               });
                             }}
                             className="rounded text-primary-600"
@@ -2082,6 +2192,7 @@ export default function OwnerVenueEditModal({
                           ...formData,
                           cateringFacility: {
                             ...formData.cateringFacility,
+                            available: true,
                             lunchDinner: [...formData.cateringFacility.lunchDinner, { name: name.trim(), available: true, foodType: 'Veg', ratePerPlate: 400, items: '' }]
                           }
                         });
@@ -2104,9 +2215,13 @@ export default function OwnerVenueEditModal({
                             onChange={(e) => {
                               const updated = [...formData.cateringFacility.lunchDinner];
                               updated[idx] = { ...updated[idx], available: e.target.checked };
+                              const anyAvail = e.target.checked ||
+                                (formData.cateringFacility.beverages || []).some(x => x.available) ||
+                                (formData.cateringFacility.breakfast || []).some(x => x.available) ||
+                                updated.some(x => x.available);
                               setFormData({
                                 ...formData,
-                                cateringFacility: { ...formData.cateringFacility, lunchDinner: updated }
+                                cateringFacility: { ...formData.cateringFacility, available: anyAvail, lunchDinner: updated }
                               });
                             }}
                             className="rounded text-primary-600"
@@ -2620,106 +2735,19 @@ export default function OwnerVenueEditModal({
 
               {/* 4. Custom Price Model */}
               {formData.pricing.selectedPricingModels.includes('Custom Price Model') && (
-                <div className="p-4 rounded-2xl bg-purple-50/60 dark:bg-slate-800/40 border border-purple-200 dark:border-slate-700 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold text-purple-950 dark:text-purple-200">Custom Price Model</h4>
-                    <span className="text-[11px] text-purple-600 dark:text-purple-400 font-semibold">Custom package with hourly, half day & full day rates</span>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                      Custom Model / Package Name *
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.pricing.customPricing?.name || ''}
-                      onChange={(e) => setFormData({
-                        ...formData,
-                        pricing: {
-                          ...formData.pricing,
-                          customPricing: {
-                            ...(formData.pricing.customPricing || {}),
-                            name: e.target.value
-                          }
-                        }
-                      })}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-purple-300 dark:border-slate-700 dark:bg-slate-800 font-medium"
-                      placeholder="e.g. VIP Corporate Package, Festival Night, Deluxe Banquet"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-1">Per/Hr Rate (₹)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={formData.pricing.customPricing?.hourly?.rate || ''}
-                        onChange={(e) => setFormData({
-                          ...formData,
-                          pricing: {
-                            ...formData.pricing,
-                            customPricing: {
-                              ...(formData.pricing.customPricing || {}),
-                              hourly: {
-                                ...(formData.pricing.customPricing?.hourly || {}),
-                                rate: Number(e.target.value) || 0
-                              }
-                            }
-                          }
-                        })}
-                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 font-bold"
-                        placeholder="₹ 1000"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-1">Half/Day Rate (₹)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={formData.pricing.customPricing?.halfDay?.rate || ''}
-                        onChange={(e) => setFormData({
-                          ...formData,
-                          pricing: {
-                            ...formData.pricing,
-                            customPricing: {
-                              ...(formData.pricing.customPricing || {}),
-                              halfDay: {
-                                ...(formData.pricing.customPricing?.halfDay || {}),
-                                rate: Number(e.target.value) || 0
-                              }
-                            }
-                          }
-                        })}
-                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 font-bold"
-                        placeholder="₹ 5000"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-1">Full/Day Rate (₹)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={formData.pricing.customPricing?.fullDay?.rate || ''}
-                        onChange={(e) => setFormData({
-                          ...formData,
-                          pricing: {
-                            ...formData.pricing,
-                            customPricing: {
-                              ...(formData.pricing.customPricing || {}),
-                              fullDay: {
-                                ...(formData.pricing.customPricing?.fullDay || {}),
-                                rate: Number(e.target.value) || 0
-                              }
-                            }
-                          }
-                        })}
-                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 dark:bg-slate-800 font-bold"
-                        placeholder="₹ 9000"
-                      />
-                    </div>
-                  </div>
-                </div>
+                <CustomSpacesEditor
+                  dark
+                  value={formData.pricing.customPricing || {}}
+                  onChange={(nextCustom) =>
+                    setFormData({
+                      ...formData,
+                      pricing: {
+                        ...formData.pricing,
+                        customPricing: nextCustom
+                      }
+                    })
+                  }
+                />
               )}
 
               {/* 5. Physical Venue Operating Hours */}
@@ -3583,6 +3611,33 @@ export default function OwnerVenueEditModal({
                       placeholder="SBIN0001234"
                     />
                   </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-1">Bank Name</label>
+                    <input
+                      type="text"
+                      value={formData.bankDetails.bankName || ''}
+                      onChange={(e) => setFormData({
+                        ...formData,
+                        bankDetails: { ...formData.bankDetails, bankName: e.target.value }
+                      })}
+                      className="w-full px-3 py-1.5 text-xs rounded-xl border border-gray-300 dark:border-slate-700 font-semibold"
+                      placeholder="e.g. HDFC Bank, SBI"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-1">Account Type</label>
+                    <select
+                      value={formData.bankDetails.accountType || 'Savings'}
+                      onChange={(e) => setFormData({
+                        ...formData,
+                        bankDetails: { ...formData.bankDetails, accountType: e.target.value }
+                      })}
+                      className="w-full px-3 py-1.5 text-xs rounded-xl border border-gray-300 dark:border-slate-700 font-semibold bg-white dark:bg-slate-900"
+                    >
+                      <option value="Savings">Savings</option>
+                      <option value="Current">Current</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div className="p-3 rounded-xl border border-dashed border-gray-300 dark:border-slate-700 flex items-center justify-between">
@@ -3926,16 +3981,17 @@ export default function OwnerVenueEditModal({
               </div>
 
               {/* Scrollable Terms Container */}
-              <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-2xl p-5 max-h-56 overflow-y-auto shadow-inner">
-                <h4 className="font-bold text-sm text-dark-800 dark:text-white mb-3">RentalMeet Venue Owner Agreement</h4>
+              <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-2xl p-5 max-h-64 overflow-y-auto shadow-inner">
                 {loadingTerms ? (
                   <div className="flex items-center justify-center py-8">
                     <Loader2 className="w-6 h-6 animate-spin text-primary-500" />
                   </div>
                 ) : (
-                  <pre className="whitespace-pre-wrap text-xs text-gray-700 dark:text-gray-300 font-sans leading-relaxed">
-                    {termsText}
-                  </pre>
+                  <TermsPointList
+                    text={termsText}
+                    defaultTitle="RentalMeet Venue Owner Agreement"
+                    badgeClass="bg-primary-100 text-primary-700 border border-primary-200"
+                  />
                 )}
               </div>
 

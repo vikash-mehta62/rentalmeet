@@ -27,9 +27,12 @@ import {
 } from 'lucide-react';
 import ReelModal from '@/components/media/ReelModal';
 import { LazyVideoThumbnail, LazyImage } from '@/components/common/LazyMedia';
+import StateCityFilter from '@/components/common/StateCityFilter';
+import { useVenueTypes } from '@/lib/venueCategories';
 
 export default function AdminMediaPostsPage() {
   const { token } = useAuthStore();
+  const { items: venueTypes } = useVenueTypes();
   const [posts, setPosts] = useState([]);
   const [stats, setStats] = useState(null);
   const [venuesList, setVenuesList] = useState([]);
@@ -40,6 +43,9 @@ export default function AdminMediaPostsPage() {
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [venueFilter, setVenueFilter] = useState('all');
+  const [venueTypeFilter, setVenueTypeFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'views' | 'likes'
   const [dateFilter, setDateFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
@@ -105,6 +111,9 @@ export default function AdminMediaPostsPage() {
 
       if (filterType !== 'all') params.set('mediaType', filterType);
       if (venueFilter !== 'all') params.set('venueId', venueFilter);
+      if (venueTypeFilter !== 'all') params.set('venueType', venueTypeFilter);
+      if (stateFilter !== 'all') params.set('state', stateFilter);
+      if (cityFilter !== 'all') params.set('city', cityFilter);
       if (searchQuery.trim()) params.set('search', searchQuery.trim());
 
       const { start, end } = getDateRange(dateFilter, startDate, endDate);
@@ -134,7 +143,7 @@ export default function AdminMediaPostsPage() {
 
   useEffect(() => {
     if (token) fetchPosts();
-  }, [token, filterType, venueFilter, sortBy, dateFilter, startDate, endDate, searchQuery, page]);
+  }, [token, filterType, venueFilter, venueTypeFilter, stateFilter, cityFilter, sortBy, dateFilter, startDate, endDate, searchQuery, page]);
 
   const handleDeletePost = async (postId, e) => {
     if (e) e.stopPropagation();
@@ -161,7 +170,7 @@ export default function AdminMediaPostsPage() {
   };
 
   return (
-    <AdminLayout title="Media Posts Moderation" subtitle="Moderate photos, vertical 9:16 reels, and inspect engagement">
+    <AdminLayout title="Venue Media Posts" subtitle="Moderate photos, vertical 9:16 reels, and inspect engagement">
       <PermissionGuard permission="mediaPosts">
       <div className="space-y-6 pb-12">
 
@@ -280,8 +289,46 @@ export default function AdminMediaPostsPage() {
             </div>
           </div>
 
-          {/* Secondary Filters: Venue Dropdown, Date Range, Sort By */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+          {/* Secondary Filters: Venue Type, State/City, Venue, Date Range, Sort By */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 items-end">
+            {/* Venue Type Filter */}
+            <div>
+              <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
+                Venue Type
+              </label>
+              <select
+                value={venueTypeFilter}
+                onChange={(e) => {
+                  setVenueTypeFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full px-3 py-2 bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-gray-700 dark:text-gray-200"
+              >
+                <option value="all">All Venue Types</option>
+                {venueTypes.map((vt) => (
+                  <option key={vt._id || vt.name} value={vt.name}>
+                    {vt.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* State & City Filter */}
+            <div className="sm:col-span-2 lg:col-span-2">
+              <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
+                State &amp; City
+              </label>
+              <StateCityFilter
+                stateValue={stateFilter}
+                cityValue={cityFilter}
+                onStateChange={(v) => { setStateFilter(v); setPage(1); }}
+                onCityChange={(v) => { setCityFilter(v); setPage(1); }}
+                extraStates={venuesList.map((v) => v.location?.state).filter(Boolean)}
+                extraCities={venuesList.map((v) => ({ state: v.location?.state, city: v.location?.city })).filter((x) => x.city)}
+                compact
+              />
+            </div>
+
             {/* Venue Filter */}
             <div>
               <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
@@ -328,22 +375,45 @@ export default function AdminMediaPostsPage() {
             </div>
 
             {/* Sort By Filter */}
-            <div>
-              <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
-                Sort By
-              </label>
-              <select
-                value={sortBy}
-                onChange={(e) => {
-                  setSortBy(e.target.value);
-                  setPage(1);
-                }}
-                className="w-full px-3 py-2 bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-gray-700 dark:text-gray-200"
-              >
-                <option value="newest">Newest First</option>
-                <option value="views">Most Views</option>
-                <option value="likes">Most Likes</option>
-              </select>
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
+                  Sort By
+                </label>
+                <select
+                  value={sortBy}
+                  onChange={(e) => {
+                    setSortBy(e.target.value);
+                    setPage(1);
+                  }}
+                  className="w-full px-3 py-2 bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-gray-700 dark:text-gray-200"
+                >
+                  <option value="newest">Newest First</option>
+                  <option value="views">Most Views</option>
+                  <option value="likes">Most Likes</option>
+                </select>
+              </div>
+              {(filterType !== 'all' || venueFilter !== 'all' || venueTypeFilter !== 'all' || stateFilter !== 'all' || cityFilter !== 'all' || dateFilter !== 'all' || searchInput) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterType('all');
+                    setVenueFilter('all');
+                    setVenueTypeFilter('all');
+                    setStateFilter('all');
+                    setCityFilter('all');
+                    setDateFilter('all');
+                    setStartDate('');
+                    setEndDate('');
+                    setSearchInput('');
+                    setSearchQuery('');
+                    setPage(1);
+                  }}
+                  className="px-3 py-2 bg-gray-100 hover:bg-gray-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-gray-700 dark:text-gray-200 rounded-xl text-xs font-bold shrink-0"
+                >
+                  Reset
+                </button>
+              )}
             </div>
           </div>
 

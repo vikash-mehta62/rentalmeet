@@ -23,24 +23,28 @@ const loadServiceAccount = () => {
   return { serviceAccount, serviceAccountPath };
 };
 
-try {
-  if (getApps().length > 0) {
-    firebaseApp = getApp();
-  } else {
-    const { serviceAccount, serviceAccountPath } = loadServiceAccount();
-    firebaseApp = initializeApp({
-      credential: cert(serviceAccount),
-      projectId: serviceAccount.project_id
-    });
-    console.log(`[FIREBASE] Service account loaded from ${serviceAccountPath}`);
-  }
+if (process.env.NODE_ENV === 'test') {
+  initError = 'Firebase messaging is disabled in test mode';
+} else {
+  try {
+    if (getApps().length > 0) {
+      firebaseApp = getApp();
+    } else {
+      const { serviceAccount, serviceAccountPath } = loadServiceAccount();
+      firebaseApp = initializeApp({
+        credential: cert(serviceAccount),
+        projectId: serviceAccount.project_id
+      });
+      console.log(`[FIREBASE] Service account loaded from ${serviceAccountPath}`);
+    }
 
-  messaging = getMessaging(firebaseApp);
-  initialized = true;
-  console.log('[FIREBASE] Firebase Admin initialized successfully.');
-} catch (error) {
-  initError = error.message;
-  console.error('[FIREBASE] Firebase Admin initialization error:', initError);
+    messaging = getMessaging(firebaseApp);
+    initialized = true;
+    console.log('[FIREBASE] Firebase Admin initialized successfully.');
+  } catch (error) {
+    initError = error.message;
+    console.error('[FIREBASE] Firebase Admin initialization error:', initError);
+  }
 }
 
 const normalizeData = (data = {}) => Object.fromEntries(

@@ -14,8 +14,10 @@ import {
 import { useAuthStore } from '@/lib/store';
 import { uploadToStorage, compressImage, fileToBase64 } from '@/lib/storage';
 import Navbar from '@/components/Navbar';
+import CustomSpacesEditor from '@/components/venue-form/CustomSpacesEditor';
 import toast from 'react-hot-toast';
 import { DEFAULT_VENUE_CATEGORIES } from '@/lib/venueCategories';
+import TermsPointList from '@/components/common/TermsPointList';
 
 // ── 12 Specific Categories ──────────────────────────────────────────────────
 const VENUE_CATEGORIES = [
@@ -28,19 +30,19 @@ const VENUE_CATEGORIES = [
   'Banquet Hall',
   'Training Center',
   'Farm House',
-  'Marriage Garden',
+  'Wedding Venue',
   'Hotel',
-  'Play Zone'
+  'Turf & Club'
 ];
 
 // ── Standard Capacities ─────────────────────────────────────────────────────
 const CAPACITY_OPTIONS = [
   'Up to 10',
   '10-25',
-  '25–50',
-  '50–100',
-  '100–150',
-  '150–200',
+  '25-50',
+  '50-100',
+  '100-150',
+  '150-200',
   '200-300',
   '300-400',
   '400-500',
@@ -74,12 +76,24 @@ const PHOTO_SLOTS = [
 
 function RegisterInner() {
   const [apiVenueCategories, setApiVenueCategories] = useState([]);
+  const [onboardingTerms, setOnboardingTerms] = useState({ venue: '', vendor: '' });
 
   useEffect(() => {
     fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`)
       .then(r => r.json())
       .then(d => { if (d.success && Array.isArray(d.venueTypes)) setApiVenueCategories(d.venueTypes.map(vt => vt.name)); })
       .catch(e => console.error('Error fetching venue types:', e));
+    fetch(`${process.env.NEXT_PUBLIC_API_URL}/terms`)
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.terms) {
+          setOnboardingTerms({
+            venue: d.terms.venueOnboardingTerms || '',
+            vendor: d.terms.vendorOnboardingTerms || ''
+          });
+        }
+      })
+      .catch(() => {});
   }, []);
 
     const router = useRouter();
@@ -162,13 +176,16 @@ function RegisterInner() {
       name: '',
       hourly: '',
       halfDay: '',
-      fullDay: ''
+      fullDay: '',
+      hourlyObj: { rate: 0 },
+      halfDayObj: { rate: 0 },
+      fullDayObj: { rate: 0 },
+      packages: []
     },
     photos: []
   });
 
   const availableCategories = Array.from(new Set([
-    ...DEFAULT_VENUE_CATEGORIES,
     ...apiVenueCategories,
     ...(venueData?.categories || [])
   ]));
@@ -701,10 +718,21 @@ function RegisterInner() {
               allMeals: { rate: Number(venueData.pricingPerPax.allMeals || 0), minPax: 50 }
             },
             customPricing: {
-              name: venueData.pricingCustom?.name || '',
-              hourly: { rate: Number(venueData.pricingCustom?.hourly || 0) },
-              halfDay: { rate: Number(venueData.pricingCustom?.halfDay || 0) },
-              fullDay: { rate: Number(venueData.pricingCustom?.fullDay || 0) }
+              name: venueData.pricingCustom?.name || (venueData.pricingCustom?.packages?.length ? 'Custom Areas' : ''),
+              hourly: { rate: Number(venueData.pricingCustom?.hourlyObj?.rate ?? venueData.pricingCustom?.hourly ?? 0), extraPerHour: 0 },
+              halfDay: { rate: Number(venueData.pricingCustom?.halfDayObj?.rate ?? venueData.pricingCustom?.halfDay ?? 0), extraPerHour: 0 },
+              fullDay: { rate: Number(venueData.pricingCustom?.fullDayObj?.rate ?? venueData.pricingCustom?.fullDay ?? 0), extraPerHour: 0 },
+              packages: Array.isArray(venueData.pricingCustom?.packages)
+                ? venueData.pricingCustom.packages.map((sp) => ({
+                    name: sp.name || '',
+                    description: sp.description || '',
+                    capacity: sp.capacity || '',
+                    photo: sp.photo || '',
+                    hourlyRate: Number(sp.hourlyRate || 0),
+                    halfDayRate: Number(sp.halfDayRate || 0),
+                    fullDayRate: Number(sp.fullDayRate || 0)
+                  }))
+                : []
             }
           },
           images: venueData.photos.map((p) => ({
@@ -1803,72 +1831,34 @@ function RegisterInner() {
                       </div>
                     )}
 
-                    {/* Custom Price Model Inputs */}
+                    {/* Custom Price Model — Direct Bookable Areas */}
                     {venueData.selectedPricingModels.includes('customPricing') && (
-                      <div className="p-4 sm:p-5 bg-purple-50/60 dark:bg-slate-800/40 rounded-2xl border border-purple-200 dark:border-slate-700/60 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2 text-xs font-black text-purple-900 dark:text-purple-200 uppercase tracking-wider">
-                            <Sparkles className="w-4 h-4 text-purple-600" /> Custom Price Model
-                          </div>
-                          <span className="text-[11px] text-purple-600 dark:text-purple-400 font-semibold">Custom name & package rates</span>
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                            Custom Model / Package Name *
-                          </label>
-                          <input
-                            type="text"
-                            value={venueData.pricingCustom?.name || ''}
-                            onChange={(e) => setVenueData(prev => ({
-                              ...prev,
-                              pricingCustom: { ...(prev.pricingCustom || {}), name: e.target.value }
-                            }))}
-                            placeholder="e.g. Corporate Deluxe / Party Package"
-                            className="w-full px-3 py-2 text-xs rounded-xl border border-purple-200 dark:border-slate-700 dark:bg-slate-900 font-semibold"
-                          />
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-1">Per/Hr Rate (₹)</label>
-                            <input
-                              type="number"
-                              value={venueData.pricingCustom?.hourly || ''}
-                              onChange={(e) => setVenueData(prev => ({
-                                ...prev,
-                                pricingCustom: { ...(prev.pricingCustom || {}), hourly: e.target.value }
-                              }))}
-                              placeholder="₹ 1000"
-                              className="w-full px-3 py-2 text-xs rounded-xl border border-purple-200 dark:border-slate-700 dark:bg-slate-900 font-bold"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-1">Half/Day Rate (₹)</label>
-                            <input
-                              type="number"
-                              value={venueData.pricingCustom?.halfDay || ''}
-                              onChange={(e) => setVenueData(prev => ({
-                                ...prev,
-                                pricingCustom: { ...(prev.pricingCustom || {}), halfDay: e.target.value }
-                              }))}
-                              placeholder="₹ 4500"
-                              className="w-full px-3 py-2 text-xs rounded-xl border border-purple-200 dark:border-slate-700 dark:bg-slate-900 font-bold"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400 mb-1">Full/Day Rate (₹)</label>
-                            <input
-                              type="number"
-                              value={venueData.pricingCustom?.fullDay || ''}
-                              onChange={(e) => setVenueData(prev => ({
-                                ...prev,
-                                pricingCustom: { ...(prev.pricingCustom || {}), fullDay: e.target.value }
-                              }))}
-                              placeholder="₹ 8000"
-                              className="w-full px-3 py-2 text-xs rounded-xl border border-purple-200 dark:border-slate-700 dark:bg-slate-900 font-bold"
-                            />
-                          </div>
-                        </div>
-                      </div>
+                      <CustomSpacesEditor
+                        dark
+                        value={{
+                          name: venueData.pricingCustom?.name || '',
+                          hourly: venueData.pricingCustom?.hourlyObj || { rate: Number(venueData.pricingCustom?.hourly || 0) },
+                          halfDay: venueData.pricingCustom?.halfDayObj || { rate: Number(venueData.pricingCustom?.halfDay || 0) },
+                          fullDay: venueData.pricingCustom?.fullDayObj || { rate: Number(venueData.pricingCustom?.fullDay || 0) },
+                          packages: Array.isArray(venueData.pricingCustom?.packages) ? venueData.pricingCustom.packages : []
+                        }}
+                        onChange={(nextCustom) =>
+                          setVenueData((prev) => ({
+                            ...prev,
+                            pricingCustom: {
+                              ...(prev.pricingCustom || {}),
+                              name: nextCustom.name || '',
+                              hourly: nextCustom.hourly?.rate || 0,
+                              halfDay: nextCustom.halfDay?.rate || 0,
+                              fullDay: nextCustom.fullDay?.rate || 0,
+                              hourlyObj: nextCustom.hourly,
+                              halfDayObj: nextCustom.halfDay,
+                              fullDayObj: nextCustom.fullDay,
+                              packages: nextCustom.packages || []
+                            }
+                          }))
+                        }
+                      />
                     )}
                   </div>
                 </div>
@@ -1972,6 +1962,15 @@ function RegisterInner() {
                     SECTION 6: TERMS & DECLARATION
                 ════════════════════════════════════════════════════════════════ */}
                 <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-7 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+                  {(onboardingTerms.venue || onboardingTerms.vendor) && (
+                    <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 max-h-56 overflow-y-auto">
+                      <TermsPointList
+                        text={isVendor ? onboardingTerms.vendor : onboardingTerms.venue}
+                        defaultTitle={isVendor ? 'RentalMeet Vendor Service Agreement' : 'RentalMeet Venue Owner Agreement'}
+                        badgeClass={isVendor ? 'bg-purple-100 text-purple-700 border border-purple-200' : 'bg-primary-100 text-primary-700 border border-primary-200'}
+                      />
+                    </div>
+                  )}
                   <div className="flex items-start gap-3">
                     <input
                       type="checkbox"

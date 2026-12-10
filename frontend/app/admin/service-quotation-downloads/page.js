@@ -4,27 +4,52 @@ import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/lib/store';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
-import { Search, Download, Printer, ChevronDown, ChevronUp, FileDown } from 'lucide-react';
+import { Search, Download, Printer, ChevronDown, ChevronUp, FileDown, RotateCcw } from 'lucide-react';
 import { matchesDateRange } from '@/lib/csvExport';
+import StateCityFilter from '@/components/common/StateCityFilter';
 
 export default function AdminServiceQuotationDownloads() {
   const { token } = useAuthStore();
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
+  const [actionFilter, setActionFilter] = useState('all');
   const [expanded, setExpanded] = useState(null);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
     if (!token) return;
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/service-quotation-downloads`, {
+    fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/service-quotation-downloads?limit=500`, {
       headers: { Authorization: `Bearer ${token}` }
     }).then(r => r.json()).then(d => { if (d.success) setRecords(d.records); })
     .finally(() => setLoading(false));
   }, [token]);
 
+  const categoryOptions = Array.from(
+    new Set(records.map(r => r.serviceSnapshot?.category || r.service?.category).filter(Boolean))
+  ).sort();
+
+  const extraStates = records.map(r => r.serviceSnapshot?.state || r.service?.state || r.vendor?.state).filter(Boolean);
+  const extraCities = records
+    .map(r => ({
+      state: r.serviceSnapshot?.state || r.service?.state || r.vendor?.state,
+      city: r.serviceSnapshot?.city || r.service?.city || r.vendor?.city,
+    }))
+    .filter(x => x.city);
+
   const filtered = records.filter(r => {
+    const recCat = (r.serviceSnapshot?.category || r.service?.category || '').toLowerCase();
+    const recState = (r.serviceSnapshot?.state || r.service?.state || r.vendor?.state || '').toLowerCase();
+    const recCity = (r.serviceSnapshot?.city || r.service?.city || r.vendor?.city || '').toLowerCase();
+
+    if (categoryFilter !== 'all' && recCat !== categoryFilter.toLowerCase()) return false;
+    if (stateFilter !== 'all' && !recState.includes(stateFilter.toLowerCase())) return false;
+    if (cityFilter !== 'all' && !recCity.includes(cityFilter.toLowerCase())) return false;
+    if (actionFilter !== 'all' && r.action !== actionFilter) return false;
     if (!matchesDateRange(r.downloadedAt || r.createdAt, startDate, endDate)) return false;
     if (!search) return true;
     const q = search.toLowerCase();
@@ -99,33 +124,58 @@ export default function AdminServiceQuotationDownloads() {
           </div>
         )}
 
-        {/* Search */}
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-5">
+        {/* Search & Relatable Filters */}
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-5 space-y-3">
           <div className="flex flex-wrap gap-3 items-center">
-            <div className="relative flex-1">
+            <div className="relative flex-1 min-w-[200px]">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
               <input type="text" placeholder="Search by quotation no, customer, service, vendor..."
                 value={search} onChange={e => setSearch(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500" />
+                className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-primary-500" />
             </div>
+
+            <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}
+              className="px-3 py-2 border border-gray-300 rounded-xl text-sm bg-white min-w-[165px]">
+              <option value="all">All Service Categories</option>
+              {categoryOptions.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+
+            <StateCityFilter
+              stateValue={stateFilter}
+              cityValue={cityFilter}
+              onStateChange={setStateFilter}
+              onCityChange={setCityFilter}
+              extraStates={extraStates}
+              extraCities={extraCities}
+            />
+
+            <select value={actionFilter} onChange={e => setActionFilter(e.target.value)}
+              className="px-3 py-2 border border-gray-300 rounded-xl text-sm bg-white">
+              <option value="all">All Actions</option>
+              <option value="download">Download</option>
+              <option value="print">Print</option>
+            </select>
+          </div>
+
+          <div className="flex flex-wrap gap-3 items-center justify-between pt-2 border-t border-gray-100">
             <div className="flex items-center gap-1.5">
               <span className="text-xs text-gray-500">From</span>
               <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
-                className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+                className="px-2.5 py-2 border border-gray-300 rounded-xl text-xs bg-white" />
               <span className="text-xs text-gray-500">To</span>
               <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
-                className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
-              {(startDate || endDate) && (
-                <button type="button" onClick={() => { setStartDate(''); setEndDate(''); }}
-                  className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
-                  Clear
-                </button>
-              )}
+                className="px-2.5 py-2 border border-gray-300 rounded-xl text-xs bg-white" />
             </div>
-            <button onClick={handleExportCSV} disabled={filtered.length === 0}
-              className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50">
-              <FileDown className="w-4 h-4" /> CSV
-            </button>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => { setSearch(''); setCategoryFilter('all'); setStateFilter('all'); setCityFilter('all'); setActionFilter('all'); setStartDate(''); setEndDate(''); }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl">
+                <RotateCcw className="w-3.5 h-3.5" /> Reset
+              </button>
+              <button onClick={handleExportCSV} disabled={filtered.length === 0}
+                className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-xl text-sm font-semibold disabled:opacity-50">
+                <FileDown className="w-4 h-4" /> CSV
+              </button>
+            </div>
           </div>
         </div>
 

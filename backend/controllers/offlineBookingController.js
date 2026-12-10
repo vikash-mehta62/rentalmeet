@@ -4,6 +4,18 @@ const OfflineBooking = require('../models/OfflineBooking');
 const Booking = require('../models/Booking');
 const Venue = require('../models/Venue');
 const User = require('../models/User');
+const { buildVenueTypeQueryRegex } = require('../utils/venueTypeHelper');
+const { sendOfflineBookingEmail } = require('../utils/emailService');
+const {
+  startOfDayIST,
+  endOfDayIST,
+  startOfWeekIST,
+  endOfWeekIST,
+  startOfMonthIST,
+  endOfMonthIST,
+  startOfYearIST,
+  endOfYearIST
+} = require('../utils/istDate');
 
 // Helper: check slot conflict between two bookings
 const doSlotsConflict = (slotA, slotB) => {
@@ -11,14 +23,12 @@ const doSlotsConflict = (slotA, slotB) => {
   return slotA === slotB;
 };
 
-// Helper: get start and end of day in UTC / local
+// Helper: get start and end of day in IST (Asia/Kolkata)
 const getDayRange = (dateInput) => {
-  const d = new Date(dateInput);
-  const start = new Date(d);
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(d);
-  end.setHours(23, 59, 59, 999);
-  return { start, end };
+  return {
+    start: startOfDayIST(dateInput),
+    end: endOfDayIST(dateInput)
+  };
 };
 
 // @route   GET /api/offline-bookings/lookup-customer
@@ -301,6 +311,12 @@ exports.createOfflineBooking = async (req, res) => {
 
     await newBooking.save();
 
+    sendOfflineBookingEmail({
+      booking: newBooking,
+      venueName: newBooking.venueName,
+      eventType: 'created'
+    }).catch(() => {});
+
     return res.status(201).json({
       success: true,
       message: 'Offline booking created successfully',
@@ -320,6 +336,9 @@ exports.getOfflineBookings = async (req, res) => {
     const {
       search,
       venue,
+      state,
+      city,
+      venueType,
       bookingStatus,
       paymentStatus,
       paymentMode,
@@ -338,12 +357,18 @@ exports.getOfflineBookings = async (req, res) => {
 
     const query = {};
 
-    // Role-based scope
+    // Role-based scope + optional venue location / venueType filter
+    const venueMatchFilter = {};
+    if (req.user.role === 'owner') venueMatchFilter.owner = req.user._id;
+    if (state && state !== 'all') venueMatchFilter['location.state'] = { $regex: String(state).trim(), $options: 'i' };
+    if (city && city !== 'all') venueMatchFilter['location.city'] = { $regex: String(city).trim(), $options: 'i' };
+    if (venueType && venueType !== 'all') venueMatchFilter.venueType = buildVenueTypeQueryRegex(venueType);
+
     let ownerVenueIds = null;
-    if (req.user.role === 'owner') {
-      const ownerVenues = await Venue.find({ owner: req.user._id }).select('_id');
-      ownerVenueIds = ownerVenues.map(v => String(v._id));
-      query.venue = { $in: ownerVenues.map(v => v._id) };
+    if (Object.keys(venueMatchFilter).length > 0) {
+      const matchedVenues = await Venue.find(venueMatchFilter).select('_id');
+      ownerVenueIds = matchedVenues.map(v => String(v._id));
+      query.venue = { $in: matchedVenues.map(v => v._id) };
     }
 
     if (venue) {
@@ -413,49 +438,27 @@ exports.getOfflineBookings = async (req, res) => {
       query.balanceDue = { ...(query.balanceDue || {}), $gt: 0 };
     }
 
-    // Date Filters
+    // Date Filters (strictly in IST / Asia/Kolkata)
     const now = new Date();
     if (dateFilter && dateFilter !== 'all' && dateFilter !== 'custom') {
       if (dateFilter === 'today') {
-        const start = new Date(now);
-        start.setHours(0, 0, 0, 0);
-        const end = new Date(now);
-        end.setHours(23, 59, 59, 999);
-        query.eventDate = { $gte: start, $lte: end };
+        query.eventDate = { $gte: startOfDayIST(now), $lte: endOfDayIST(now) };
       } else if (dateFilter === 'this_week') {
-        const base = new Date(now);
-        const firstDay = new Date(base.setDate(base.getDate() - base.getDay()));
-        firstDay.setHours(0, 0, 0, 0);
-        const lastDay = new Date(firstDay);
-        lastDay.setDate(lastDay.getDate() + 6);
-        lastDay.setHours(23, 59, 59, 999);
-        query.eventDate = { $gte: firstDay, $lte: lastDay };
+        query.eventDate = { $gte: startOfWeekIST(now), $lte: endOfWeekIST(now) };
       } else if (dateFilter === 'this_month') {
-        const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-        const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-        query.eventDate = { $gte: firstDay, $lte: lastDay };
+        query.eventDate = { $gte: startOfMonthIST(now), $lte: endOfMonthIST(now) };
       } else if (dateFilter === 'this_year') {
-        const firstDay = new Date(now.getFullYear(), 0, 1);
-        const lastDay = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
-        query.eventDate = { $gte: firstDay, $lte: lastDay };
+        query.eventDate = { $gte: startOfYearIST(now), $lte: endOfYearIST(now) };
       } else if (dateFilter === 'upcoming') {
-        const start = new Date(now);
-        start.setHours(0, 0, 0, 0);
-        query.eventDate = { $gte: start };
+        query.eventDate = { $gte: startOfDayIST(now) };
         if (!query.bookingStatus) {
           query.bookingStatus = { $nin: ['Completed', 'Cancelled'] };
         }
       } else if (dateFilter === 'past') {
-        const start = new Date(now);
-        start.setHours(0, 0, 0, 0);
-        query.eventDate = { $lt: start };
+        query.eventDate = { $lt: startOfDayIST(now) };
       }
     } else if (startDate && endDate) {
-      const start = new Date(startDate);
-      start.setHours(0, 0, 0, 0);
-      const end = new Date(endDate);
-      end.setHours(23, 59, 59, 999);
-      query.eventDate = { $gte: start, $lte: end };
+      query.eventDate = { $gte: startOfDayIST(startDate), $lte: endOfDayIST(endDate) };
     }
 
     const sortMap = {
@@ -511,13 +514,11 @@ exports.getOfflineStats = async (req, res) => {
     const allBookings = await OfflineBooking.find(query);
 
     const now = new Date();
-    const todayStart = new Date(now);
-    todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date(now);
-    todayEnd.setHours(23, 59, 59, 999);
+    const todayStart = startOfDayIST(now);
+    const todayEnd = endOfDayIST(now);
 
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+    const monthStart = startOfMonthIST(now);
+    const monthEnd = endOfMonthIST(now);
 
     // Filter sets
     const nonCancelled = allBookings.filter(b => b.bookingStatus !== 'Cancelled');
@@ -542,6 +543,7 @@ exports.getOfflineStats = async (req, res) => {
     const totalBookingValue = nonCancelled.reduce((sum, b) => sum + (b.totalAmount || 0), 0);
     const totalAmountCollected = nonCancelled.reduce((sum, b) => sum + (b.totalPaid || 0), 0);
     const totalAdvanceCollected = nonCancelled.reduce((sum, b) => sum + (b.advanceAmount || 0), 0);
+    const upcomingAdvanceAmount = upcoming.reduce((sum, b) => sum + (b.advanceAmount || 0), 0);
     const totalBalanceDue = nonCancelled.reduce((sum, b) => sum + (b.balanceDue || 0), 0);
 
     const fullyPaidCount = nonCancelled.filter(b => b.paymentStatus === 'Paid').length;
@@ -573,6 +575,8 @@ exports.getOfflineStats = async (req, res) => {
       stats: {
         // Booking Counts
         totalBookings: allBookings.length,
+        confirmedBookings: allBookings.filter(b => b.bookingStatus === 'Confirmed').length,
+        tentativeBookings: allBookings.filter(b => b.bookingStatus === 'Tentative').length,
         todayBookings: todayBookings.length,
         thisMonthBookings: thisMonthBookings.length,
         upcomingEvents: upcoming.length,
@@ -583,6 +587,7 @@ exports.getOfflineStats = async (req, res) => {
         totalBookingValue,
         totalAmountCollected,
         totalAdvanceCollected,
+        upcomingAdvanceAmount,
         totalBalanceDue,
         fullyPaidCount,
         partiallyPaidCount,
@@ -787,6 +792,13 @@ exports.recordPayment = async (req, res) => {
     booking.payments.push(newPayment);
     await booking.save();
 
+    sendOfflineBookingEmail({
+      booking,
+      venueName: booking.venueName,
+      eventType: 'payment',
+      paymentRecord: newPayment
+    }).catch(() => {});
+
     res.json({
       success: true,
       message: 'Payment recorded successfully',
@@ -819,6 +831,12 @@ exports.cancelOfflineBooking = async (req, res) => {
     booking.cancelledAt = new Date();
 
     await booking.save();
+
+    sendOfflineBookingEmail({
+      booking,
+      venueName: booking.venueName,
+      eventType: 'cancelled'
+    }).catch(() => {});
 
     res.json({
       success: true,

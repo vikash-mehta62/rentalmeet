@@ -11,10 +11,13 @@ import {
   Building2, Plus, Eye, Edit, Trash2, Search,
   CheckCircle2, Clock, XCircle, AlertCircle, Calendar, IndianRupee, MapPin,
   PowerOff, Power, CalendarX, X, History, ChevronDown, ChevronUp,
-  ShieldCheck, Info, Sparkles
+  ShieldCheck, Info, Sparkles, Award
 } from 'lucide-react';
 import OwnerLayout from '@/components/owner/OwnerLayout';
 import ListFilterBar from '@/components/common/ListFilterBar';
+import { buildStateFilterOptions, buildCityFilterOptions } from '@/components/common/StateCityFilter';
+import { getMergedVenueTypeOptions, matchesVenueTypeFilter, useVenueTypes } from '@/lib/venueCategories';
+import { downloadPartnerCertificate } from '@/lib/partnerCertificate';
 import ImageLightboxModal from '@/components/common/ImageLightboxModal';
 import VenueLimitUpgradeModal from '@/components/owner/VenueLimitUpgradeModal';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
@@ -22,12 +25,17 @@ import { calculateProfileCompletion, isVenueVerified } from '@/lib/venuePricing'
 import toast from 'react-hot-toast';
 
 export default function MyVenues() {
-  const { token } = useAuthStore();
+  const { token, user } = useAuthStore();
+  const { names: dynamicVenueTypes } = useVenueTypes();
   const [loading, setLoading] = useState(true);
   const [venues, setVenues] = useState([]);
   const [filteredVenues, setFilteredVenues] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
+  const [venueTypeFilter, setVenueTypeFilter] = useState('all');
+  const [verifiedFilter, setVerifiedFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [lightboxState, setLightboxState] = useState({ open: false, images: [], index: 0, title: '' });
@@ -130,6 +138,24 @@ export default function MyVenues() {
       result = result.filter(v => v.status === statusFilter);
     }
 
+    if (stateFilter !== 'all') {
+      result = result.filter(v => (v.location?.state || '').toLowerCase().includes(stateFilter.toLowerCase()));
+    }
+
+    if (cityFilter !== 'all') {
+      result = result.filter(v => (v.location?.city || '').toLowerCase().includes(cityFilter.toLowerCase()));
+    }
+
+    if (venueTypeFilter !== 'all') {
+      result = result.filter(v => matchesVenueTypeFilter(v, venueTypeFilter));
+    }
+
+    if (verifiedFilter === 'verified') {
+      result = result.filter(v => isVenueVerified(v));
+    } else if (verifiedFilter === 'info') {
+      result = result.filter(v => !isVenueVerified(v));
+    }
+
     if (startDate || endDate) {
       result = result.filter(v => matchesDateRange(v.createdAt, startDate, endDate));
     }
@@ -139,7 +165,7 @@ export default function MyVenues() {
 
   useEffect(() => {
     filterVenues();
-  }, [searchTerm, statusFilter, startDate, endDate, venues]);
+  }, [searchTerm, statusFilter, stateFilter, cityFilter, venueTypeFilter, verifiedFilter, startDate, endDate, venues]);
 
   const handleDeleteVenue = async (venue) => {
     if (!confirm(`Are you sure you want to delete "${venue.businessName}"? This action cannot be undone.`)) {
@@ -408,6 +434,41 @@ export default function MyVenues() {
               { value: 'resubmitted', label: 'Resubmitted' },
               { value: 'rejected', label: 'Rejected' }
             ]
+          },
+          {
+            key: 'venueType',
+            label: 'Venue Type',
+            value: venueTypeFilter,
+            onChange: setVenueTypeFilter,
+            options: [
+              { value: 'all', label: 'All Venue Types' },
+              ...getMergedVenueTypeOptions(dynamicVenueTypes, venues).map(vt => ({ value: vt, label: vt }))
+            ]
+          },
+          {
+            key: 'state',
+            label: 'State',
+            value: stateFilter,
+            onChange: (val) => { setStateFilter(val); setCityFilter('all'); },
+            options: buildStateFilterOptions(venues.map(v => v.location?.state).filter(Boolean))
+          },
+          {
+            key: 'city',
+            label: 'City',
+            value: cityFilter,
+            onChange: setCityFilter,
+            options: buildCityFilterOptions(stateFilter, venues.map(v => ({ state: v.location?.state, city: v.location?.city })).filter(x => x.city))
+          },
+          {
+            key: 'verified',
+            label: 'Verification',
+            value: verifiedFilter,
+            onChange: setVerifiedFilter,
+            options: [
+              { value: 'all', label: 'All Verification' },
+              { value: 'verified', label: 'Verified ✓' },
+              { value: 'info', label: 'Info Only ℹ' }
+            ]
           }
         ]}
         startDate={startDate}
@@ -417,6 +478,10 @@ export default function MyVenues() {
         onReset={() => {
           setSearchTerm('');
           setStatusFilter('all');
+          setStateFilter('all');
+          setCityFilter('all');
+          setVenueTypeFilter('all');
+          setVerifiedFilter('all');
           setStartDate('');
           setEndDate('');
         }}
@@ -643,6 +708,18 @@ export default function MyVenues() {
                   </button>
                 </div>
 
+                {subStatus?.subscription && subStatus.subscription.plan !== 'starter' && subStatus.subscription.status === 'active' && (
+                  <button
+                    type="button"
+                    onClick={() => downloadPartnerCertificate(subStatus.subscription, user, [venue], venue)}
+                    className="mt-2 w-full h-9 px-3 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl font-bold transition-colors flex items-center justify-center gap-1.5 text-xs shadow-xs cursor-pointer"
+                    title={`Download Trusted Partner Certificate for ${venue.businessName}`}
+                  >
+                    <Award className="w-4 h-4 text-amber-600" />
+                    <span>Download Venue Certificate (A4)</span>
+                  </button>
+                )}
+
                 {/* Rejected venue — show reason + edit + resubmit */}
                 {venue.status === 'rejected' && (
                   <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-xl space-y-2">
@@ -767,8 +844,15 @@ export default function MyVenues() {
       {modalOpen && selectedVenue && (
         <VenueDetailsModal
           venue={selectedVenue}
+          viewerRole="owner"
           onClose={closeModal}
           showActions={false}
+          editLabel="Edit Venue"
+          onQuickEdit={(v) => {
+            closeModal();
+            setEditingVenue(v);
+            setEditModalOpen(true);
+          }}
         />
       )}
 

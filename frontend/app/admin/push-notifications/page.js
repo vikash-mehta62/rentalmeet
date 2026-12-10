@@ -4,7 +4,8 @@ import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '@/lib/store';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
-import { Bell, Send, Plus, Trash2, Users, FileText, Image as ImageIcon, Link as LinkIcon, RefreshCw, X, Search, Check } from 'lucide-react';
+import PushHistoryPanel from '@/components/admin/PushHistoryPanel';
+import { Bell, Send, Plus, Trash2, Users, FileText, Image as ImageIcon, Link as LinkIcon, RefreshCw, X, Search, Check, History } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function PushNotificationsAdmin() {
@@ -12,7 +13,7 @@ export default function PushNotificationsAdmin() {
   const formRef = useRef(null);
 
   // Tabs
-  const [activeTab, setActiveTab] = useState('send'); // 'send' | 'topics'
+  const [activeTab, setActiveTab] = useState('send'); // 'send' | 'history' | 'topics'
 
   // Loading states
   const [countsLoading, setCountsLoading] = useState(false);
@@ -248,17 +249,20 @@ export default function PushNotificationsAdmin() {
 
   // Autofill form for resend
   const handleResend = (historyItem) => {
-    setTargetType(historyItem.data?.targetType || 'all');
-    if (historyItem.data?.targetType === 'topic') {
-      setSelectedTopicSlug(historyItem.data?.targetTopic || '');
+    const resolvedTarget = historyItem.data?.targetType || historyItem.targetType || 'all';
+    setTargetType(['all', 'customer', 'vendor', 'owner', 'topic'].includes(resolvedTarget) ? resolvedTarget : 'all');
+    if (resolvedTarget === 'topic') {
+      setSelectedTopicSlug(historyItem.data?.targetTopic || historyItem.targetValue || '');
     }
     setTitle(historyItem.title || '');
     setBody(historyItem.body || '');
-    setLink(historyItem.data?.link || '');
+    setLink(historyItem.data?.link || historyItem.link || '');
     setImageUrl(historyItem.imageUrl || '');
-    
-    // Smooth scroll to top form
-    formRef.current?.scrollIntoView({ behavior: 'smooth' });
+    setActiveTab('send');
+
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 50);
     toast.success('Form autofilled with notification details.');
   };
 
@@ -344,12 +348,12 @@ export default function PushNotificationsAdmin() {
   );
 
   return (
-    <AdminLayout title="Push Notifications" subtitle="Send manual push alerts, manage notification history & topic subscriptions">
+    <AdminLayout title="Push Notifications" subtitle="Send manual push alerts, audit push history across all roles & manage topic subscriptions">
       <PermissionGuard permission="notifications">
         <div className="w-full space-y-6">
 
           {/* Tab Selector */}
-          <div className="flex border-b border-gray-200">
+          <div className="flex flex-wrap border-b border-gray-200">
             <button
               onClick={() => setActiveTab('send')}
               className={`py-3 px-6 text-sm font-semibold border-b-2 transition-all ${
@@ -361,6 +365,19 @@ export default function PushNotificationsAdmin() {
               <div className="flex items-center gap-2">
                 <Send className="w-4 h-4" />
                 Send Push Notification
+              </div>
+            </button>
+            <button
+              onClick={() => setActiveTab('history')}
+              className={`py-3 px-6 text-sm font-semibold border-b-2 transition-all ${
+                activeTab === 'history'
+                  ? 'border-amber-500 text-amber-600'
+                  : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4" />
+                Push History (All Roles)
               </div>
             </button>
             <button
@@ -377,6 +394,10 @@ export default function PushNotificationsAdmin() {
               </div>
             </button>
           </div>
+
+          {activeTab === 'history' && (
+            <PushHistoryPanel token={token} onResend={handleResend} />
+          )}
 
           {/* Tab Content 1: Send Push Notification */}
           {activeTab === 'send' && (

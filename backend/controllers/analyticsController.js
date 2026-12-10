@@ -101,34 +101,36 @@ function isPrivateIp(ip) {
  * Robust Client IP Extractor for VPS / Nginx / Cloudflare Reverse Proxies
  */
 function getClientIp(req) {
+  const cleanIpVal = (val) => String(val || '').replace(/^::ffff:/, '').trim();
+
   // 1. Cloudflare header
   const cfIp = req.headers['cf-connecting-ip'];
   if (cfIp && typeof cfIp === 'string' && !isPrivateIp(cfIp)) {
-    return cfIp.trim();
+    return cleanIpVal(cfIp);
   }
 
   // 2. X-Real-IP header (Nginx proxy setup: proxy_set_header X-Real-IP $remote_addr;)
   const realIp = req.headers['x-real-ip'];
   if (realIp && typeof realIp === 'string' && !isPrivateIp(realIp)) {
-    return realIp.trim();
+    return cleanIpVal(realIp);
   }
 
   // 3. X-Forwarded-For header (comma-separated: client, proxy1, proxy2...)
   const forwarded = req.headers['x-forwarded-for'];
   if (forwarded && typeof forwarded === 'string') {
-    const ips = forwarded.split(',').map(ip => ip.trim());
+    const ips = forwarded.split(',').map(ip => cleanIpVal(ip));
     for (const candidate of ips) {
       if (candidate && !isPrivateIp(candidate)) {
         return candidate;
       }
     }
-    if (ips[0]) return ips[0].trim();
+    if (ips[0]) return ips[0];
   }
 
   // 4. Express req.ip or socket remote address fallback
   const socketIp = req.ip || req.connection?.remoteAddress || req.socket?.remoteAddress;
   if (socketIp) {
-    return socketIp.replace(/^::ffff:/, '').trim();
+    return cleanIpVal(socketIp);
   }
 
   return '127.0.0.1';
@@ -283,11 +285,6 @@ exports.trackVisit = async (req, res) => {
     }
     const userRole = authUser ? authUser.role : 'guest';
 
-    // Exclude Admin visits & Admin paths
-    if (userRole === 'admin' || userRole === 'subadmin' || path.startsWith('/admin') || path.startsWith('/api/admin')) {
-      return res.json({ success: true, skipped: true, reason: 'admin_excluded' });
-    }
-
     const visitorId = sanitizeString(rawVisitorId, 100);
     const pageTitle = sanitizeString(rawTitle, 200, 'RentalMeet');
     const referrer = sanitizeString(rawReferrer, 500, 'Direct');
@@ -423,11 +420,6 @@ exports.trackDuration = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Visit record not found' });
     }
 
-    // Exclude Admin visits
-    if (visit.userRole === 'admin' || visit.userRole === 'subadmin' || visit.path.startsWith('/admin')) {
-      return res.json({ success: true, skipped: true, reason: 'admin_excluded' });
-    }
-
     const currentReported = Math.max(0, Math.floor(activeSeconds));
     const previousReported = visit.lastReportedActiveSeconds || 0;
     const delta = Math.max(0, currentReported - previousReported);
@@ -483,11 +475,6 @@ exports.trackEvent = async (req, res) => {
     const authUser = await getOptionalUser(req);
     const userRole = authUser ? authUser.role : 'guest';
     const path = sanitizeString(rawPath, 500, '/');
-
-    // Exclude Admin events
-    if (userRole === 'admin' || userRole === 'subadmin' || path.startsWith('/admin')) {
-      return res.json({ success: true, skipped: true, reason: 'admin_excluded' });
-    }
 
     const sessionId = sanitizeString(rawSessionId, 100);
     const visitorId = sanitizeString(rawVisitorId, 100);
@@ -557,10 +544,12 @@ exports.getAnalyticsStats = async (req, res) => {
       userRole,
       path,
       isBot = 'false',
+      includeAdmin = 'false',
       search
     } = req.query;
 
     const includeBot = isBot === 'true';
+    const includeAdminVisits = includeAdmin === 'true' || userRole === 'admin' || userRole === 'subadmin';
 
     // Build Date Filter Range
     let start = new Date();
@@ -590,20 +579,18 @@ exports.getAnalyticsStats = async (req, res) => {
       start.setHours(0, 0, 0, 0);
     }
 
-    // Common Match Filters (EXCLUDE Admin & SubAdmin by default)
+    // Common Match Filters (Exclude Admin & SubAdmin unless includeAdmin=true or filtered explicitly)
     const visitMatch = {
       createdAt: { $gte: start, $lte: end },
-      userRole: { $nin: ['admin', 'subadmin'] },
-      path: { $not: /^\/admin/i }
+      ...(includeAdminVisits ? {} : { userRole: { $nin: ['admin', 'subadmin'] }, path: { $not: /^\/admin/i } })
     };
     const sessionMatch = {
       startTime: { $gte: start, $lte: end },
-      userRole: { $nin: ['admin', 'subadmin'] },
-      landingPage: { $not: /^\/admin/i }
+      ...(includeAdminVisits ? {} : { userRole: { $nin: ['admin', 'subadmin'] }, landingPage: { $not: /^\/admin/i } })
     };
     const eventMatch = {
       createdAt: { $gte: start, $lte: end },
-      path: { $not: /^\/admin/i }
+      ...(includeAdminVisits ? {} : { path: { $not: /^\/admin/i } })
     };
 
     if (!includeBot) {
@@ -661,8 +648,7 @@ exports.getAnalyticsStats = async (req, res) => {
       ]).allowDiskUse(true),
       SessionLog.countDocuments({
         lastActiveTime: { $gte: new Date(Date.now() - 90 * 1000) },
-        userRole: { $nin: ['admin', 'subadmin'] },
-        landingPage: { $not: /^\/admin/i },
+        ...(includeAdminVisits ? {} : { userRole: { $nin: ['admin', 'subadmin'] }, landingPage: { $not: /^\/admin/i } }),
         ...(includeBot ? {} : { isBot: false })
       }),
       VisitLog.aggregate([
@@ -780,7 +766,7 @@ exports.getAnalyticsStats = async (req, res) => {
         { $sort: { count: -1 } }
       ]).allowDiskUse(true),
       VisitLog.aggregate([
-        { $match: { ...visitMatch, userRole: { $nin: ['guest', 'admin', 'subadmin'] }, userEmail: { $ne: null } } },
+        { $match: { ...visitMatch, userRole: { $nin: includeAdminVisits ? ['guest'] : ['guest', 'admin', 'subadmin'] }, userEmail: { $ne: null } } },
         {
           $group: {
             _id: '$userEmail',
@@ -845,13 +831,17 @@ exports.getAnalyticsStats = async (req, res) => {
 
     const sanitizedRecentLogs = recentLogs.map(log => {
       const logObj = log.toObject();
-      logObj.ipMasked = formatMaskedIp(logObj.ip);
-      delete logObj.ip;
+      const rawIp = String(logObj.ip || '').replace(/^::ffff:/, '').trim() || 'Unknown';
+      logObj.ip = rawIp;
+      logObj.ipMasked = rawIp;
       return logObj;
     });
 
+    const currentAdminIp = String(getClientIp(req) || '').replace(/^::ffff:/, '').trim() || 'Unknown';
+
     res.json({
       success: true,
+      currentAdminIp,
       summary: {
         totalPageviews,
         uniqueVisitors: uniqueVisitorsCount,

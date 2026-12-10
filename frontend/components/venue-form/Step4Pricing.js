@@ -6,6 +6,7 @@ import { useVenueFormStore } from '@/lib/store';
 import toast from 'react-hot-toast';
 import { IndianRupee, Clock, Calendar, Sparkles } from 'lucide-react';
 import ClockTimePicker, { formatDisplayTime } from '@/components/ui/ClockTimePicker';
+import CustomSpacesEditor from './CustomSpacesEditor';
 
 const advanceBookingDays = ['1 Day', '2 Days', '3 Days', '4 Days', '5 Days', '6 Days'];
 const advanceBookingWeeks = ['1 Week', '2 Weeks', '3 Weeks', '4 Weeks'];
@@ -33,6 +34,16 @@ export default function Step4Pricing() {
   const [selectedPricingModels, setSelectedPricingModels] = useState(
     formData.pricing?.selectedPricingModels || ['Only Rent']
   );
+
+  const [customPricingState, setCustomPricingState] = useState(() => ({
+    name: formData.pricing?.customPricing?.name || '',
+    hourly: { rate: Number(formData.pricing?.customPricing?.hourly?.rate || 0) },
+    halfDay: { rate: Number(formData.pricing?.customPricing?.halfDay?.rate || 0) },
+    fullDay: { rate: Number(formData.pricing?.customPricing?.fullDay?.rate || 0) },
+    packages: Array.isArray(formData.pricing?.customPricing?.packages)
+      ? formData.pricing.customPricing.packages
+      : []
+  }));
 
   const togglePricingModel = (model) => {
     setSelectedPricingModels(prev => {
@@ -162,6 +173,20 @@ export default function Step4Pricing() {
       if (formData.pricing.advanceBookingRule) {
         setSelectedAdvanceRule(formData.pricing.advanceBookingRule);
       }
+      if (Array.isArray(formData.pricing.selectedPricingModels) && formData.pricing.selectedPricingModels.length > 0) {
+        setSelectedPricingModels(formData.pricing.selectedPricingModels);
+      }
+      if (formData.pricing.customPricing) {
+        setCustomPricingState({
+          name: formData.pricing.customPricing.name || '',
+          hourly: { rate: Number(formData.pricing.customPricing.hourly?.rate || 0) },
+          halfDay: { rate: Number(formData.pricing.customPricing.halfDay?.rate || 0) },
+          fullDay: { rate: Number(formData.pricing.customPricing.fullDay?.rate || 0) },
+          packages: Array.isArray(formData.pricing.customPricing.packages)
+            ? formData.pricing.customPricing.packages
+            : []
+        });
+      }
     }
   }, [formData.pricing]);
 
@@ -173,24 +198,41 @@ export default function Step4Pricing() {
   };
 
   const onSubmit = (data) => {
-    // Check if at least one option is enabled
-    if (!enabledOptions.perHour && !enabledOptions.halfDay && !enabledOptions.fullDay) {
-      toast.error('Please select at least one pricing option');
-      return;
-    }
+    const hasCustomModelRates =
+      selectedPricingModels.includes('Custom Price Model') &&
+      (Number(customPricingState?.hourly?.rate) > 0 ||
+        Number(customPricingState?.halfDay?.rate) > 0 ||
+        Number(customPricingState?.fullDay?.rate) > 0 ||
+        (Array.isArray(customPricingState?.packages) &&
+          customPricingState.packages.some((sp) => Number(sp?.hourlyRate) > 0 || Number(sp?.halfDayRate) > 0 || Number(sp?.fullDayRate) > 0)));
+    const hasPerPaxModelRates =
+      selectedPricingModels.includes('Per Pax') &&
+      Object.values(data.perPax || {}).some((p) => Number(p?.rate) > 0);
+    const hasRentAmenitiesRates =
+      selectedPricingModels.includes('Rent (Included Amenities)') &&
+      (Number(data.rentWithAmenities?.hourly?.rate) > 0 ||
+        Number(data.rentWithAmenities?.halfDay?.rate) > 0 ||
+        Number(data.rentWithAmenities?.fullDay?.rate) > 0);
 
-    // Validate that enabled options have prices
-    if (enabledOptions.perHour && (!data.perHour.weekday || !data.perHour.weekend)) {
-      toast.error('Please enter Per Hour pricing for both weekday and weekend');
-      return;
-    }
-    if (enabledOptions.halfDay && (!data.halfDay.weekday || !data.halfDay.weekend)) {
-      toast.error('Please enter Half Day pricing for both weekday and weekend');
-      return;
-    }
-    if (enabledOptions.fullDay && (!data.fullDay.weekday || !data.fullDay.weekend)) {
-      toast.error('Please enter Full Day pricing for both weekday and weekend');
-      return;
+    // Require top table rates unless another pricing model already has valid rates
+    if (!hasCustomModelRates && !hasPerPaxModelRates && !hasRentAmenitiesRates) {
+      if (!enabledOptions.perHour && !enabledOptions.halfDay && !enabledOptions.fullDay) {
+        toast.error('Please select at least one pricing option');
+        return;
+      }
+
+      if (enabledOptions.perHour && (!data.perHour.weekday || !data.perHour.weekend)) {
+        toast.error('Please enter Per Hour pricing for both weekday and weekend');
+        return;
+      }
+      if (enabledOptions.halfDay && (!data.halfDay.weekday || !data.halfDay.weekend)) {
+        toast.error('Please enter Half Day pricing for both weekday and weekend');
+        return;
+      }
+      if (enabledOptions.fullDay && (!data.fullDay.weekday || !data.fullDay.weekend)) {
+        toast.error('Please enter Full Day pricing for both weekday and weekend');
+        return;
+      }
     }
 
     // Save with enabled options
@@ -198,6 +240,7 @@ export default function Step4Pricing() {
       pricing: {
         ...data,
         selectedPricingModels,
+        customPricing: customPricingState,
         onlineBookingSchedule: {
           enabled: true,
           openingTime: data.onlineBookingOpeningTime || '06:00',
@@ -503,55 +546,14 @@ export default function Step4Pricing() {
               </div>
             )}
 
-            {/* Custom Price Model Details */}
+            {/* Custom Price Model & Sub-Spaces */}
             {selectedPricingModels.includes('Custom Price Model') && (
-              <div className="mt-4 p-4 bg-white dark:bg-slate-900 rounded-xl border border-purple-200 dark:border-slate-700 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase text-purple-700 dark:text-purple-300">
-                    Custom Price Model
-                  </h4>
-                  <span className="text-[11px] text-purple-600 dark:text-purple-400 font-semibold">Custom package with flexible rates</span>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                    Custom Model / Package Name *
-                  </label>
-                  <input
-                    type="text"
-                    {...register('customPricing.name')}
-                    placeholder="e.g. Corporate Deluxe / Party Package"
-                    className="input-field text-xs py-1.5"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                  <div>
-                    <label className="block text-gray-600 dark:text-gray-400 mb-1">Per/Hr Rate (₹)</label>
-                    <input
-                      type="number"
-                      {...register('customPricing.hourly.rate')}
-                      placeholder="Ex. 800"
-                      className="input-field text-xs py-1.5"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-gray-600 dark:text-gray-400 mb-1">Half/Day Rate (₹)</label>
-                    <input
-                      type="number"
-                      {...register('customPricing.halfDay.rate')}
-                      placeholder="Ex. 3500"
-                      className="input-field text-xs py-1.5"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-gray-600 dark:text-gray-400 mb-1">Full/Day Rate (₹)</label>
-                    <input
-                      type="number"
-                      {...register('customPricing.fullDay.rate')}
-                      placeholder="Ex. 7000"
-                      className="input-field text-xs py-1.5"
-                    />
-                  </div>
-                </div>
+              <div className="mt-4">
+                <CustomSpacesEditor
+                  dark
+                  value={customPricingState}
+                  onChange={setCustomPricingState}
+                />
               </div>
             )}
           </div>

@@ -1,10 +1,15 @@
+process.env.TZ = 'Asia/Kolkata';
+
 const express = require('express');
+const path = require('path');
 const cors = require('cors');
 const helmet = require('helmet');
 const compression = require('compression');
 const rateLimit = require('express-rate-limit');
 const swaggerUi = require('swagger-ui-express');
-require('dotenv').config();
+require('dotenv').config({
+  path: process.env.NODE_ENV === 'test' ? path.join(__dirname, '.env.test') : undefined
+});
 
 const connectDB = require('./config/database');
 const memoryCache = require('./utils/cache');
@@ -25,7 +30,12 @@ const parseTrustProxy = (value) => {
 
 app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 
-const { startAutoCancelCron, startAutoDeleteCron } = require('./utils/cronJobs');
+const {
+  startAutoCancelCron,
+  startAutoDeleteCron,
+  startSubscriptionReminderCron,
+  startEventReminderCron
+} = require('./utils/cronJobs');
 const { calculateServiceConfirmationDeadline } = require('./utils/confirmationDeadline');
 const { normalizeRefundAttempt } = require('./utils/refundHelper');
 const { sendBookingNotifications } = require('./utils/bookingNotificationHelper');
@@ -48,16 +58,19 @@ app.use(helmet({
   hsts: process.env.NODE_ENV === 'production' ? { maxAge: 31536000, includeSubDomains: true } : false,
 }));
 
-// CORS — only allow known origins
+// CORS — allow production origins always; allow localhost/tunnels only outside production
+const isProd = process.env.NODE_ENV === 'production';
 const allowedOrigins = [
-  'http://localhost:3000',
-  'http://localhost:3001',
-  'http://localhost:3002',
   'https://rentalmeet.com',
   'https://www.rentalmeet.com',
-  'https://responses-certified-maternity-reuters.trycloudflare.com',
-  'https://subconsciously-unsuppressible-precious.ngrok-free.dev',
   process.env.FRONTEND_URL,
+  ...(isProd ? [] : [
+    'http://localhost:3000',
+    'http://localhost:3001',
+    'http://localhost:3002',
+    'https://responses-certified-maternity-reuters.trycloudflare.com',
+    'https://subconsciously-unsuppressible-precious.ngrok-free.dev',
+  ]),
 ].filter(Boolean);
 
 app.use(cors({
@@ -68,9 +81,11 @@ app.use(cors({
     if (
       allowedOrigins.includes(cleanOrigin) ||
       allowedOrigins.includes(origin) ||
-      cleanOrigin.endsWith('.trycloudflare.com') ||
-      cleanOrigin.endsWith('.ngrok-free.dev') ||
-      cleanOrigin.endsWith('.ngrok.io')
+      (!isProd && (
+        cleanOrigin.endsWith('.trycloudflare.com') ||
+        cleanOrigin.endsWith('.ngrok-free.dev') ||
+        cleanOrigin.endsWith('.ngrok.io')
+      ))
     ) {
       return callback(null, true);
     }
@@ -172,6 +187,7 @@ app.use('/api/venue-types', require('./routes/venueTypes'));
 app.use('/api/owner', require('./routes/owner'));
 app.use('/api/vendor', require('./routes/vendor'));
 app.use('/api/ambassador', require('./routes/ambassador'));
+app.use('/api/admin/email-marketing', require('./routes/emailMarketing'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/analytics', require('./routes/analytics'));
 app.use('/api/subscription', require('./routes/subscription'));
@@ -224,9 +240,15 @@ app.get('/api/vendor-services/categories', async (req, res) => {
     const VendorService = require('./models/VendorService');
     const filter = { status: 'approved', isActive: true };
     const services = await VendorService.find(filter, 'category startingPrice featuredImage').lean();
+    const aliasLookup = new Map();
+    Object.entries(SERVICE_CATEGORY_ALIASES).forEach(([canonical, list]) => {
+      list.forEach((a) => aliasLookup.set(a.toLowerCase(), canonical));
+    });
+
     const map = {};
     services.forEach(svc => {
-      const cat = svc.category || 'Other';
+      const rawCat = svc.category || 'Other';
+      const cat = aliasLookup.get(rawCat.toLowerCase()) || rawCat;
       if (!map[cat]) map[cat] = { category: cat, vendors: 0, minPrice: null, featuredImage: null };
       map[cat].vendors += 1;
       if (svc.startingPrice && (map[cat].minPrice === null || svc.startingPrice < map[cat].minPrice)) {
@@ -440,11 +462,59 @@ app.post('/api/service-bookings', async (req, res) => {
     }
 
     const authUser = await getOptionalAuthenticatedUser(req);
+    const PlatformSettings = require('./models/PlatformSettings');
+    const User = require('./models/User');
+    const [platformSettings, vendorUser] = await Promise.all([
+      PlatformSettings.getSettings(),
+      User.findById(svc.vendor).select('gstNumber companyName businessInfo')
+    ]);
+
+    // Authoritative server-side pricing computation matching VendorService packages & PlatformSettings
+    const pkgByName = new Map(
+      (svc.packages || [])
+        .filter((p) => p?.name)
+        .map((p) => [String(p.name).trim().toLowerCase(), p])
+    );
+    const sanitizedItems = (Array.isArray(items) ? items : []).map((it) => {
+      const qty = Math.max(0, Number(it?.quantity || 0));
+      const matchedPkg = pkgByName.get(String(it?.name || '').trim().toLowerCase());
+      const unitPrice = matchedPkg ? Number(matchedPkg.price || 0) : Math.max(0, Number(it?.price || 0));
+      return {
+        ...it,
+        price: unitPrice,
+        quantity: qty,
+        amount: Math.round(unitPrice * qty)
+      };
+    });
+    const subtotal = sanitizedItems.reduce((sum, it) => sum + it.amount, 0) || Math.max(0, Number(pricing?.subtotal || 0));
+
+    if (svc.minimumOrderPrice && subtotal > 0 && subtotal < svc.minimumOrderPrice) {
+      return res.status(400).json({
+        success: false,
+        message: `Minimum order amount for this service is ₹${svc.minimumOrderPrice.toLocaleString('en-IN')}`
+      });
+    }
+
+    const vendorGST = (svc.businessDocs?.gst || vendorUser?.gstNumber || vendorUser?.businessInfo?.gstNumber || svc.gstNumber || '').trim().toUpperCase();
+    const vendorHasGST = Boolean(vendorGST || svc.hasGST || vendorUser?.businessInfo?.hasGST);
+    const catRate = (platformSettings?.serviceCategoryRates || []).find((r) => r.category === svc.category);
+
+    const safeCgstPct = vendorHasGST ? Number(catRate?.cgst ?? platformSettings?.serviceCGST ?? 9) : 0;
+    const safeSgstPct = vendorHasGST ? Number(catRate?.sgst ?? platformSettings?.serviceSGST ?? 9) : 0;
+    const platformFeePct = Number(catRate?.platformFee ?? platformSettings?.servicePlatformFee ?? 5);
+    const platformCgstPct = Number(catRate?.platformCGST ?? platformSettings?.servicePlatformCGST ?? platformSettings?.platformCGST ?? 9);
+    const platformSgstPct = Number(catRate?.platformSGST ?? platformSettings?.servicePlatformSGST ?? platformSettings?.platformSGST ?? 9);
+
+    const safeServiceCGST = Math.round((subtotal * safeCgstPct) / 100);
+    const safeServiceSGST = Math.round((subtotal * safeSgstPct) / 100);
+    const serverPlatformFee = Math.round((subtotal * platformFeePct) / 100);
+    const serverPlatformFeeGST = Math.round((serverPlatformFee * (platformCgstPct + platformSgstPct)) / 100);
+    const serverTotal = subtotal + safeServiceCGST + safeServiceSGST + serverPlatformFee + serverPlatformFeeGST;
 
     // Coupon validation
     let appliedCoupon = null;
     let discountAmount = 0;
-    let finalTotal = pricing.total;
+    let finalTotal = serverTotal;
 
     if (couponCode) {
       let coupon = await Coupon.findOne({ code: couponCode.toUpperCase().trim(), service: serviceId, isActive: true });
@@ -453,22 +523,23 @@ app.post('/api/service-bookings', async (req, res) => {
         const now = new Date();
         const valid = (!coupon.expiryDate || now <= new Date(coupon.expiryDate)) &&
           (coupon.maxUses === null || coupon.usedCount < coupon.maxUses) &&
-          (pricing.total >= coupon.minBookingAmount);
+          (serverTotal >= coupon.minBookingAmount);
         if (valid) {
           if (coupon.discountType === 'percentage') {
-            discountAmount = (pricing.total * coupon.discountValue) / 100;
+            discountAmount = (serverTotal * coupon.discountValue) / 100;
             if (coupon.maxDiscount) discountAmount = Math.min(discountAmount, coupon.maxDiscount);
           } else {
-            discountAmount = Math.min(coupon.discountValue, pricing.total);
+            discountAmount = Math.min(coupon.discountValue, serverTotal);
           }
           discountAmount = Math.round(discountAmount);
-          finalTotal = pricing.total - discountAmount;
+          finalTotal = Math.max(1, serverTotal - discountAmount);
           appliedCoupon = coupon;
         }
       }
     }
 
     let verifiedPaymentDetails = null;
+    let fetchedServicePayment = null;
     if (paymentDetails?.razorpay_order_id && paymentDetails?.razorpay_payment_id && paymentDetails?.razorpay_signature) {
       const sign = `${paymentDetails.razorpay_order_id}|${paymentDetails.razorpay_payment_id}`;
       const expectedSign = crypto
@@ -478,6 +549,31 @@ app.post('/api/service-bookings', async (req, res) => {
 
       if (paymentDetails.razorpay_signature !== expectedSign) {
         return res.status(400).json({ success: false, message: 'Invalid payment signature' });
+      }
+
+      try {
+        const Razorpay = require('razorpay');
+        const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
+        fetchedServicePayment = await razorpay.payments.fetch(paymentDetails.razorpay_payment_id);
+        if (fetchedServicePayment.status === 'authorized' && !fetchedServicePayment.captured) {
+          await razorpay.payments.capture(paymentDetails.razorpay_payment_id, fetchedServicePayment.amount, 'INR');
+          fetchedServicePayment.captured = true;
+        }
+        if (fetchedServicePayment.status === 'failed' || fetchedServicePayment.status === 'refunded') {
+          return res.status(400).json({ success: false, message: 'Payment is not valid for booking confirmation' });
+        }
+        if (Number.isFinite(Number(fetchedServicePayment.amount)) && Math.round(Number(fetchedServicePayment.amount)) + 100 < Math.round(finalTotal * 100)) {
+          if (fetchedServicePayment.captured) {
+            await razorpay.payments.refund(paymentDetails.razorpay_payment_id, {
+              amount: Math.round(Number(fetchedServicePayment.amount)),
+              speed: 'normal',
+              notes: { reason: 'Service payment amount mismatch' }
+            }).catch(() => {});
+          }
+          return res.status(400).json({ success: false, message: 'Payment amount verification failed: paid amount does not match booking total' });
+        }
+      } catch (svcPayErr) {
+        console.warn('[ServiceBooking] Payment fetch/capture check:', svcPayErr.error?.description || svcPayErr.message);
       }
 
       verifiedPaymentDetails = {
@@ -493,15 +589,6 @@ app.post('/api/service-bookings', async (req, res) => {
     const confirmationDeadline = isPaidBooking
       ? calculateServiceConfirmationDeadline(svc, confirmationHours)
       : undefined;
-
-    const User = require('./models/User');
-    const vendorUser = await User.findById(svc.vendor).select('gstNumber companyName');
-    const vendorGST = (svc.businessDocs?.gst || vendorUser?.gstNumber || svc.gstNumber || '').trim().toUpperCase();
-    const vendorHasGST = Boolean(vendorGST);
-    const safeServiceCGST = vendorHasGST ? (pricing.serviceCGST ?? pricing.serviceCgst ?? 0) : 0;
-    const safeServiceSGST = vendorHasGST ? (pricing.serviceSGST ?? pricing.serviceSgst ?? 0) : 0;
-    const safeCgstPct = vendorHasGST ? (pricing.cgstPct ?? 0) : 0;
-    const safeSgstPct = vendorHasGST ? (pricing.sgstPct ?? 0) : 0;
 
     const booking = await ServiceBooking.create({
       service: serviceId,
@@ -521,17 +608,23 @@ app.post('/api/service-bookings', async (req, res) => {
         gstNumber: vendorGST,
         hasGST: vendorHasGST
       },
-      items,
+      items: sanitizedItems,
       pricing: {
-        ...pricing,
-        // Normalize field names — store both camelCase and UPPERCASE for compatibility
-        cgstPct:        safeCgstPct,
-        sgstPct:        safeSgstPct,
-        serviceCGST:    safeServiceCGST,
-        serviceSGST:    safeServiceSGST,
-        platformFeeGST: pricing.platformFeeGST ?? pricing.platformFeeGst ?? 0,
-        discount: discountAmount,
-        total: finalTotal
+        subtotal,
+        cgstPct:         safeCgstPct,
+        sgstPct:         safeSgstPct,
+        serviceCGST:     safeServiceCGST,
+        serviceCgst:     safeServiceCGST,
+        serviceSGST:     safeServiceSGST,
+        serviceSgst:     safeServiceSGST,
+        platformFeePct,
+        platformFee:     serverPlatformFee,
+        platformCgstPct,
+        platformSgstPct,
+        platformFeeGST:  serverPlatformFeeGST,
+        platformFeeGst:  serverPlatformFeeGST,
+        discount:        discountAmount,
+        total:           finalTotal
       },
       coupon: appliedCoupon ? { 
         couponId: appliedCoupon._id, 
@@ -539,7 +632,7 @@ app.post('/api/service-bookings', async (req, res) => {
         discountAmount,
         isVendorSponsored: !!(appliedCoupon.service || appliedCoupon.serviceVendor)
       } : undefined,
-      amount: isPaidBooking ? Number(amount || finalTotal) : undefined,
+      amount: isPaidBooking ? finalTotal : undefined,
       status: isPaidBooking ? 'pending' : (status || 'enquiry'),
       paymentStatus: isPaidBooking ? 'paid' : (paymentStatus || 'pending'),
       paymentDetails: isPaidBooking ? verifiedPaymentDetails : undefined,
@@ -650,7 +743,17 @@ app.post('/api/service-coupons/validate', async (req, res) => {
       ? Math.min((bookingAmount * coupon.discountValue) / 100, coupon.maxDiscount || Infinity)
       : Math.min(coupon.discountValue, bookingAmount);
     discountAmount = Math.round(discountAmount);
-    res.json({ success: true, coupon: { code: coupon.code, discountType: coupon.discountType, discountValue: coupon.discountValue }, discountAmount });
+    res.json({
+      success: true,
+      coupon: {
+        code: coupon.code,
+        discountType: coupon.discountType,
+        discountValue: coupon.discountValue,
+        maxDiscount: coupon.maxDiscount || null,
+        minBookingAmount: coupon.minBookingAmount || 0
+      },
+      discountAmount
+    });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
@@ -977,7 +1080,7 @@ app.use('/api/bookings', require('./routes/bookings'));
 app.use('/api/offline-bookings', require('./routes/offlineBookings'));
 app.use('/api/upload', require('./routes/upload'));
 app.use('/api/payment', require('./routes/payment'));
-app.use('/api/terms', require('./routes/terms'));
+app.use(['/api/terms', '/api/terms-conditions'], require('./routes/terms'));
 app.use('/api/reviews', require('./routes/reviews'));
 app.use('/api/venues', require('./routes/venueReviews'));
 app.use('/api/notifications', require('./routes/notifications'));
@@ -1006,6 +1109,15 @@ app.use('/api/popup', require('./routes/popup'));
 app.get('/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date() });
 });
+
+if (process.env.NODE_ENV === 'test') {
+  app.get('/__test/storage/:id', (req, res) => {
+    const { getTestUpload } = require('./config/storage');
+    const upload = getTestUpload(req.params.id);
+    if (!upload) return res.status(404).end();
+    res.set('Cache-Control', 'no-store').type(upload.contentType).send(upload.buffer);
+  });
+}
 
 // Global error handler — never leak stack traces in production
 app.use((err, req, res, next) => {
@@ -1054,10 +1166,16 @@ const logRazorpayWebhookConfig = () => {
 const startServer = async () => {
   try {
     await connectDB();
-    startAutoCancelCron();
-    startAutoDeleteCron();
+    if (process.env.NODE_ENV === 'test') {
+      console.log('[TEST] Background cron jobs disabled');
+    } else {
+      startAutoCancelCron();
+      startAutoDeleteCron();
+      startSubscriptionReminderCron();
+      startEventReminderCron();
+    }
 
-    app.listen(PORT, () => {
+    const onListening = () => {
       console.log(`🚀 Server running on port ${PORT}`);
       logRazorpayWebhookConfig();
 
@@ -1074,7 +1192,13 @@ const startServer = async () => {
           http.get(u, (r) => r.resume()).on('error', () => {});
         });
       }, 1500).unref();
-    });
+    };
+
+    if (process.env.NODE_ENV === 'test') {
+      app.listen(PORT, '127.0.0.1', onListening);
+    } else {
+      app.listen(PORT, onListening);
+    }
   } catch (error) {
     console.error('❌ Server startup failed:', error.message);
     process.exit(1);

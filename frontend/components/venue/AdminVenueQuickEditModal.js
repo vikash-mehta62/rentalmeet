@@ -1,7 +1,10 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { State, City } from 'country-state-city';
+
+const LocationPinPicker = dynamic(() => import('@/components/map/LocationPinPicker'), { ssr: false });
 import {
   X, Building2, MapPin, IndianRupee, Clock, Users,
   Check, Loader2, UserCheck, ShieldCheck, Sparkles, AlertCircle,
@@ -15,6 +18,7 @@ import {
 import toast from 'react-hot-toast';
 import { uploadToStorage, deleteFromStorage, uploadDocument } from '@/lib/storage';
 import { DEFAULT_VENUE_CATEGORIES } from '@/lib/venueCategories';
+import CustomSpacesEditor from '@/components/venue-form/CustomSpacesEditor';
 
 // ── 12 Specific Categories ──────────────────────────────────────
 const VENUE_CATEGORIES = [
@@ -27,18 +31,18 @@ const VENUE_CATEGORIES = [
   'Banquet Hall',
   'Training Center',
   'Farm House',
-  'Marriage Garden',
+  'Wedding Venue',
   'Hotel',
-  'Play Zone'
+  'Turf & Club'
 ];
 
 const CAPACITY_OPTIONS = [
   'Up to 10',
   '10-25',
-  '25–50',
-  '50–100',
-  '100–150',
-  '150–200',
+  '25-50',
+  '50-100',
+  '100-150',
+  '150-200',
   '200-300',
   '300-400',
   '400-500',
@@ -198,23 +202,23 @@ const DEFAULT_BASIC_AMENITIES = [
 ];
 
 const DEFAULT_BEVERAGES = [
-  { name: 'Tea (Regular / Masala)', available: true, ratePerUnit: 15 },
-  { name: 'Coffee (Hot / Cold)', available: true, ratePerUnit: 25 },
-  { name: 'Soft Drinks / Mocktails', available: true, ratePerUnit: 40 },
-  { name: 'Mineral Water Bottles', available: true, ratePerUnit: 20 }
+  { name: 'Tea (Regular / Masala)', available: false, ratePerUnit: 15 },
+  { name: 'Coffee (Hot / Cold)', available: false, ratePerUnit: 25 },
+  { name: 'Soft Drinks / Mocktails', available: false, ratePerUnit: 40 },
+  { name: 'Mineral Water Bottles', available: false, ratePerUnit: 20 }
 ];
 
 const DEFAULT_BREAKFAST = [
-  { name: 'Poha & Jalebi', available: true, ratePerPlate: 60, items: 'Poha, Jalebi, Sev, Chutney' },
-  { name: 'Idli, Vada & Sambar', available: true, ratePerPlate: 80, items: '2 Idli, 1 Vada, Sambar, Coconut Chutney' },
-  { name: 'Aloo / Paneer Paratha', available: true, ratePerPlate: 90, items: '2 Parathas, Curd, Pickle, Butter' },
-  { name: 'Puri Sabzi & Sweet', available: true, ratePerPlate: 100, items: '4 Puris, Aloo Sabzi, Halwa, Pickle' }
+  { name: 'Poha & Jalebi', available: false, ratePerPlate: 60, items: 'Poha, Jalebi, Sev, Chutney' },
+  { name: 'Idli, Vada & Sambar', available: false, ratePerPlate: 80, items: '2 Idli, 1 Vada, Sambar, Coconut Chutney' },
+  { name: 'Aloo / Paneer Paratha', available: false, ratePerPlate: 90, items: '2 Parathas, Curd, Pickle, Butter' },
+  { name: 'Puri Sabzi & Sweet', available: false, ratePerPlate: 100, items: '4 Puris, Aloo Sabzi, Halwa, Pickle' }
 ];
 
 const DEFAULT_LUNCH_DINNER = [
-  { name: 'Standard Veg Buffet', available: true, foodType: 'Veg', ratePerPlate: 350, items: 'Paneer Sabzi, Dal Tadka, Seasonal Veg, Jeera Rice, Rotis, Gulab Jamun, Salad' },
-  { name: 'Deluxe Veg Buffet', available: true, foodType: 'Veg', ratePerPlate: 500, items: '2 Paneer Sabzis, Dal Makhani, Pulao, Naan/Roti, 2 Sweets, Ice Cream, Starter' },
-  { name: 'Non-Veg Special Buffet', available: true, foodType: 'Non-Veg', ratePerPlate: 650, items: 'Chicken Curry, Mutton/Fish, Veg Sabzi, Biryani, Breads, Dessert, Starters' }
+  { name: 'Standard Veg Buffet', available: false, foodType: 'Veg', ratePerPlate: 350, items: 'Paneer Sabzi, Dal Tadka, Seasonal Veg, Jeera Rice, Rotis, Gulab Jamun, Salad' },
+  { name: 'Deluxe Veg Buffet', available: false, foodType: 'Veg', ratePerPlate: 500, items: '2 Paneer Sabzis, Dal Makhani, Pulao, Naan/Roti, 2 Sweets, Ice Cream, Starter' },
+  { name: 'Non-Veg Special Buffet', available: false, foodType: 'Non-Veg', ratePerPlate: 650, items: 'Chicken Curry, Mutton/Fish, Veg Sabzi, Biryani, Breads, Dessert, Starters' }
 ];
 
 const DEFAULT_ADDITIONAL_FACILITIES = [
@@ -248,7 +252,7 @@ const TABS = [
 // Helper to merge existing amenities with full categorized defaults
 const mergeAmenitiesWithDefaults = (existingList = []) => {
   if (!existingList || existingList.length === 0) {
-    return DEFAULT_BASIC_AMENITIES.map(a => ({ ...a }));
+    return DEFAULT_BASIC_AMENITIES.map(a => ({ ...a, available: false }));
   }
 
   const normalize = (n) => (n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -283,10 +287,10 @@ const mergeAmenitiesWithDefaults = (existingList = []) => {
         type: matched.type || def.type,
         rate: matched.rate !== undefined ? matched.rate : def.rate,
         rateType: matched.rateType || def.rateType,
-        available: matched.available !== undefined ? matched.available : true
+        available: matched.available !== undefined ? Boolean(matched.available) : true
       };
     }
-    return { ...def };
+    return { ...def, available: false };
   });
 
   const customItems = [];
@@ -376,13 +380,13 @@ export default function AdminVenueQuickEditModal({
       ? venue.venueType
       : (venue?.venueType ? [venue.venueType] : ['Meeting Hall']),
     foodType: venue?.foodType || 'Veg',
-    capacity: venue?.capacity || '50–100',
+    capacity: venue?.capacity || '50-100',
     areaSqft: venue?.areaSqft || 1000,
     yearEstablished: venue?.yearEstablished || '',
     floor: venue?.floor || 'Ground Floor',
     floorOther: (venue?.floor && !FLOOR_OPTIONS.includes(venue?.floor)) ? venue.floor : '',
     seatingArrangements: Array.isArray(venue?.seatingArrangements) ? venue.seatingArrangements : ['Banquet', 'Theatre'],
-    servicesAvailable: Array.isArray(venue?.servicesAvailable) ? venue.servicesAvailable : ['Catering', 'Decor & Floral'],
+    servicesAvailable: Array.isArray(venue?.servicesAvailable) ? venue.servicesAvailable : [],
     description: venue?.description || '',
 
     // Status & Booking Acceptance Control
@@ -428,14 +432,14 @@ export default function AdminVenueQuickEditModal({
           ? venue.cateringFacility.beverages
           : (Array.isArray(venue?.catering?.beverages) && venue.catering.beverages.length > 0)
             ? venue.catering.beverages
-            : DEFAULT_BEVERAGES,
+            : DEFAULT_BEVERAGES.map(x => ({ ...x })),
       refreshmentFood: (Array.isArray(venue?.amenities?.refreshmentFood) && venue.amenities.refreshmentFood.length > 0)
         ? venue.amenities.refreshmentFood
         : (Array.isArray(venue?.cateringFacility?.breakfast) && venue.cateringFacility.breakfast.length > 0)
           ? venue.cateringFacility.breakfast
           : (Array.isArray(venue?.catering?.breakfast) && venue.catering.breakfast.length > 0)
             ? venue.catering.breakfast
-            : DEFAULT_BREAKFAST,
+            : DEFAULT_BREAKFAST.map(x => ({ ...x })),
       lunchThalis: (Array.isArray(venue?.amenities?.lunchThalis) && venue.amenities.lunchThalis.length > 0)
         ? venue.amenities.lunchThalis.filter(t => t && (t.thaliType || t.name))
         : []
@@ -443,28 +447,28 @@ export default function AdminVenueQuickEditModal({
 
     // Catering
     catering: {
-      available: venue?.cateringFacility?.available ?? venue?.catering?.available ?? true,
-      outsideCateringAllowed: venue?.cateringFacility?.outsideCateringAllowed ?? venue?.catering?.outsideCateringAllowed ?? true,
-      kitchenAccess: venue?.cateringFacility?.kitchenAccess || { available: true, type: 'Included', charges: 0 },
+      available: venue?.cateringFacility?.available ?? venue?.catering?.available ?? false,
+      outsideCateringAllowed: venue?.cateringFacility?.outsideCateringAllowed ?? venue?.catering?.outsideCateringAllowed ?? false,
+      kitchenAccess: venue?.cateringFacility?.kitchenAccess || { available: false, type: 'Not Available', charges: 0 },
       beverages: (Array.isArray(venue?.cateringFacility?.beverages) && venue.cateringFacility.beverages.length > 0)
         ? venue.cateringFacility.beverages
         : (Array.isArray(venue?.catering?.beverages) && venue.catering.beverages.length > 0)
           ? venue.catering.beverages
           : (Array.isArray(venue?.amenities?.beverages) && venue.amenities.beverages.length > 0)
             ? venue.amenities.beverages
-            : DEFAULT_BEVERAGES,
+            : DEFAULT_BEVERAGES.map(x => ({ ...x })),
       breakfast: (Array.isArray(venue?.cateringFacility?.breakfast) && venue.cateringFacility.breakfast.length > 0)
         ? venue.cateringFacility.breakfast
         : (Array.isArray(venue?.catering?.breakfast) && venue.catering.breakfast.length > 0)
           ? venue.catering.breakfast
           : (Array.isArray(venue?.amenities?.refreshmentFood) && venue.amenities.refreshmentFood.length > 0)
             ? venue.amenities.refreshmentFood
-            : DEFAULT_BREAKFAST,
+            : DEFAULT_BREAKFAST.map(x => ({ ...x })),
       lunchDinner: (Array.isArray(venue?.cateringFacility?.lunchDinner) && venue.cateringFacility.lunchDinner.length > 0)
         ? venue.cateringFacility.lunchDinner
         : (Array.isArray(venue?.catering?.lunchDinner) && venue.catering.lunchDinner.length > 0)
           ? venue.catering.lunchDinner
-          : DEFAULT_LUNCH_DINNER
+          : DEFAULT_LUNCH_DINNER.map(x => ({ ...x }))
     },
 
     // Additional Facilities
@@ -473,7 +477,14 @@ export default function AdminVenueQuickEditModal({
     // Pricing & Taxes
     pricing: {
       selectedPricingModels: Array.isArray(venue?.pricing?.selectedPricingModels) && venue.pricing.selectedPricingModels.length > 0
-        ? venue.pricing.selectedPricingModels
+        ? [...new Set(venue.pricing.selectedPricingModels.map((m) => {
+            const k = String(m || '').toLowerCase().replace(/[\s_()\-]+/g, '');
+            if (k === 'onlyrent') return 'onlyRent';
+            if (k === 'rentwithamenities' || k === 'rentincludedamenities' || k.includes('amenities')) return 'rentWithAmenities';
+            if (k === 'perpax') return 'perPax';
+            if (k === 'custompricing' || k === 'custompricemodel' || k === 'custom') return 'customPricing';
+            return m;
+          }))]
         : ['onlyRent'],
       onlyRent: {
         hourly: { rate: Number(venue?.pricing?.onlyRent?.hourly?.rate ?? venue?.pricing?.perHour?.weekday ?? 0) },
@@ -497,7 +508,8 @@ export default function AdminVenueQuickEditModal({
         name: venue?.pricing?.customPricing?.name || '',
         hourly: { rate: Number(venue?.pricing?.customPricing?.hourly?.rate ?? 0) },
         halfDay: { rate: Number(venue?.pricing?.customPricing?.halfDay?.rate ?? 0) },
-        fullDay: { rate: Number(venue?.pricing?.customPricing?.fullDay?.rate ?? 0) }
+        fullDay: { rate: Number(venue?.pricing?.customPricing?.fullDay?.rate ?? 0) },
+        packages: Array.isArray(venue?.pricing?.customPricing?.packages) ? venue.pricing.customPricing.packages : []
       },
       perHour: {
         weekday: Number(venue?.pricing?.perHour?.weekday ?? venue?.pricing?.onlyRent?.hourly?.rate ?? 0),
@@ -534,11 +546,24 @@ export default function AdminVenueQuickEditModal({
     },
 
     // Taxes
-    taxSettings: {
-      gstType: venue?.taxSettings?.gstType || (venue?.ownerInfo?.hasGST ? 'Extra (Exclusive)' : 'Not Applicable'),
-      gstRate: venue?.taxSettings?.gstRate ?? 18,
-      gstin: venue?.taxSettings?.gstin || venue?.ownerInfo?.gstNumber || venue?.documents?.gstNumber || ''
-    },
+    taxSettings: (() => {
+      const rawType = venue?.taxSettings?.taxType || venue?.taxSettings?.gstType || '';
+      const mappedType =
+        rawType === 'Not Applicable' || rawType === 'GST Not Applicable' ? 'GST Not Applicable'
+        : rawType === 'Included (Inclusive)' || rawType === 'GST Included' ? 'GST Included'
+        : rawType === 'Extra (Exclusive)' || rawType === 'GST Extra' ? 'GST Extra'
+        : (venue?.ownerInfo?.hasGST || venue?.ownerInfo?.gstNumber || venue?.documents?.gstNumber || venue?.customGST?.enabled)
+          ? 'GST Extra'
+          : 'GST Not Applicable';
+      const defaultRate = mappedType === 'GST Not Applicable' ? 0 : 18;
+      return {
+        taxType: mappedType,
+        gstRate: venue?.taxSettings?.gstRate !== undefined && venue?.taxSettings?.gstRate !== null
+          ? Number(venue.taxSettings.gstRate)
+          : defaultRate,
+        gstin: venue?.taxSettings?.gstin || venue?.ownerInfo?.gstNumber || venue?.documents?.gstNumber || ''
+      };
+    })(),
 
     // Photos
     images: Array.isArray(venue?.images) ? venue.images : [],
@@ -656,11 +681,10 @@ export default function AdminVenueQuickEditModal({
     }
   });
 
-  const availableCategories = Array.from(new Set(
-    apiVenueCategories.length > 0
-      ? [...apiVenueCategories, ...(formData?.venueType || [])]
-      : [...DEFAULT_VENUE_CATEGORIES, ...(formData?.venueType || [])]
-  ));
+  const availableCategories = Array.from(new Set([
+    ...apiVenueCategories,
+    ...(formData?.venueType || [])
+  ]));
 
   useEffect(() => {
     if (!venue || venueTypeDocs.length === 0) return;
@@ -929,6 +953,7 @@ export default function AdminVenueQuickEditModal({
         cateringFacility: formData.catering,
         amenities: {
           ...formData.amenities,
+          basic: (formData.amenities?.basic || []).filter((a) => Boolean(a.available)),
           lunchThalis: Array.isArray(formData.amenities?.lunchThalis)
             ? formData.amenities.lunchThalis.filter(t => t && (t.thaliType || t.name))
             : []
@@ -1586,6 +1611,16 @@ export default function AdminVenueQuickEditModal({
                     className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl"
                     placeholder="https://maps.google.com/..."
                   />
+                  <LocationPinPicker
+                    googleMapLink={formData.location.googleMapLink}
+                    city={formData.location.city}
+                    state={formData.location.state}
+                    onPickLocation={({ googleMapLink }) => setFormData((prev) => ({
+                      ...prev,
+                      location: { ...prev.location, googleMapLink }
+                    }))}
+                    className="mt-2.5"
+                  />
                 </div>
               </div>
 
@@ -1851,7 +1886,7 @@ export default function AdminVenueQuickEditModal({
                 const items = (formData.amenities.basic || []).filter(a => a.category === catName);
                 if (items.length === 0) return null;
 
-                const enabledCount = items.filter(a => a.available !== false).length;
+                const enabledCount = items.filter(a => Boolean(a.available)).length;
 
                 return (
                   <div key={catName} className="p-4 bg-white rounded-2xl border border-gray-200 shadow-xs space-y-3">
@@ -1886,7 +1921,7 @@ export default function AdminVenueQuickEditModal({
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                       {items.map((amenity, idx) => {
                         const globalIdx = (formData.amenities.basic || []).findIndex(a => a.name === amenity.name && a.category === amenity.category);
-                        const isAvailable = amenity.available !== false;
+                        const isAvailable = Boolean(amenity.available);
                         const isDefault = DEFAULT_BASIC_AMENITIES.some(def => def.name.toLowerCase() === (amenity.name || '').toLowerCase());
 
                         return (
@@ -2037,7 +2072,26 @@ export default function AdminVenueQuickEditModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setFormData({ ...formData, catering: { ...formData.catering, available: false } })}
+                        onClick={() => {
+                          const clearedBev = (formData.catering.beverages || []).map(b => ({ ...b, available: false }));
+                          const clearedBf = (formData.catering.breakfast || []).map(b => ({ ...b, available: false }));
+                          const clearedLd = (formData.catering.lunchDinner || []).map(b => ({ ...b, available: false }));
+                          setFormData({
+                            ...formData,
+                            catering: {
+                              ...formData.catering,
+                              available: false,
+                              beverages: clearedBev,
+                              breakfast: clearedBf,
+                              lunchDinner: clearedLd
+                            },
+                            amenities: {
+                              ...formData.amenities,
+                              beverages: clearedBev,
+                              refreshmentFood: clearedBf
+                            }
+                          });
+                        }}
                         className={`flex-1 py-1 text-xs font-bold rounded-lg transition-all ${
                           !formData.catering.available ? 'bg-rose-600 text-white' : 'bg-gray-100 text-gray-600'
                         }`}
@@ -2113,7 +2167,7 @@ export default function AdminVenueQuickEditModal({
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold text-amber-950 uppercase tracking-wider flex items-center gap-1.5">
                     <Coffee className="w-4 h-4 text-amber-600" />
-                    Beverages Rates ({(formData.amenities.beverages || []).filter(b => b.available !== false).length} Available)
+                    Beverages Rates ({(formData.catering.beverages || []).filter(b => Boolean(b.available)).length} Available)
                   </h4>
                   <button
                     type="button"
@@ -2153,7 +2207,7 @@ export default function AdminVenueQuickEditModal({
                           const updated = [...(formData.catering.beverages || []), { ...newBeverage, available: true }];
                           setFormData({
                             ...formData,
-                            catering: { ...formData.catering, beverages: updated },
+                            catering: { ...formData.catering, available: true, beverages: updated },
                             amenities: { ...formData.amenities, beverages: updated }
                           });
                           setNewBeverage({ name: '', available: true, ratePerUnit: 20 });
@@ -2170,7 +2224,7 @@ export default function AdminVenueQuickEditModal({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
                   {(formData.catering.beverages || []).map((bev, idx) => {
-                    const isAvail = bev.available !== false;
+                    const isAvail = Boolean(bev.available);
                     return (
                       <div
                         key={idx}
@@ -2186,9 +2240,13 @@ export default function AdminVenueQuickEditModal({
                               onChange={(e) => {
                                 const updated = [...(formData.catering.beverages || [])];
                                 updated[idx] = { ...updated[idx], available: e.target.checked };
+                                const anyAvail = e.target.checked ||
+                                  updated.some(x => x.available) ||
+                                  (formData.catering.breakfast || []).some(x => x.available) ||
+                                  (formData.catering.lunchDinner || []).some(x => x.available);
                                 setFormData({
                                   ...formData,
-                                  catering: { ...formData.catering, beverages: updated },
+                                  catering: { ...formData.catering, available: anyAvail, beverages: updated },
                                   amenities: { ...formData.amenities, beverages: updated }
                                 });
                               }}
@@ -2248,7 +2306,7 @@ export default function AdminVenueQuickEditModal({
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold text-orange-950 uppercase tracking-wider flex items-center gap-1.5">
                     <Utensils className="w-4 h-4 text-orange-600" />
-                    Snacks &amp; Breakfast Rates ({(formData.catering.breakfast || []).filter(f => f.available !== false).length} Available)
+                    Snacks &amp; Breakfast Rates ({(formData.catering.breakfast || []).filter(f => Boolean(f.available)).length} Available)
                   </h4>
                   <button
                     type="button"
@@ -2296,7 +2354,7 @@ export default function AdminVenueQuickEditModal({
                             const updated = [...(formData.catering.breakfast || []), { ...newBreakfast, available: true }];
                             setFormData({
                               ...formData,
-                              catering: { ...formData.catering, breakfast: updated },
+                              catering: { ...formData.catering, available: true, breakfast: updated },
                               amenities: { ...formData.amenities, refreshmentFood: updated }
                             });
                             setNewBreakfast({ name: '', available: true, ratePerPlate: 80, items: '' });
@@ -2314,7 +2372,7 @@ export default function AdminVenueQuickEditModal({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {(formData.catering.breakfast || []).map((food, idx) => {
-                    const isAvail = food.available !== false;
+                    const isAvail = Boolean(food.available);
                     return (
                       <div
                         key={idx}
@@ -2330,9 +2388,13 @@ export default function AdminVenueQuickEditModal({
                               onChange={(e) => {
                                 const updated = [...(formData.catering.breakfast || [])];
                                 updated[idx] = { ...updated[idx], available: e.target.checked };
+                                const anyAvail = e.target.checked ||
+                                  (formData.catering.beverages || []).some(x => x.available) ||
+                                  updated.some(x => x.available) ||
+                                  (formData.catering.lunchDinner || []).some(x => x.available);
                                 setFormData({
                                   ...formData,
-                                  catering: { ...formData.catering, breakfast: updated },
+                                  catering: { ...formData.catering, available: anyAvail, breakfast: updated },
                                   amenities: { ...formData.amenities, refreshmentFood: updated }
                                 });
                               }}
@@ -2395,7 +2457,7 @@ export default function AdminVenueQuickEditModal({
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold text-purple-950 uppercase tracking-wider flex items-center gap-1.5">
                     <UtensilsCrossed className="w-4 h-4 text-purple-600" />
-                    Lunch &amp; Dinner Buffet Packages ({(formData.catering.lunchDinner || []).filter(b => b.available !== false).length} Packages)
+                    Lunch &amp; Dinner Buffet Packages ({(formData.catering.lunchDinner || []).filter(b => Boolean(b.available)).length} Packages)
                   </h4>
                   <button
                     type="button"
@@ -2452,7 +2514,7 @@ export default function AdminVenueQuickEditModal({
                             const updated = [...(formData.catering.lunchDinner || []), { ...newLunchDinner, available: true }];
                             setFormData({
                               ...formData,
-                              catering: { ...formData.catering, lunchDinner: updated }
+                              catering: { ...formData.catering, available: true, lunchDinner: updated }
                             });
                             setNewLunchDinner({ name: '', available: true, foodType: 'Veg', ratePerPlate: 350, items: '' });
                             setShowAddLunchDinner(false);
@@ -2469,7 +2531,7 @@ export default function AdminVenueQuickEditModal({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {(formData.catering.lunchDinner || []).map((buffet, idx) => {
-                    const isAvail = buffet.available !== false;
+                    const isAvail = Boolean(buffet.available);
                     return (
                       <div
                         key={idx}
@@ -2486,9 +2548,13 @@ export default function AdminVenueQuickEditModal({
                                 onChange={(e) => {
                                   const updated = [...(formData.catering.lunchDinner || [])];
                                   updated[idx] = { ...updated[idx], available: e.target.checked };
+                                  const anyAvail = e.target.checked ||
+                                    (formData.catering.beverages || []).some(x => x.available) ||
+                                    (formData.catering.breakfast || []).some(x => x.available) ||
+                                    updated.some(x => x.available);
                                   setFormData({
                                     ...formData,
-                                    catering: { ...formData.catering, lunchDinner: updated }
+                                    catering: { ...formData.catering, available: anyAvail, lunchDinner: updated }
                                   });
                                 }}
                                 className="w-3.5 h-3.5 rounded text-purple-600 focus:ring-purple-500 border-gray-300 cursor-pointer"
@@ -2704,7 +2770,7 @@ export default function AdminVenueQuickEditModal({
                             pricing: {
                               ...formData.pricing,
                               onlyRent: { ...formData.pricing.onlyRent, hourly: { rate: val } },
-                              perHour: { ...formData.pricing.perHour, weekday: val }
+                              perHour: { ...formData.pricing.perHour, weekday: val, weekend: val }
                             }
                           });
                         }}
@@ -2725,7 +2791,7 @@ export default function AdminVenueQuickEditModal({
                             pricing: {
                               ...formData.pricing,
                               onlyRent: { ...formData.pricing.onlyRent, halfDay: { rate: val } },
-                              halfDay: { ...formData.pricing.halfDay, weekday: val }
+                              halfDay: { ...formData.pricing.halfDay, weekday: val, weekend: val }
                             }
                           });
                         }}
@@ -2746,7 +2812,7 @@ export default function AdminVenueQuickEditModal({
                             pricing: {
                               ...formData.pricing,
                               onlyRent: { ...formData.pricing.onlyRent, fullDay: { rate: val } },
-                              fullDay: { ...formData.pricing.fullDay, weekday: val }
+                              fullDay: { ...formData.pricing.fullDay, weekday: val, weekend: val }
                             }
                           });
                         }}
@@ -2862,96 +2928,18 @@ export default function AdminVenueQuickEditModal({
 
               {/* 4. Custom Price Model */}
               {(formData.pricing.selectedPricingModels || []).some(m => m === 'customPricing' || m === 'Custom Price Model') && (
-                <div className="p-4 bg-purple-50/70 rounded-2xl border border-purple-200 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold text-purple-900 uppercase tracking-wider">
-                      4. Custom Price Model
-                    </h4>
-                    <span className="text-[10px] text-purple-600 font-semibold">Custom name & package rates</span>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-bold text-purple-900 block mb-1">
-                      Custom Model / Package Name *
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.pricing.customPricing?.name || ''}
-                      onChange={(e) => setFormData({
-                        ...formData,
-                        pricing: {
-                          ...formData.pricing,
-                          customPricing: {
-                            ...(formData.pricing.customPricing || {}),
-                            name: e.target.value
-                          }
-                        }
-                      })}
-                      placeholder="e.g. Corporate Deluxe / Party Package"
-                      className="w-full px-3 py-2 border border-purple-200 rounded-xl font-bold text-purple-900 bg-white text-xs"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="p-3 bg-white rounded-xl border border-purple-100 space-y-1.5 text-xs">
-                      <span className="font-bold text-gray-800 block">Per/Hr Rate (₹)</span>
-                      <input
-                        type="number"
-                        value={formData.pricing.customPricing?.hourly?.rate || ''}
-                        onChange={(e) => setFormData({
-                          ...formData,
-                          pricing: {
-                            ...formData.pricing,
-                            customPricing: {
-                              ...(formData.pricing.customPricing || {}),
-                              hourly: { rate: Number(e.target.value) || 0 }
-                            }
-                          }
-                        })}
-                        placeholder="₹ 1000"
-                        className="w-full px-3 py-2 border border-purple-200 rounded-xl font-bold text-purple-900 bg-white"
-                      />
-                    </div>
-                    <div className="p-3 bg-white rounded-xl border border-purple-100 space-y-1.5 text-xs">
-                      <span className="font-bold text-gray-800 block">Half/Day Rate (₹)</span>
-                      <input
-                        type="number"
-                        value={formData.pricing.customPricing?.halfDay?.rate || ''}
-                        onChange={(e) => setFormData({
-                          ...formData,
-                          pricing: {
-                            ...formData.pricing,
-                            customPricing: {
-                              ...(formData.pricing.customPricing || {}),
-                              halfDay: { rate: Number(e.target.value) || 0 }
-                            }
-                          }
-                        })}
-                        placeholder="₹ 4500"
-                        className="w-full px-3 py-2 border border-purple-200 rounded-xl font-bold text-purple-900 bg-white"
-                      />
-                    </div>
-                    <div className="p-3 bg-white rounded-xl border border-purple-100 space-y-1.5 text-xs">
-                      <span className="font-bold text-gray-800 block">Full/Day Rate (₹)</span>
-                      <input
-                        type="number"
-                        value={formData.pricing.customPricing?.fullDay?.rate || ''}
-                        onChange={(e) => setFormData({
-                          ...formData,
-                          pricing: {
-                            ...formData.pricing,
-                            customPricing: {
-                              ...(formData.pricing.customPricing || {}),
-                              fullDay: { rate: Number(e.target.value) || 0 }
-                            }
-                          }
-                        })}
-                        placeholder="₹ 8000"
-                        className="w-full px-3 py-2 border border-purple-200 rounded-xl font-bold text-purple-900 bg-white"
-                      />
-                    </div>
-                  </div>
-                </div>
+                <CustomSpacesEditor
+                  value={formData.pricing.customPricing || {}}
+                  onChange={(nextCustom) =>
+                    setFormData({
+                      ...formData,
+                      pricing: {
+                        ...formData.pricing,
+                        customPricing: nextCustom
+                      }
+                    })
+                  }
+                />
               )}
 
               {/* Base Weekday / Weekend Breakdown */}
@@ -3173,16 +3161,23 @@ export default function AdminVenueQuickEditModal({
                   <div>
                     <label className="text-gray-600 block mb-1 font-semibold">GST Application Mode</label>
                     <select
-                      value={formData.taxSettings.gstType}
-                      onChange={(e) => setFormData({
-                        ...formData,
-                        taxSettings: { ...formData.taxSettings, gstType: e.target.value }
-                      })}
+                      value={formData.taxSettings.taxType}
+                      onChange={(e) => {
+                        const nextType = e.target.value;
+                        setFormData({
+                          ...formData,
+                          taxSettings: {
+                            ...formData.taxSettings,
+                            taxType: nextType,
+                            gstRate: nextType === 'GST Not Applicable' ? 0 : (formData.taxSettings.gstRate || 18)
+                          }
+                        });
+                      }}
                       className="w-full px-3 py-2 text-xs border border-teal-200 rounded-xl bg-white"
                     >
-                      <option value="Not Applicable">Not Applicable / Exempted</option>
-                      <option value="Included (Inclusive)">Included in price (Inclusive)</option>
-                      <option value="Extra (Exclusive)">Extra Charge (Exclusive)</option>
+                      <option value="GST Not Applicable">Not Applicable / Exempted</option>
+                      <option value="GST Included">Included in price (Inclusive)</option>
+                      <option value="GST Extra">Extra Charge (Exclusive)</option>
                     </select>
                   </div>
 
@@ -3190,12 +3185,15 @@ export default function AdminVenueQuickEditModal({
                     <label className="text-gray-600 block mb-1 font-semibold">GST Rate (%)</label>
                     <input
                       type="number"
-                      value={formData.taxSettings.gstRate}
+                      min={0}
+                      max={28}
+                      disabled={formData.taxSettings.taxType === 'GST Not Applicable'}
+                      value={formData.taxSettings.taxType === 'GST Not Applicable' ? 0 : formData.taxSettings.gstRate}
                       onChange={(e) => setFormData({
                         ...formData,
-                        taxSettings: { ...formData.taxSettings, gstRate: Number(e.target.value) || 0 }
+                        taxSettings: { ...formData.taxSettings, gstRate: e.target.value === '' ? 0 : Number(e.target.value) }
                       })}
-                      className="w-full px-3 py-2 text-xs border border-teal-200 rounded-xl bg-white font-bold"
+                      className="w-full px-3 py-2 text-xs border border-teal-200 rounded-xl bg-white font-bold disabled:bg-gray-100 disabled:text-gray-400"
                     />
                   </div>
 
@@ -3204,10 +3202,18 @@ export default function AdminVenueQuickEditModal({
                     <input
                       type="text"
                       value={formData.taxSettings.gstin}
-                      onChange={(e) => setFormData({
-                        ...formData,
-                        taxSettings: { ...formData.taxSettings, gstin: e.target.value }
-                      })}
+                      onChange={(e) => {
+                        const gstVal = e.target.value.toUpperCase();
+                        setFormData({
+                          ...formData,
+                          taxSettings: { ...formData.taxSettings, gstin: gstVal },
+                          ownerInfo: {
+                            ...formData.ownerInfo,
+                            gstNumber: gstVal,
+                            hasGST: gstVal.trim().length > 0 ? true : formData.ownerInfo.hasGST
+                          }
+                        });
+                      }}
                       className="w-full px-3 py-2 text-xs border border-teal-200 rounded-xl bg-white font-mono uppercase"
                       placeholder="15-digit GSTIN"
                     />

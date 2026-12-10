@@ -14,6 +14,7 @@ const {
   processBookingProfitShare,
   getAmbassadorStreakAndProfitShareStatus
 } = require('../utils/ambassadorRewardHelper');
+const { sendAmbassadorPayoutStatusEmail } = require('../utils/emailService');
 
 // Helper to generate JWT Token
 const generateToken = (id) => {
@@ -355,12 +356,12 @@ exports.getAmbassadorDashboard = async (req, res) => {
       ? 100
       : Math.min(100, Math.round(((approvedCount - currentTierBase) / (nextTierTarget - currentTierBase)) * 100)) || 0;
 
-    // Today & Month challenge progress
+    // Today & Month challenge progress (strictly in IST / Asia/Kolkata)
+    const { startOfDayIST, endOfDayIST, startOfMonthIST } = require('../utils/istDate');
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-    const startOfDay = new Date(todayStr + 'T00:00:00.000Z');
-    const endOfDay = new Date(todayStr + 'T23:59:59.999Z');
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfDay = startOfDayIST(now);
+    const endOfDay = endOfDayIST(now);
+    const startOfMonth = startOfMonthIST(now);
 
     const todayVerifiedCount = await AmbassadorReward.countDocuments({
       ambassador: req.user._id,
@@ -427,13 +428,16 @@ exports.getAmbassadorDashboard = async (req, res) => {
   }
 };
 
+const AMBASSADOR_SAFE_VENUE_SELECT =
+  'venueId businessName sku description venueType venueTypeIds foodType capacity areaSqft yearEstablished floor seatingArrangements servicesAvailable location amenities cateringFacility additionalFacilities pricing availability taxSettings images socialLinks rulesAndPolicies cancellationPolicy termsAccepted owner ownerInfo.fullName ownerInfo.mobile ownerInfo.email ownerInfo.alternatePhone ownerInfo.role ownerInfo.hasGST ownerInfo.gstNumber ownerInfo.authorisedPerson status rejectionReason suspensionReason statusReason isBookingStopped stopBookingReason listingSource onboardingPhase isProvisional isVerified profileCompletion ambassadorRemark ambassadorRemarkUpdatedAt totalBookings totalEarnings createdAt updatedAt ambassadorListingApprovedAt ambassadorProfitShareExpiresAt';
+
 // @desc    Get all venues submitted by Ambassador
 // @route   GET /api/ambassador/venues
 // @access  Private (Ambassador)
 exports.getAmbassadorVenues = async (req, res) => {
   try {
     const venues = await Venue.find({ ambassador: req.user._id })
-      .select('businessName sku location venueType foodType capacity status rejectionReason images owner ownerInfo totalBookings totalEarnings createdAt ambassadorListingApprovedAt ambassadorProfitShareExpiresAt')
+      .select(AMBASSADOR_SAFE_VENUE_SELECT)
       .populate('owner', 'name email phone')
       .sort({ createdAt: -1 })
       .lean();
@@ -518,6 +522,40 @@ exports.getAmbassadorVenues = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Error fetching venues'
+    });
+  }
+};
+
+// @desc    Get single venue details for Ambassador (safe non-KYC/non-bank projection)
+// @route   GET /api/ambassador/venues/:id
+// @access  Private (Ambassador/Admin)
+exports.getAmbassadorVenueById = async (req, res) => {
+  try {
+    const filter = req.user.role === 'ambassador'
+      ? { _id: req.params.id, ambassador: req.user._id }
+      : { _id: req.params.id };
+
+    const venue = await Venue.findOne(filter)
+      .select(AMBASSADOR_SAFE_VENUE_SELECT)
+      .populate('owner', 'name email phone')
+      .lean();
+
+    if (!venue) {
+      return res.status(404).json({
+        success: false,
+        message: 'Venue not found or unauthorized'
+      });
+    }
+
+    res.json({
+      success: true,
+      venue
+    });
+  } catch (error) {
+    console.error('Get ambassador venue by id error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching venue details'
     });
   }
 };
@@ -671,6 +709,13 @@ exports.requestPayout = async (req, res) => {
       },
       status: 'pending'
     });
+
+    sendAmbassadorPayoutStatusEmail({
+      email: profile.personalInfo?.email || req.user?.email,
+      name: profile.personalInfo?.fullName || req.user?.name,
+      payout,
+      eventType: 'requested'
+    }).catch(() => {});
 
     res.status(201).json({
       success: true,
@@ -880,6 +925,77 @@ exports.getAmbassadorBookings = async (req, res) => {
       success: false,
       message: error.message || 'Error fetching bookings'
     });
+  }
+};
+
+// @desc    Add/update Ambassador Remark on one of their listed venues & notify Admin
+// @route   PUT /api/ambassador/venues/:id/remark
+// @access  Private (Ambassador)
+exports.updateAmbassadorVenueRemark = async (req, res) => {
+  try {
+    const { remark } = req.body;
+    const cleanRemark = String(remark || '').trim();
+    if (!cleanRemark) {
+      return res.status(400).json({ success: false, message: 'Remark cannot be empty' });
+    }
+
+    const venue = await Venue.findOne({ _id: req.params.id, ambassador: req.user._id });
+    if (!venue) {
+      return res.status(404).json({ success: false, message: 'Venue not found under your ambassador account' });
+    }
+
+    venue.ambassadorRemark = cleanRemark;
+    venue.ambassadorRemarkUpdatedAt = new Date();
+    await venue.save({ validateBeforeSave: false });
+
+    try {
+      const Notification = require('../models/Notification');
+      const pushService = require('../utils/pushNotificationService');
+      const remarkDoc = await Notification.create({
+        role: 'admin',
+        type: 'venue_remark',
+        title: `Ambassador Remark: ${venue.businessName}`,
+        body: `${req.user.name || 'Ambassador'}: ${cleanRemark}`,
+        data: {
+          venueId: venue._id,
+          sku: venue.sku,
+          ambassadorName: req.user.name,
+          remark: cleanRemark
+        }
+      });
+      await pushService.recordPushLog({
+        title: remarkDoc.title,
+        body: remarkDoc.body,
+        sender: req.user._id,
+        senderName: req.user.name || 'Ambassador',
+        senderEmail: req.user.email || '',
+        senderRole: 'ambassador',
+        source: 'venue_remark',
+        targetType: 'admin',
+        targetValue: venue.businessName,
+        targetRole: 'admin',
+        venue: venue._id,
+        venueName: venue.businessName,
+        recipientCount: 1,
+        hasInApp: true,
+        legacyNotificationId: remarkDoc._id,
+        data: remarkDoc.data
+      });
+    } catch (notifErr) {
+      console.error('Remark notification error:', notifErr.message);
+    }
+
+    res.json({
+      success: true,
+      message: 'Remark saved and Admin notified',
+      venue: {
+        _id: venue._id,
+        ambassadorRemark: venue.ambassadorRemark,
+        ambassadorRemarkUpdatedAt: venue.ambassadorRemarkUpdatedAt
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message || 'Error saving remark' });
   }
 };
 

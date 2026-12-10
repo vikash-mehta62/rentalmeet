@@ -33,6 +33,13 @@ const nextConfig = {
   env: {
     API_URL: process.env.NEXT_PUBLIC_API_URL || '/api',
   },
+  async redirects() {
+    return [
+      { source: '/services', destination: '/other-services', permanent: false },
+      { source: '/vendor-services', destination: '/other-services', permanent: false },
+      { source: '/admin/login', destination: '/login?role=admin&redirect=%2Fadmin%2Fdashboard', permanent: false },
+    ];
+  },
   async headers() {
     return [
       {

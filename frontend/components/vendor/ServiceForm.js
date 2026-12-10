@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/store';
 import VendorLayout from './VendorLayout';
 import toast from 'react-hot-toast';
+import TermsPointList from '@/components/common/TermsPointList';
 import {
   User, Building2, MapPin, IndianRupee, Image, FileText,
   CreditCard, Calendar, CheckCircle2, ChevronRight, ChevronLeft,
@@ -574,7 +575,11 @@ export default function ServiceForm({ serviceId }) {
               <h3 className="text-sm font-bold text-amber-800 mb-3">Terms & Conditions</h3>
               <div className="bg-white border border-amber-200 rounded-lg p-4 h-64 overflow-y-auto text-xs text-gray-700 space-y-3 leading-relaxed">
                 {vendorTermsText ? (
-                  <pre className="whitespace-pre-wrap font-sans text-xs text-gray-700 leading-relaxed">{vendorTermsText}</pre>
+                  <TermsPointList
+                    text={vendorTermsText}
+                    defaultTitle="RentalMeet Vendor Service Agreement"
+                    badgeClass="bg-purple-100 text-purple-700 border border-purple-200"
+                  />
                 ) : (
                   <>
                 <p className="font-bold text-gray-800">RentalMeet Vendor Service Agreement</p>

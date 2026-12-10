@@ -176,6 +176,8 @@ export const hasVenueConfiguredPricing = (venue = {}) => {
     (Number(p.fullDay?.weekday) > 0 || Number(p.fullDay?.weekend) > 0) ||
     (Number(p.onlyRent?.hourly?.rate) > 0 || Number(p.onlyRent?.halfDay?.rate) > 0 || Number(p.onlyRent?.fullDay?.rate) > 0) ||
     (Number(p.rentWithAmenities?.hourly?.rate) > 0 || Number(p.rentWithAmenities?.halfDay?.rate) > 0 || Number(p.rentWithAmenities?.fullDay?.rate) > 0) ||
+    (Number(p.customPricing?.hourly?.rate) > 0 || Number(p.customPricing?.halfDay?.rate) > 0 || Number(p.customPricing?.fullDay?.rate) > 0) ||
+    (Array.isArray(p.customPricing?.packages) && p.customPricing.packages.some(sp => Number(sp?.hourlyRate) > 0 || Number(sp?.halfDayRate) > 0 || Number(sp?.fullDayRate) > 0)) ||
     (p.perPax && Object.values(p.perPax).some(pkg => Number(pkg?.rate) > 0)) ||
     (Number(venue.startingPrice) > 0) ||
     (Number(p.weekday) > 0 || Number(p.weekend) > 0)
@@ -201,11 +203,29 @@ export const isVenueVerified = (venue = {}) => {
   return score >= 70;
 };
 
+export const resolveCustomSpacePackage = (customPricing = {}, { customSpaceId, customSpaceName, selectedSpace } = {}) => {
+  const packages = Array.isArray(customPricing?.packages) ? customPricing.packages : [];
+  if (packages.length === 0) return null;
+
+  const targetId = String(customSpaceId || selectedSpace?.spaceId || selectedSpace?._id || '').trim();
+  const targetName = String(customSpaceName || selectedSpace?.name || '').trim().toLowerCase();
+
+  if (targetId) {
+    const byId = packages.find((p) => p && String(p._id || '') === targetId);
+    if (byId) return byId;
+  }
+  if (targetName) {
+    const byName = packages.find((p) => p && String(p.name || '').trim().toLowerCase() === targetName);
+    if (byName) return byName;
+  }
+  return packages.find((p) => p && (Number(p.hourlyRate) > 0 || Number(p.halfDayRate) > 0 || Number(p.fullDayRate) > 0)) || null;
+};
+
 export const getVenueDurationBasePrice = (venue = {}, duration, date, options = {}) => {
   const pricing = venue?.pricing || {};
   const dayType = getDateRateKey(date);
   const hours = Math.max(1, parseInt(duration, 10) || 1);
-  const { pricingModel, perPaxPackage, guestCount } = options;
+  const { pricingModel, perPaxPackage, guestCount, customSpaceId, customSpaceName, selectedSpace } = options;
 
   const modelKey = String(pricingModel || '').toLowerCase().replace(/[\s_()\-]+/g, '');
 
@@ -284,29 +304,40 @@ export const getVenueDurationBasePrice = (venue = {}, duration, date, options = 
     }
   }
 
-  // 4. Custom Price Model Calculation
+  // 4. Custom Price Model Calculation (supports multi-area customPricing.packages)
   const customModelKey = pricing.customPricing?.name ? String(pricing.customPricing.name).toLowerCase().replace(/[\s_()\-]+/g, '') : '';
   if (modelKey === 'custompricing' || modelKey === 'custompricemodel' || modelKey === 'custom' || (customModelKey && modelKey === customModelKey) || pricingModel === 'Custom Price Model') {
     const customPricing = pricing.customPricing || {};
+    const matchedPkg = resolveCustomSpacePackage(customPricing, { customSpaceId, customSpaceName, selectedSpace });
+    const hourlyRate = matchedPkg
+      ? Number(matchedPkg.hourlyRate || 0)
+      : positiveOr(customPricing.hourly?.rate, pricing.perHour?.[dayType]);
+    const halfDayRate = matchedPkg
+      ? Number(matchedPkg.halfDayRate || 0)
+      : positiveOr(customPricing.halfDay?.rate, pricing.halfDay?.[dayType]);
+    const fullDayRate = matchedPkg
+      ? Number(matchedPkg.fullDayRate || 0)
+      : positiveOr(customPricing.fullDay?.rate, pricing.fullDay?.[dayType]);
+
     if (hours === 1 || hours === 2) {
-      const rate = positiveOr(customPricing.hourly?.rate, pricing.perHour?.[dayType]);
-      if (rate > 0) return roundMoney(rate * hours);
+      if (hourlyRate > 0) return roundMoney(hourlyRate * hours);
+      if (matchedPkg) return 0;
     }
     if (hours === 4 || hours === 6) {
-      const base = positiveOr(customPricing.halfDay?.rate, pricing.halfDay?.[dayType]);
-      if (base > 0) {
+      if (halfDayRate > 0) {
         const extraHours = Math.max(0, hours - 6);
         const extraRate = positiveOr(customPricing.halfDay?.extraPerHour, positiveOr(customPricing.hourly?.extraPerHour, pricing.extraHourRate?.[dayType] || 0));
-        return roundMoney(base + (extraHours * extraRate));
+        return roundMoney(halfDayRate + (extraHours * extraRate));
       }
+      if (matchedPkg) return 0;
     }
     if (hours === 8 || hours === 12) {
-      const base = positiveOr(customPricing.fullDay?.rate, pricing.fullDay?.[dayType]);
-      if (base > 0) {
+      if (fullDayRate > 0) {
         const extraHours = Math.max(0, hours - 12);
         const extraRate = positiveOr(customPricing.fullDay?.extraPerHour, positiveOr(customPricing.hourly?.extraPerHour, pricing.extraHourRate?.[dayType] || 0));
-        return roundMoney(base + (extraHours * extraRate));
+        return roundMoney(fullDayRate + (extraHours * extraRate));
       }
+      if (matchedPkg) return 0;
     }
   }
 
@@ -410,13 +441,16 @@ export const getVenuePricingMeta = (venue = {}, settings = {}, subtotal = 0) => 
   let platformCGSTRate = numberOr(meta.platformCGSTRate, custom.enabled ? custom.platformCGSTRate : numberOr(settings?.platformCGST, 9));
   let platformSGSTRate = numberOr(meta.platformSGSTRate, custom.enabled ? custom.platformSGSTRate : numberOr(settings?.platformSGST, 9));
   let platformFeeSource = meta.platformFeeSource || (custom.enabled ? 'venue' : 'global');
+  let platformFeeSlab = null;
+  const platformMultiplierRule = !custom.enabled && settings?.venueCustomMultiplierRule?.enabled ? settings.venueCustomMultiplierRule : null;
 
   // Slab matching if venue doesn't have custom override
   if (!custom.enabled && Array.isArray(settings?.venueCostSlabs) && settings.venueCostSlabs.length > 0 && subtotal > 0) {
     const cost = numberOr(subtotal, 0);
-    const matchingSlab = settings.venueCostSlabs.find(slab => {
+    const sortedSlabs = [...settings.venueCostSlabs].sort((a, b) => numberOr(a.minCost, 0) - numberOr(b.minCost, 0));
+    const matchingSlab = sortedSlabs.find(slab => {
       const min = numberOr(slab.minCost, 0);
-      const max = slab.maxCost !== null && slab.maxCost !== undefined && slab.maxCost > 0 ? Number(slab.maxCost) : Infinity;
+      const max = slab.maxCost !== null && slab.maxCost !== undefined && slab.maxCost !== '' && Number(slab.maxCost) > 0 ? Number(slab.maxCost) : Infinity;
       return cost >= min && cost <= max;
     });
 
@@ -426,19 +460,29 @@ export const getVenuePricingMeta = (venue = {}, settings = {}, subtotal = 0) => 
       platformCGSTRate = numberOr(matchingSlab.cgst, 9);
       platformSGSTRate = numberOr(matchingSlab.sgst, 9);
       platformFeeSource = 'slab';
+      platformFeeSlab = matchingSlab.label || null;
     }
   }
 
-  const taxType = venue?.taxSettings?.taxType || 'GST Extra';
-  const isTaxIncluded = taxType === 'GST Included';
-  const isTaxNotApplicable = taxType === 'GST Not Applicable';
-
+  const explicitRawTaxType = venue?.taxSettings?.taxType || venue?.taxSettings?.gstType;
+  const normalizeTaxType = (t) => {
+    const val = String(t || '').trim();
+    if (!val) return '';
+    if (val === 'Not Applicable' || val === 'GST Not Applicable') return 'GST Not Applicable';
+    if (val === 'Included (Inclusive)' || val === 'GST Included') return 'GST Included';
+    if (val === 'Extra (Exclusive)' || val === 'GST Extra') return 'GST Extra';
+    return val;
+  };
+  const normalizedExplicitTaxType = normalizeTaxType(explicitRawTaxType);
   const customGST = normalizeCustomGST(venue?.customGST, settings);
-  const venueHasGST = !isTaxNotApplicable && (
+  const explicitZeroRate = !customGST.enabled && venue?.taxSettings?.gstRate !== undefined && venue?.taxSettings?.gstRate !== null && Number(venue.taxSettings.gstRate) === 0;
+
+  let taxType = normalizedExplicitTaxType || 'GST Extra';
+  const venueHasGST = taxType !== 'GST Not Applicable' && !explicitZeroRate && (
     meta.venueHasGST !== undefined
       ? Boolean(meta.venueHasGST)
       : Boolean(
-          venue?.taxSettings?.taxType ||
+          normalizedExplicitTaxType ||
           venue?.ownerInfo?.hasGST ||
           venue?.ownerInfo?.gstNumber ||
           venue?.taxSettings?.gstin ||
@@ -447,14 +491,26 @@ export const getVenuePricingMeta = (venue = {}, settings = {}, subtotal = 0) => 
         )
   );
 
-  let totalRate = numberOr(venue?.taxSettings?.gstRate, null);
+  if (!venueHasGST) {
+    taxType = 'GST Not Applicable';
+  }
+  const isTaxIncluded = venueHasGST && taxType === 'GST Included';
+  const isTaxNotApplicable = !venueHasGST || taxType === 'GST Not Applicable';
+
+  let totalRate = null;
   let hsnCode = meta.venueHSN || (customGST.enabled ? customGST.hsnCode : (settings?.venueHSN || '9973'));
 
-  if (totalRate === null && customGST.enabled) {
-    totalRate = customGST.cgstRate + customGST.sgstRate;
-  }
-  if (totalRate === null) {
-    totalRate = numberOr(meta.venueCGSTRate, numberOr(settings?.venueCGST, 9)) + numberOr(meta.venueSGSTRate, numberOr(settings?.venueSGST, 9));
+  if (!isTaxNotApplicable) {
+    if (customGST.enabled) {
+      totalRate = customGST.cgstRate + customGST.sgstRate;
+    } else if (venue?.taxSettings?.gstRate !== undefined && venue?.taxSettings?.gstRate !== null && venue?.taxSettings?.gstRate !== '') {
+      totalRate = numberOr(venue.taxSettings.gstRate, null);
+    }
+    if (totalRate === null) {
+      totalRate = numberOr(meta.venueCGSTRate, numberOr(settings?.venueCGST, 9)) + numberOr(meta.venueSGSTRate, numberOr(settings?.venueSGST, 9));
+    }
+  } else {
+    totalRate = 0;
   }
 
   const venueCGSTRate = venueHasGST ? roundMoney(totalRate / 2) : 0;
@@ -474,6 +530,8 @@ export const getVenuePricingMeta = (venue = {}, settings = {}, subtotal = 0) => 
     platformFeeType,
     platformFeeValue,
     platformFeePercentage: platformFeeType === 'percentage' ? platformFeeValue : 0,
+    platformFeeSlab,
+    platformMultiplierRule,
     platformCGSTRate,
     platformSGSTRate
   };
@@ -493,9 +551,24 @@ export const getVenueMultiDayBasePrice = (venue = {}, duration, startDate, endDa
   );
 };
 
-export const calculatePlatformFee = (subtotal, feeType, feeValue) => {
-  if (normalizeFeeType(feeType) === 'fixed') return roundMoney(feeValue);
-  return roundMoney((numberOr(subtotal, 0) * numberOr(feeValue, 0)) / 100);
+export const calculatePlatformFee = (subtotal, feeType, feeValue, multiplierRule = null) => {
+  const cost = numberOr(subtotal, 0);
+  const baseFee = normalizeFeeType(feeType) === 'fixed'
+    ? roundMoney(feeValue)
+    : roundMoney((cost * numberOr(feeValue, 0)) / 100);
+
+  let extraMultiplierFee = 0;
+  if (multiplierRule?.enabled && cost > numberOr(multiplierRule.thresholdAmount, 0) && numberOr(multiplierRule.stepAmount, 0) > 0) {
+    const excess = cost - numberOr(multiplierRule.thresholdAmount, 0);
+    const steps = Math.ceil(excess / numberOr(multiplierRule.stepAmount, 1000));
+    const mult = numberOr(multiplierRule.multiplier, 1);
+    extraMultiplierFee = steps * numberOr(multiplierRule.feePerStep, 0) * mult;
+    if (multiplierRule.maxCap !== null && multiplierRule.maxCap !== undefined && Number(multiplierRule.maxCap) > 0) {
+      extraMultiplierFee = Math.min(extraMultiplierFee, Number(multiplierRule.maxCap));
+    }
+  }
+
+  return roundMoney(baseFee + extraMultiplierFee);
 };
 
 export const formatPlatformFeeLabel = (feeType, feeValue) => {
@@ -612,11 +685,18 @@ export const getVenueStartingPrice = (venue = {}) => {
   if (Number(rentWithAmenities.halfDay?.rate) > 0) candidates.push({ val: Number(rentWithAmenities.halfDay.rate), label: '/half day' });
   if (Number(rentWithAmenities.fullDay?.rate) > 0) candidates.push({ val: Number(rentWithAmenities.fullDay.rate), label: '/full day' });
 
-  // 3b. customPricing model
+  // 3b. customPricing model & sub-spaces/packages
   const customPricing = p?.customPricing || {};
   if (Number(customPricing.hourly?.rate) > 0) candidates.push({ val: Number(customPricing.hourly.rate), label: '/hour' });
   if (Number(customPricing.halfDay?.rate) > 0) candidates.push({ val: Number(customPricing.halfDay.rate), label: '/half day' });
   if (Number(customPricing.fullDay?.rate) > 0) candidates.push({ val: Number(customPricing.fullDay.rate), label: '/full day' });
+  if (Array.isArray(customPricing.packages)) {
+    customPricing.packages.forEach((sp) => {
+      if (Number(sp?.hourlyRate) > 0) candidates.push({ val: Number(sp.hourlyRate), label: '/hour' });
+      if (Number(sp?.halfDayRate) > 0) candidates.push({ val: Number(sp.halfDayRate), label: '/half day' });
+      if (Number(sp?.fullDayRate) > 0) candidates.push({ val: Number(sp.fullDayRate), label: '/full day' });
+    });
+  }
 
   // 4. perPax model
   const perPax = p?.perPax || {};

@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { protect, optionalAuth, authorize } = require('../middleware/auth');
+const { protect, optionalAuth, authorize, checkOwnerPermission, resolveOwnerScope } = require('../middleware/auth');
 const {
   getVenueMediaProfile,
   getVenuePosts,
@@ -39,9 +39,9 @@ router.post('/posts/:postId/save', protect, toggleSavePost);
 router.post('/venue/:venueId/follow', protect, toggleFollowVenue);
 
 // Owner-only endpoints
-router.post('/posts', protect, authorize('owner'), createMediaPost);
-router.get('/owner/analytics', protect, authorize('owner'), getOwnerMediaAnalytics);
-router.get('/owner/followers', protect, authorize('owner'), getFollowersList);
-router.get('/owner/following', protect, authorize('owner'), getFollowingList);
+router.post('/posts', protect, authorize('owner'), checkOwnerPermission('mediaProfile'), resolveOwnerScope, createMediaPost);
+router.get('/owner/analytics', protect, authorize('owner'), checkOwnerPermission('mediaProfile'), resolveOwnerScope, getOwnerMediaAnalytics);
+router.get('/owner/followers', protect, authorize('owner'), checkOwnerPermission('mediaProfile'), resolveOwnerScope, getFollowersList);
+router.get('/owner/following', protect, authorize('owner'), checkOwnerPermission('mediaProfile'), resolveOwnerScope, getFollowingList);
 
 module.exports = router;

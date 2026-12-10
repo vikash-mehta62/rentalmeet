@@ -113,7 +113,15 @@ const subscriptionSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  notificationSent3Days: {
+    type: Boolean,
+    default: false
+  },
   notificationSent1Day: {
+    type: Boolean,
+    default: false
+  },
+  notificationSentExpired: {
     type: Boolean,
     default: false
   }

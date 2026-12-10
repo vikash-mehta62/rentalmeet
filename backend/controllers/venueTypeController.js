@@ -1,6 +1,6 @@
 const VenueType = require('../models/VenueType');
 const memoryCache = require('../utils/cache');
-const { normalizeKeywords, cascadeVenueTypeRename } = require('../utils/venueTypeHelper');
+const { normalizeKeywords, cascadeVenueTypeRename, syncAllVenuesWithMasterVenueTypes } = require('../utils/venueTypeHelper');
 
 // @desc    Get all venue types
 // @route   GET /api/venue-types
@@ -142,16 +142,17 @@ exports.updateVenueType = async (req, res) => {
       { new: true, runValidators: true }
     );
 
-    if (name && previousName && name.trim().toLowerCase() !== previousName.trim().toLowerCase()) {
-      await cascadeVenueTypeRename(venueType, previousName);
-    }
+    const syncedVenues = await cascadeVenueTypeRename(venueType, previousName);
 
     memoryCache.del('public:venue-types');
     memoryCache.delByPrefix('venues:');
     
     res.json({
       success: true,
-      message: 'Venue type updated successfully',
+      message: syncedVenues > 0
+        ? `Venue type updated and synced across ${syncedVenues} venue(s)`
+        : 'Venue type updated successfully',
+      syncedVenues,
       venueType
     });
   } catch (error) {
@@ -202,7 +203,7 @@ exports.seedVenueTypes = async (req, res) => {
       { name: 'Restaurant', code: 'RS', description: 'Restaurant spaces for dining events', icon: '🍽️', order: 7 },
       { name: 'School Auditorium Hall', code: 'SA', description: 'School auditoriums for educational events', icon: '🏫', order: 8 },
       { name: 'Function Hall', code: 'FN', description: 'Multi-purpose function halls', icon: '🎪', order: 9 },
-      { name: 'Collage Auditorium Hall', code: 'CA', description: 'College auditoriums for academic events', icon: '🎓', order: 10 },
+      { name: 'College Auditorium Hall', code: 'CA', description: 'College auditoriums for academic events', icon: '🎓', order: 10 },
       { name: 'Open Lawn', code: 'OL', description: 'Open lawn spaces for outdoor gatherings', icon: '🌳', order: 11 },
       { name: 'Co-Work Space', code: 'CW', description: 'Flexible co-working spaces', icon: '💻', order: 12 },
       { name: 'Banquet Hall', code: 'BH', description: 'Elegant banquet halls for celebrations', icon: '🎉', order: 13 },
@@ -229,6 +230,31 @@ exports.seedVenueTypes = async (req, res) => {
       success: true,
       message: `${createdTypes.length} venue types seeded successfully`,
       venueTypes: createdTypes
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+};
+
+// @desc    Sync all venue documents with current master VenueType names
+// @route   POST /api/venue-types/admin/sync-venues
+exports.syncVenueNames = async (req, res) => {
+  try {
+    const dryRun = String(req.query.dryRun || '').toLowerCase() === 'true';
+    const result = await syncAllVenuesWithMasterVenueTypes({ dryRun });
+    if (!dryRun) {
+      memoryCache.del('public:venue-types');
+      memoryCache.delByPrefix('venues:');
+    }
+    res.json({
+      success: true,
+      message: dryRun
+        ? `Dry run: ${result.updatedCount} of ${result.totalChecked} venues need sync`
+        : `Synced ${result.updatedCount} venue(s) with master venue types`,
+      ...result
     });
   } catch (error) {
     res.status(500).json({

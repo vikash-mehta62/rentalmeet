@@ -79,6 +79,10 @@ const serviceBookingSchema = new mongoose.Schema({
     enum: ['auto', 'manual'],
     default: 'manual'
   },
+  reminder24hSent: {
+    type: Boolean,
+    default: false
+  },
   confirmationDeadline: {
     type: Date
   },

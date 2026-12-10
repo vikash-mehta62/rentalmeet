@@ -11,10 +11,15 @@ import { Building2, Plus } from 'lucide-react';
 export default function RegisterVenue() {
   const router = useRouter();
   const { user, token } = useAuthStore();
+  const [hydrated, setHydrated] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [limitModalOpen, setLimitModalOpen] = useState(false);
   const [subStatus, setSubStatus] = useState(null);
   const [checkingLimit, setCheckingLimit] = useState(true);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
 
   const checkVenueQuota = async (openModalOnPass = false) => {
     setCheckingLimit(true);
@@ -48,20 +53,22 @@ export default function RegisterVenue() {
 
   // Protect route - only logged-in owners can access
   useEffect(() => {
+    if (!hydrated) return;
     if (!token) {
       alert('Please login first to register your venue');
       router.push('/login');
       return;
     }
     
-    if (user?.role !== 'owner') {
-      alert('Only venue owners can register venues');
-      router.push('/');
+    const canAccess = user?.role === 'owner' || (user?.role === 'owner_staff' && Boolean(user?.permissions?.addVenue || user?.permissions?.venues));
+    if (!canAccess) {
+      alert('You do not have permission to register venues');
+      router.push(user?.role === 'owner_staff' ? '/owner/dashboard' : '/');
       return;
     }
 
     checkVenueQuota(true);
-  }, [token, user, router]);
+  }, [hydrated, token, user, router]);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-orange-50">

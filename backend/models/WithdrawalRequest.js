@@ -35,6 +35,7 @@ const withdrawalRequestSchema = new mongoose.Schema(
       accountNumber: { type: String, default: '' },
       ifsc: { type: String, default: '' },
       bankName: { type: String, default: '' },
+      accountType: { type: String, enum: ['Savings', 'Current', ''], default: '' },
       branchName: { type: String, default: '' },
       upiId: { type: String, default: '' }
     },

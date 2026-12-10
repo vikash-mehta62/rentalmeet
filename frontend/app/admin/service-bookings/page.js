@@ -7,6 +7,7 @@ import PermissionGuard from '@/components/admin/PermissionGuard';
 import toast from 'react-hot-toast';
 import { Search, CheckCircle2, Clock, XCircle, Download, ChevronLeft, ChevronRight } from 'lucide-react';
 import ServiceBookingDetailModal from '@/components/service/ServiceBookingDetailModal';
+import StateCityFilter from '@/components/common/StateCityFilter';
 import { matchesDateRange } from '@/lib/csvExport';
 
 const PAY_STYLE = { paid: 'bg-green-100 text-green-700', pending: 'bg-yellow-100 text-yellow-700', failed: 'bg-red-100 text-red-700', refunded: 'bg-purple-100 text-purple-700' };
@@ -15,10 +16,13 @@ const STATUS_STYLE = { enquiry: 'bg-yellow-100 text-yellow-700', pending: 'bg-or
 export default function AdminServiceBookings() {
   const { token } = useAuthStore();
   const [bookings, setBookings] = useState([]);
-  const [stats, setStats] = useState({ total: 0, enquiry: 0, confirmed: 0, cancelled: 0 });
+  const [stats, setStats] = useState({ total: 0, enquiry: 0, pending: 0, confirmed: 0, completed: 0, cancelled: 0 });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
@@ -41,6 +45,9 @@ export default function AdminServiceBookings() {
     try {
       const params = new URLSearchParams({ export: 'true' });
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (categoryFilter !== 'all') params.set('category', categoryFilter);
+      if (stateFilter !== 'all') params.set('state', stateFilter);
+      if (cityFilter !== 'all') params.set('city', cityFilter);
       if (search) params.set('search', search);
       if (startDate) params.set('startDate', startDate);
       if (endDate) params.set('endDate', endDate);
@@ -112,6 +119,9 @@ export default function AdminServiceBookings() {
     setLoading(true);
     try {
       const params = new URLSearchParams({ status: statusFilter, page, limit: LIMIT });
+      if (categoryFilter !== 'all') params.set('category', categoryFilter);
+      if (stateFilter !== 'all') params.set('state', stateFilter);
+      if (cityFilter !== 'all') params.set('city', cityFilter);
       if (search) params.set('search', search);
       if (startDate) params.set('startDate', startDate);
       if (endDate) params.set('endDate', endDate);
@@ -129,7 +139,7 @@ export default function AdminServiceBookings() {
     finally { setLoading(false); }
   };
 
-  useEffect(() => { if (token) { setCurrentPage(1); fetchBookings(1); } }, [token, statusFilter, startDate, endDate]);
+  useEffect(() => { if (token) { setCurrentPage(1); fetchBookings(1); } }, [token, statusFilter, categoryFilter, stateFilter, cityFilter, startDate, endDate]);
 
   const handlePageChange = (page) => {
     setCurrentPage(page);
@@ -166,12 +176,24 @@ export default function AdminServiceBookings() {
   return (
     <AdminLayout title="Service Bookings" subtitle="All vendor service enquiries & bookings">
       <PermissionGuard permission="serviceBookings">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          {[['Total', stats.total, 'bg-white border-gray-100'], ['Enquiries', stats.enquiry, 'bg-yellow-50 border-yellow-200'], ['Confirmed', stats.confirmed, 'bg-green-50 border-green-200'], ['Cancelled', stats.cancelled, 'bg-red-50 border-red-200']].map(([label, value, cls]) => (
-            <div key={label} className={`rounded-xl border shadow-sm p-4 ${cls}`}>
-              <p className="text-xs text-gray-500 mb-1">{label}</p>
-              <p className="text-2xl font-bold text-gray-800">{value}</p>
-            </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 mb-6">
+          {[
+            ['all', 'Total Bookings', stats.total || 0, 'All service bookings', 'bg-white border-gray-200 text-gray-900 ring-gray-300'],
+            ['pending_confirmation', 'Pending for Confirmation', (stats.enquiry || 0) + (stats.pending || 0), `Enquiries: ${stats.enquiry || 0} • Pending: ${stats.pending || 0}`, 'bg-amber-50 border-amber-200 text-amber-700 ring-amber-300'],
+            ['confirmed', 'Confirmed Booking', stats.confirmed || 0, 'Active confirmed', 'bg-emerald-50 border-emerald-200 text-emerald-700 ring-emerald-300'],
+            ['completed', 'Completed Booking', stats.completed || 0, 'Services completed', 'bg-blue-50 border-blue-200 text-blue-700 ring-blue-300'],
+            ['cancelled', 'Cancel Booking', stats.cancelled || 0, 'Cancelled bookings', 'bg-rose-50 border-rose-200 text-rose-700 ring-rose-300']
+          ].map(([filterKey, label, value, sub, cls]) => (
+            <button
+              key={filterKey}
+              type="button"
+              onClick={() => setStatusFilter(filterKey)}
+              className={`text-left rounded-xl border shadow-sm p-4 transition-all hover:shadow-md ${cls} ${statusFilter === filterKey ? 'ring-2' : ''}`}
+            >
+              <p className="text-xs font-semibold text-gray-600 uppercase tracking-wider mb-1">{label}</p>
+              <p className="text-2xl font-bold">{value}</p>
+              <p className="text-[11px] text-gray-500 mt-1">{sub}</p>
+            </button>
           ))}
         </div>
 
@@ -182,14 +204,30 @@ export default function AdminServiceBookings() {
               value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => e.key === 'Enter' && fetchBookings(1)}
               className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500" />
           </div>
+          <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}
+            className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white">
+            <option value="all">All Categories</option>
+            {['Catering', 'Photography', 'Videography', 'Decoration', 'DJ & Sound', 'Makeup & Styling', 'Event Planner', 'Security', 'Valet Parking', 'Anchor & Host', 'Other'].map(c => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+          <StateCityFilter
+            stateValue={stateFilter}
+            cityValue={cityFilter}
+            onStateChange={setStateFilter}
+            onCityChange={setCityFilter}
+            extraStates={bookings.map(b => b.service?.state).filter(Boolean)}
+            extraCities={bookings.map(b => ({ state: b.service?.state, city: b.service?.city })).filter(x => x.city)}
+          />
           <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
             className="px-4 py-2 border border-gray-300 rounded-lg text-sm bg-white">
             <option value="all">All Status</option>
+            <option value="pending_confirmation">Pending for Confirmation</option>
             <option value="enquiry">Enquiry</option>
             <option value="pending">Pending</option>
             <option value="confirmed">Confirmed</option>
-            <option value="cancelled">Cancelled</option>
             <option value="completed">Completed</option>
+            <option value="cancelled">Cancelled</option>
           </select>
           <div className="flex items-center gap-1.5">
             <span className="text-xs text-gray-500">From</span>

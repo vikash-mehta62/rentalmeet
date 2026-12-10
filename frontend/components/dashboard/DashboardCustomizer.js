@@ -23,10 +23,14 @@ export function useDashboardPreferences(panelKey, defaultSections = []) {
   const normalizePrefs = useCallback(
     (raw) => {
       const rawOrder = Array.isArray(raw?.order) ? raw.order : [];
-      const mergedOrder = [
-        ...rawOrder.filter((id) => defaultOrder.includes(id)),
-        ...defaultOrder.filter((id) => !rawOrder.includes(id))
-      ];
+      const mergedOrder = rawOrder.filter((id) => defaultOrder.includes(id));
+      defaultOrder.forEach((id, idx) => {
+        if (mergedOrder.includes(id)) return;
+        const prevId = idx > 0 ? defaultOrder[idx - 1] : null;
+        const prevPos = prevId ? mergedOrder.indexOf(prevId) : -1;
+        if (prevPos !== -1) mergedOrder.splice(prevPos + 1, 0, id);
+        else mergedOrder.splice(idx, 0, id);
+      });
       const hidden = Array.isArray(raw?.hidden)
         ? raw.hidden.filter((id) => defaultOrder.includes(id))
         : [];

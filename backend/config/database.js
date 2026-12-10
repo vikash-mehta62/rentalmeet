@@ -9,6 +9,10 @@ const connectDB = async () => {
       throw new Error('MONGODB_URI is not set');
     }
 
+    if (process.env.NODE_ENV === 'test') {
+      require('../testing/testDatabaseGuard').assertTestDatabaseUri(mongoUri);
+    }
+
     configureMongoDns(mongoUri);
     await mongoose.connect(mongoUri, {
       maxPoolSize: 25,

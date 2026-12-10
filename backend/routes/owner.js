@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, checkOwnerPermission, resolveOwnerScope } = require('../middleware/auth');
 const Venue = require('../models/Venue');
 const Booking = require('../models/Booking');
 const { normalizeRefundAttempt } = require('../utils/refundHelper');
@@ -9,6 +9,7 @@ const { logAudit, logStatusChange, extractClientIp } = require('../utils/auditLo
 const memoryCache = require('../utils/cache');
 const { resolveVenueTypes } = require('../utils/venueTypeHelper');
 const { getActiveOwnerSubscription } = require('../controllers/subscriptionController');
+const { sendWithdrawalStatusEmail } = require('../utils/emailService');
 
 const normalizeFoodType = (value) => {
   const key = String(value || '').toLowerCase().replace(/[\s_-]+/g, '');
@@ -27,9 +28,228 @@ const {
   getOwnerDownloads
 } = require('../controllers/couponController');
 
-// All routes require authentication and owner role
+// All routes require authentication and owner (or owner_staff) role
 router.use(protect);
 router.use(authorize('owner'));
+
+// ── OWNER STAFF MANAGEMENT (Strictly primary Owner only, before resolveOwnerScope) ──
+const ensurePrimaryOwner = (req, res, next) => {
+  if (req.isOwnerStaff || req.user.role !== 'owner') {
+    return res.status(403).json({
+      success: false,
+      message: 'Only the primary Venue Owner can manage staff accounts and access rights'
+    });
+  }
+  return next();
+};
+
+const OWNER_STAFF_ALLOWED_KEYS = [
+  'dashboard', 'venues', 'addVenue', 'mediaProfile', 'subscription',
+  'bookings', 'offlineBookings', 'customers', 'notifications',
+  'enquiries', 'payments', 'quotations', 'coupons', 'profile'
+];
+
+const pickOwnerStaffPermissions = (raw = {}) => {
+  const clean = {};
+  OWNER_STAFF_ALLOWED_KEYS.forEach((k) => {
+    clean[k] = Boolean(raw?.[k]);
+  });
+  return clean;
+};
+
+// GET /api/owner/staff
+router.get('/staff', ensurePrimaryOwner, async (req, res) => {
+  try {
+    const User = require('../models/User');
+    const staff = await User.find({
+      role: 'owner_staff',
+      staffOwner: req.user._id,
+      isDeleted: { $ne: true }
+    })
+      .select('-password -resetPasswordToken -resetPasswordExpire')
+      .sort('-createdAt')
+      .lean();
+    res.json({ success: true, count: staff.length, data: staff });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// POST /api/owner/staff
+router.post('/staff', ensurePrimaryOwner, async (req, res) => {
+  try {
+    const User = require('../models/User');
+    const { generateUserId } = require('../controllers/authController');
+    const { name, email, phone, password, staffDesignation = '', permissions = {} } = req.body;
+
+    if (!String(name || '').trim() || !String(email || '').trim() || !String(phone || '').trim() || !String(password || '').trim()) {
+      return res.status(400).json({ success: false, message: 'Name, email, phone, and password are required' });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    }
+
+    const normalizedEmail = String(email).toLowerCase().trim();
+    const cleanPhone = String(phone).trim();
+    const existing = await User.findOne({
+      $or: [{ email: normalizedEmail }, { phone: cleanPhone }],
+      isDeleted: { $ne: true }
+    });
+    if (existing) {
+      return res.status(400).json({ success: false, message: 'A user with this email or phone already exists' });
+    }
+
+    const userId = await generateUserId('owner_staff');
+    const staffUser = await User.create({
+      userId,
+      name: String(name).trim(),
+      email: normalizedEmail,
+      phone: cleanPhone,
+      password,
+      role: 'owner_staff',
+      staffOwner: req.user._id,
+      staffDesignation: String(staffDesignation || '').trim(),
+      permissions: pickOwnerStaffPermissions(permissions),
+      isActive: true
+    });
+
+    const staffData = staffUser.toObject();
+    delete staffData.password;
+    res.status(201).json({ success: true, data: staffData, message: 'Staff member created successfully' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// PUT /api/owner/staff/:id
+router.put('/staff/:id', ensurePrimaryOwner, async (req, res) => {
+  try {
+    const User = require('../models/User');
+    const staffUser = await User.findOne({
+      _id: req.params.id,
+      role: 'owner_staff',
+      staffOwner: req.user._id,
+      isDeleted: { $ne: true }
+    }).select('+password');
+
+    if (!staffUser) {
+      return res.status(404).json({ success: false, message: 'Staff member not found' });
+    }
+
+    const { name, email, phone, password, staffDesignation, permissions } = req.body;
+    if (email && email.toLowerCase().trim() !== staffUser.email) {
+      const dup = await User.findOne({
+        email: email.toLowerCase().trim(),
+        _id: { $ne: staffUser._id },
+        isDeleted: { $ne: true }
+      });
+      if (dup) return res.status(400).json({ success: false, message: 'Email already in use' });
+      staffUser.email = email.toLowerCase().trim();
+    }
+    if (phone && phone.trim() !== staffUser.phone) {
+      const dupPhone = await User.findOne({
+        phone: phone.trim(),
+        _id: { $ne: staffUser._id },
+        isDeleted: { $ne: true }
+      });
+      if (dupPhone) return res.status(400).json({ success: false, message: 'Phone already in use' });
+      staffUser.phone = phone.trim();
+    }
+
+    if (name !== undefined) staffUser.name = String(name).trim();
+    if (staffDesignation !== undefined) staffUser.staffDesignation = String(staffDesignation).trim();
+    if (permissions !== undefined) staffUser.permissions = pickOwnerStaffPermissions(permissions);
+    if (password && String(password).trim()) {
+      if (String(password).length < 6) {
+        return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+      }
+      staffUser.password = password;
+    }
+
+    await staffUser.save();
+    const out = staffUser.toObject();
+    delete out.password;
+    res.json({ success: true, data: out, message: 'Staff member updated successfully' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// PATCH /api/owner/staff/:id/toggle-status
+router.patch('/staff/:id/toggle-status', ensurePrimaryOwner, async (req, res) => {
+  try {
+    const User = require('../models/User');
+    const staffUser = await User.findOne({
+      _id: req.params.id,
+      role: 'owner_staff',
+      staffOwner: req.user._id,
+      isDeleted: { $ne: true }
+    });
+    if (!staffUser) {
+      return res.status(404).json({ success: false, message: 'Staff member not found' });
+    }
+    staffUser.isActive = !staffUser.isActive;
+    await staffUser.save();
+    const out = staffUser.toObject();
+    delete out.password;
+    res.json({
+      success: true,
+      data: out,
+      message: `Staff member ${staffUser.isActive ? 'activated' : 'deactivated'} successfully`
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// DELETE /api/owner/staff/:id
+router.delete('/staff/:id', ensurePrimaryOwner, async (req, res) => {
+  try {
+    const User = require('../models/User');
+    const deleted = await User.findOneAndDelete({
+      _id: req.params.id,
+      role: 'owner_staff',
+      staffOwner: req.user._id
+    });
+    if (!deleted) {
+      return res.status(404).json({ success: false, message: 'Staff member not found' });
+    }
+    res.json({ success: true, message: 'Staff member removed successfully' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Permission enforcement map for Owner Staff accessing /api/owner/* endpoints
+const OWNER_ROUTE_PERMS = [
+  [/^\/dashboard/, 'dashboard'],
+  [/^\/venues/, 'venues'],
+  [/^\/bookings/, 'bookings'],
+  [/^\/cancellations/, 'bookings'],
+  [/^\/payments/, 'payments'],
+  [/^\/wallet/, 'payments'],
+  [/^\/customers/, 'customers'],
+  [/^\/enquiries/, 'enquiries'],
+  [/^\/coupons/, 'coupons'],
+  [/^\/coupon-downloads/, 'coupons'],
+  [/^\/quotation-downloads/, 'quotations'],
+  [/^\/push-notifications/, 'notifications'],
+];
+
+router.use((req, res, next) => {
+  if (!req.isOwnerStaff) return next();
+  if (req.method === 'GET' && /^\/venues\/?$/.test(req.path)) {
+    return checkOwnerPermission([
+      'venues', 'addVenue', 'bookings', 'offlineBookings',
+      'coupons', 'mediaProfile', 'notifications', 'quotations', 'payments', 'dashboard'
+    ])(req, res, next);
+  }
+  const matched = OWNER_ROUTE_PERMS.find(([rx]) => rx.test(req.path));
+  if (!matched) return next();
+  return checkOwnerPermission(matched[1])(req, res, next);
+});
+
+router.use(resolveOwnerScope);
 
 // @route   GET /api/owner/dashboard
 // @desc    Get owner dashboard stats + CRM analytics
@@ -40,9 +260,10 @@ router.get('/dashboard', async (req, res) => {
     const venues = await Venue.find({ owner: req.user._id }).sort('-createdAt');
     const venueIds = venues.map(v => v._id);
 
-    const [allOnlineBookings, allOfflineBookings, recentBookings] = await Promise.all([
+    const PlatformSettings = require('../models/PlatformSettings');
+    const [allOnlineBookings, allOfflineBookings, recentBookings, platformSettings] = await Promise.all([
       Booking.find({ venue: { $in: venueIds } })
-        .select('venue customer customerDetails bookingNumber status amount ownerEarnings totalAmount pricing paymentStatus bookingDate endDate createdAt')
+        .select('venue customer customerDetails bookingNumber status amount ownerEarnings totalAmount pricing priceBreakdown paymentStatus bookingDate endDate createdAt')
         .lean(),
       OfflineBooking.find({ venue: { $in: venueIds } })
         .select('venue bookingNumber customerName customerEmail customerPhone bookingStatus paymentStatus totalAmount paidAmount eventDate createdAt')
@@ -51,7 +272,8 @@ router.get('/dashboard', async (req, res) => {
         .populate('venue', 'businessName location sku images')
         .populate('customer', 'name email phone')
         .sort('-createdAt')
-        .limit(10)
+        .limit(10),
+      PlatformSettings.getSettings()
     ]);
 
     const onlineStats = {
@@ -190,7 +412,8 @@ router.get('/dashboard', async (req, res) => {
       success: true,
       stats,
       recentVenues: venues.slice(0, 5),
-      recentBookings
+      recentBookings,
+      venueOwnerCostSlabs: platformSettings?.venueOwnerCostSlabs || []
     });
   } catch (error) {
     console.error('Dashboard error:', error);
@@ -209,8 +432,10 @@ router.get('/venues', async (req, res) => {
     const venues = await Venue.find({ owner: req.user._id })
       .sort({ createdAt: -1 });
 
+    const { safeDecryptBankDetails } = require('../utils/encryption');
     const venuesWithScore = venues.map(v => {
       const vObj = v.toObject ? v.toObject() : { ...v };
+      if (vObj.bankDetails) vObj.bankDetails = safeDecryptBankDetails(vObj.bankDetails);
       const comp = Venue.calculateProfileCompletion ? Venue.calculateProfileCompletion(vObj) : null;
       if (comp) {
         vObj.profileCompletion = comp.profileCompletion;
@@ -250,7 +475,9 @@ router.get('/venues/:id', async (req, res) => {
       });
     }
 
+    const { safeDecryptBankDetails } = require('../utils/encryption');
     const venueObj = venue.toObject ? venue.toObject() : { ...venue };
+    if (venueObj.bankDetails) venueObj.bankDetails = safeDecryptBankDetails(venueObj.bankDetails);
     const comp = Venue.calculateProfileCompletion ? Venue.calculateProfileCompletion(venueObj) : null;
     if (comp) {
       venueObj.profileCompletion = comp.profileCompletion;
@@ -321,6 +548,11 @@ router.put('/venues/:id', async (req, res) => {
       }
     }
 
+    if (req.body.pricing && typeof req.body.pricing === 'object') {
+      const { syncPricingLegacyRates } = require('../utils/venueSyncHelper');
+      req.body.pricing = syncPricingLegacyRates(req.body.pricing, { overwriteExisting: true });
+    }
+
     // Apply fields to mongoose document
     venue.set(req.body);
 
@@ -388,10 +620,14 @@ router.put('/venues/:id', async (req, res) => {
     await venue.save();
     memoryCache.delByPrefix('venues:');
 
+    const { safeDecryptBankDetails } = require('../utils/encryption');
+    const venueObj = venue.toObject ? venue.toObject() : { ...venue };
+    if (venueObj.bankDetails) venueObj.bankDetails = safeDecryptBankDetails(venueObj.bankDetails);
+
     res.json({
       success: true,
       message: shouldResubmit ? 'Venue re-submitted for Admin Review successfully' : 'Venue updated successfully',
-      venue
+      venue: venueObj
     });
   } catch (error) {
     console.error('Update venue error:', error);
@@ -499,7 +735,7 @@ router.get('/quotation-downloads', async (req, res) => {
     }
 
     const records = await QuotationDownload.find(filter)
-      .populate('venue', 'businessName sku location')
+      .populate('venue', 'businessName sku location venueType')
       .populate('customer', 'name email phone')
       .sort('-downloadedAt');
 
@@ -751,15 +987,13 @@ router.get('/payments', async (req, res) => {
     const venueIds = venues.map(v => v._id);
 
     const { status, venueId, startDate, endDate, page = 1, limit = 20 } = req.query;
-    const filter = { 
-      venue: { $in: venueIds },
-      status: 'completed',
-      'paymentDetails.razorpay_payment_id': { $exists: true, $ne: null, $ne: '' }
+    const filter = {
+      venue: { $in: venueIds }
     };
-    if (status && status !== 'all') {
+    if (status === 'cancelled') {
+      filter.status = 'cancelled';
+    } else if (status && status !== 'all') {
       filter.paymentStatus = status;
-    } else {
-      filter.paymentStatus = 'paid';
     }
     if (venueId) filter.venue = venueId;
     if (startDate || endDate) {
@@ -784,14 +1018,26 @@ router.get('/payments', async (req, res) => {
       Booking.countDocuments(filter)
     ]);
 
-    // Aggregate stats
-    const allBookings = await Booking.find({ venue: { $in: venueIds } }).select('paymentStatus amount paymentLedger');
+    // Aggregate stats across all bookings for owner's venues (complete breakup matching total)
+    const statsQuery = { venue: venueId || { $in: venueIds } };
+    const allBookings = await Booking.find(statsQuery).select('status paymentStatus amount paymentLedger refundDetails');
+    const paidList = allBookings.filter(b => b.paymentStatus === 'paid');
+    const pendingList = allBookings.filter(b => b.paymentStatus === 'pending');
+    const refundedList = allBookings.filter(b => b.paymentStatus === 'refunded');
+    const failedList = allBookings.filter(b => b.paymentStatus === 'failed');
+    const cancelledList = allBookings.filter(b => b.status === 'cancelled');
+    const otherList = allBookings.filter(b => !['paid', 'pending', 'refunded', 'failed'].includes(b.paymentStatus));
     const stats = {
-      totalRevenue: allBookings.filter(b => b.paymentStatus === 'paid').reduce((s, b) => s + (b.paymentLedger?.totalPaid || b.amount || 0), 0),
-      totalRefunded: allBookings.filter(b => b.paymentStatus === 'refunded').reduce((s, b) => s + (b.paymentLedger?.totalPaid || b.amount || 0), 0),
-      paid: allBookings.filter(b => b.paymentStatus === 'paid').length,
-      pending: allBookings.filter(b => b.paymentStatus === 'pending').length,
-      refunded: allBookings.filter(b => b.paymentStatus === 'refunded').length,
+      total: allBookings.length,
+      totalRevenue: paidList.reduce((s, b) => s + (b.paymentLedger?.totalPaid || b.amount || 0), 0),
+      totalRefunded: refundedList.reduce((s, b) => s + (b.refundDetails?.refundAmount || b.paymentLedger?.totalPaid || b.amount || 0), 0),
+      pendingAmount: pendingList.reduce((s, b) => s + (b.amount || 0), 0),
+      paid: paidList.length,
+      pending: pendingList.length,
+      refunded: refundedList.length,
+      failed: failedList.length,
+      other: otherList.length,
+      cancelled: cancelledList.length,
     };
 
     res.json({ success: true, bookings, total, totalPages: Math.ceil(total / parseInt(limit)), stats, venues });
@@ -801,11 +1047,12 @@ router.get('/payments', async (req, res) => {
 // ─── Owner: Wallet Summary & Withdrawal Requests ─────────────────────────────
 async function computeOwnerWallet(ownerId) {
   const WithdrawalRequest = require('../models/WithdrawalRequest');
+  const PlatformSettings = require('../models/PlatformSettings');
   const { calculateVenueOwnerPayout } = require('../utils/venuePricing');
   const venues = await Venue.find({ owner: ownerId }).select('_id businessName bankDetails').lean();
   const venueIds = venues.map(v => v._id);
 
-  const [paidBookings, withdrawals] = await Promise.all([
+  const [paidBookings, withdrawals, platformSettings] = await Promise.all([
     Booking.find({
       venue: { $in: venueIds },
       paymentStatus: 'paid',
@@ -815,16 +1062,19 @@ async function computeOwnerWallet(ownerId) {
       .lean(),
     WithdrawalRequest.find({ user: ownerId })
       .sort({ createdAt: -1 })
-      .lean()
+      .lean(),
+    PlatformSettings.getSettings()
   ]);
 
   let pendingBalance = 0;
   let completedBalance = 0;
   let pendingCount = 0;
   let completedCount = 0;
+  let totalOwnerFeeDeducted = 0;
 
   for (const b of paidBookings) {
     const netEarning = Number(b.ownerEarnings || calculateVenueOwnerPayout(b) || 0);
+    totalOwnerFeeDeducted += Number(b.priceBreakdown?.ownerPlatformFeeTotal || 0);
     if (b.status === 'completed') {
       completedBalance += netEarning;
       completedCount += 1;
@@ -856,9 +1106,11 @@ async function computeOwnerWallet(ownerId) {
       withdrawableBalance,
       reservedAmount,
       totalWithdrawn,
+      totalOwnerFeeDeducted: Math.round(totalOwnerFeeDeducted),
       pendingCount,
       completedCount
     },
+    venueOwnerCostSlabs: platformSettings?.venueOwnerCostSlabs || [],
     withdrawals,
     bankDetails: primaryBank
   };
@@ -890,11 +1142,19 @@ router.post('/wallet/withdraw', async (req, res) => {
       });
     }
 
+    const rawAccountType = String(req.body.accountType || bankDetails?.accountType || '').trim();
+    const normalizedAccountType = /^current$/i.test(rawAccountType)
+      ? 'Current'
+      : /^sav/i.test(rawAccountType)
+        ? 'Savings'
+        : '';
+
     const bankSnapshot = {
       accountHolderName: req.body.accountHolderName || bankDetails?.accountHolderName || req.user.name || '',
       accountNumber: req.body.accountNumber || bankDetails?.accountNumber || '',
-      ifsc: (req.body.ifsc || bankDetails?.ifsc || '').toUpperCase(),
+      ifsc: (req.body.ifsc || bankDetails?.ifsc || bankDetails?.ifscCode || '').toUpperCase(),
       bankName: req.body.bankName || bankDetails?.bankName || '',
+      accountType: normalizedAccountType,
       branchName: req.body.branchName || bankDetails?.branchName || '',
       upiId: req.body.upiId || bankDetails?.upiId || ''
     };
@@ -913,6 +1173,14 @@ router.post('/wallet/withdraw', async (req, res) => {
       status: 'pending',
       bankSnapshot
     });
+
+    sendWithdrawalStatusEmail({
+      userEmail: req.user.email,
+      userName: req.user.name,
+      role: 'owner',
+      withdrawal: request,
+      eventType: 'requested'
+    }).catch(() => {});
 
     const refreshed = await computeOwnerWallet(req.user._id);
     res.status(201).json({
@@ -949,7 +1217,7 @@ router.get('/enquiries', async (req, res) => {
     const venueIds = venues.map(v => v._id);
 
     const enquiries = await VenueEnquiry.find({ venue: { $in: venueIds } })
-      .populate('venue', 'businessName location sku')
+      .populate('venue', 'businessName location sku venueType')
       .populate('customer', 'name email phone')
       .sort('-createdAt');
 
@@ -1164,6 +1432,13 @@ router.post('/push-notifications', async (req, res) => {
     const validCustomerIds = bookings.filter(Boolean);
 
     const Notification = require('../models/Notification');
+    const Device = require('../models/Device');
+    const firebase = require('../config/firebase');
+    const pushService = require('../utils/pushNotificationService');
+
+    const selectedVenueObj = venueId
+      ? venues.find((v) => String(v._id) === String(venueId))
+      : null;
 
     // Create notifications for all target customers
     if (validCustomerIds.length > 0) {
@@ -1183,7 +1458,28 @@ router.post('/push-notifications', async (req, res) => {
       await Notification.insertMany(notifsToInsert, { ordered: false }).catch(() => {});
     }
 
-    // Save owner record in Notification with role 'owner' so owner can view history
+    // Attempt real FCM push to customers' registered devices if tokens exist
+    let pushResult = { success: false, successCount: 0, failureCount: 0, reason: 'No target customers or tokens' };
+    if (validCustomerIds.length > 0) {
+      const devices = await Device.find({ userId: { $in: validCustomerIds } });
+      const tokens = devices.map(d => d.fcmToken).filter(Boolean);
+      if (tokens.length > 0) {
+        pushResult = await firebase.sendToTokens(tokens, {
+          title: title.trim(),
+          body: body.trim(),
+          imageUrl: imageUrl || '',
+          data: {
+            link: actionLink || '/venues',
+            ownerId: String(req.user._id),
+            venueId: venueId ? String(venueId) : ''
+          }
+        }).catch((e) => ({ success: false, successCount: 0, failureCount: 0, error: e.message }));
+      } else {
+        pushResult = { success: false, successCount: 0, failureCount: 0, reason: 'No tokens found' };
+      }
+    }
+
+    // Save owner record in Notification with role 'owner_sent_history' so owner can view history
     const historyDoc = await Notification.create({
       title: title.trim(),
       body: body.trim(),
@@ -1194,8 +1490,37 @@ router.post('/push-notifications', async (req, res) => {
       data: {
         targetAudience,
         deliveredCount: validCustomerIds.length,
+        successCount: pushResult.successCount || 0,
+        failureCount: pushResult.failureCount || 0,
         venueId: venueId || null,
+        venueName: selectedVenueObj?.businessName || '',
         actionLink: actionLink || ''
+      }
+    });
+
+    await pushService.recordPushLog({
+      title: title.trim(),
+      body: body.trim(),
+      imageUrl: imageUrl || '',
+      link: actionLink || '/venues',
+      sender: req.user._id,
+      senderName: req.user.name || req.user.email || 'Venue Owner',
+      senderEmail: req.user.email || '',
+      senderRole: 'owner',
+      source: 'owner_broadcast',
+      targetType: targetAudience,
+      targetValue: selectedVenueObj?.businessName || targetAudience,
+      targetRole: 'customer',
+      venue: venueId || null,
+      venueName: selectedVenueObj?.businessName || '',
+      recipientCount: validCustomerIds.length,
+      pushResult,
+      hasInApp: validCustomerIds.length > 0,
+      legacyNotificationId: historyDoc._id,
+      data: {
+        targetAudience,
+        deliveredCount: validCustomerIds.length,
+        venueId: venueId || null
       }
     });
 

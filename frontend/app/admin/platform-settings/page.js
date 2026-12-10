@@ -18,6 +18,15 @@ const DEFAULT_VENUE_COST_SLABS = [
   { label: 'Above ₹1,00,000', minCost: 100001, maxCost: null, feeType: 'percentage', feeValue: 5, cgst: 9, sgst: 9 }
 ];
 
+const DEFAULT_VENUE_OWNER_COST_SLABS = [
+  { label: 'Up to ₹10,000', minCost: 0, maxCost: 10000, feeType: 'percentage', feeValue: 0, cgst: 9, sgst: 9 },
+  { label: '₹10,001 – ₹20,000', minCost: 10001, maxCost: 20000, feeType: 'percentage', feeValue: 0, cgst: 9, sgst: 9 },
+  { label: '₹20,001 – ₹30,000', minCost: 20001, maxCost: 30000, feeType: 'percentage', feeValue: 0, cgst: 9, sgst: 9 },
+  { label: '₹30,001 – ₹50,000', minCost: 30001, maxCost: 50000, feeType: 'percentage', feeValue: 0, cgst: 9, sgst: 9 },
+  { label: '₹50,001 – ₹1,00,000', minCost: 50001, maxCost: 100000, feeType: 'percentage', feeValue: 0, cgst: 9, sgst: 9 },
+  { label: 'Above ₹1,00,000', minCost: 100001, maxCost: null, feeType: 'percentage', feeValue: 0, cgst: 9, sgst: 9 }
+];
+
 const DEFAULT_VENUE = {
   venueCGST: 9,
   venueSGST: 9,
@@ -45,7 +54,10 @@ export default function PlatformSettings() {
   const [tab, setTab] = useState('venues'); // 'venues' | 'services'
   const [settings, setSettings] = useState({ ...DEFAULT_VENUE, ...DEFAULT_SVC });
   const [venue, setVenue] = useState(DEFAULT_VENUE);
+  const [venueCostSlabsEnabled, setVenueCostSlabsEnabled] = useState(true);
+  const [venueOwnerCostSlabsEnabled, setVenueOwnerCostSlabsEnabled] = useState(true);
   const [venueCostSlabs, setVenueCostSlabs] = useState(DEFAULT_VENUE_COST_SLABS);
+  const [venueOwnerCostSlabs, setVenueOwnerCostSlabs] = useState(DEFAULT_VENUE_OWNER_COST_SLABS);
   const [multiplierRule, setMultiplierRule] = useState({
     enabled: false,
     thresholdAmount: 100000,
@@ -86,10 +98,17 @@ export default function PlatformSettings() {
           platformCGST: data.settings.platformCGST ?? 9,
           platformSGST: data.settings.platformSGST ?? 9,
         });
+        setVenueCostSlabsEnabled(data.settings.venueCostSlabsEnabled !== false);
+        setVenueOwnerCostSlabsEnabled(data.settings.venueOwnerCostSlabsEnabled !== false);
         if (Array.isArray(data.settings.venueCostSlabs) && data.settings.venueCostSlabs.length > 0) {
-          setVenueCostSlabs(data.settings.venueCostSlabs);
+          setVenueCostSlabs(data.settings.venueCostSlabs.map(s => ({ ...s, isActive: s.isActive !== false })));
         } else {
-          setVenueCostSlabs(DEFAULT_VENUE_COST_SLABS);
+          setVenueCostSlabs(DEFAULT_VENUE_COST_SLABS.map(s => ({ ...s, isActive: true })));
+        }
+        if (Array.isArray(data.settings.venueOwnerCostSlabs) && data.settings.venueOwnerCostSlabs.length > 0) {
+          setVenueOwnerCostSlabs(data.settings.venueOwnerCostSlabs.map(s => ({ ...s, isActive: s.isActive !== false })));
+        } else {
+          setVenueOwnerCostSlabs(DEFAULT_VENUE_OWNER_COST_SLABS.map(s => ({ ...s, isActive: true })));
         }
         if (data.settings.venueCustomMultiplierRule) {
           setMultiplierRule({
@@ -118,16 +137,16 @@ export default function PlatformSettings() {
     }
   };
 
-  const updateSlab = (index, field, value) => {
-    setVenueCostSlabs(prev => {
+  const updateSlabIn = (setter) => (index, field, value) => {
+    setter(prev => {
       const updated = [...prev];
       updated[index] = { ...updated[index], [field]: value };
       return updated;
     });
   };
 
-  const addCustomSlab = () => {
-    setVenueCostSlabs(prev => {
+  const addSlabIn = (setter, defaultFee = 5) => () => {
+    setter(prev => {
       const last = prev[prev.length - 1];
       const nextMin = last && last.maxCost ? Number(last.maxCost) + 1 : 1000;
       return [
@@ -137,21 +156,37 @@ export default function PlatformSettings() {
           minCost: nextMin,
           maxCost: nextMin + 100000,
           feeType: 'percentage',
-          feeValue: 5,
+          feeValue: defaultFee,
           cgst: 9,
-          sgst: 9
+          sgst: 9,
+          isActive: true
         }
       ];
     });
   };
 
-  const removeSlab = (index) => {
-    if (venueCostSlabs.length <= 1) {
+  const removeSlabIn = (list, setter) => (index) => {
+    if (list.length <= 1) {
       toast.error('At least one slab is required');
       return;
     }
-    setVenueCostSlabs(prev => prev.filter((_, i) => i !== index));
+    setter(prev => prev.filter((_, i) => i !== index));
   };
+
+  const updateSlab = updateSlabIn(setVenueCostSlabs);
+  const addCustomSlab = addSlabIn(setVenueCostSlabs, 5);
+  const removeSlab = removeSlabIn(venueCostSlabs, setVenueCostSlabs);
+
+  const updateOwnerSlab = updateSlabIn(setVenueOwnerCostSlabs);
+  const addCustomOwnerSlab = addSlabIn(setVenueOwnerCostSlabs, 0);
+  const removeOwnerSlab = removeSlabIn(venueOwnerCostSlabs, setVenueOwnerCostSlabs);
+
+  const normalizeSlabsPayload = (slabs) => slabs.map(s => ({
+    ...s,
+    minCost: Number(s.minCost) || 0,
+    maxCost: s.maxCost !== null && s.maxCost !== undefined && s.maxCost !== '' && Number(s.maxCost) > 0 ? Number(s.maxCost) : null,
+    isActive: s.isActive !== false
+  }));
 
   const handleSave = async () => {
     setSaving(true);
@@ -159,12 +194,11 @@ export default function PlatformSettings() {
       const formData = new FormData();
       // Venue fields
       Object.entries(venue).forEach(([k, v]) => formData.append(k, v));
-      // Venue cost slabs array & custom multiplier rule
-      formData.append('venueCostSlabs', JSON.stringify(venueCostSlabs.map(s => ({
-        ...s,
-        minCost: Number(s.minCost) || 0,
-        maxCost: s.maxCost !== null && s.maxCost !== undefined && s.maxCost !== '' && Number(s.maxCost) > 0 ? Number(s.maxCost) : null
-      }))));
+      // Venue cost slabs (Customer + Venue Owner Deduction) & custom multiplier rule
+      formData.append('venueCostSlabsEnabled', venueCostSlabsEnabled ? 'true' : 'false');
+      formData.append('venueOwnerCostSlabsEnabled', venueOwnerCostSlabsEnabled ? 'true' : 'false');
+      formData.append('venueCostSlabs', JSON.stringify(normalizeSlabsPayload(venueCostSlabs)));
+      formData.append('venueOwnerCostSlabs', JSON.stringify(normalizeSlabsPayload(venueOwnerCostSlabs)));
       formData.append('venueCustomMultiplierRule', JSON.stringify({
         enabled: Boolean(multiplierRule.enabled),
         thresholdAmount: Number(multiplierRule.thresholdAmount) || 100000,
@@ -230,18 +264,22 @@ export default function PlatformSettings() {
     const cgst = amt * (venue.venueCGST || 0) / 100;
     const sgst = amt * (venue.venueSGST || 0) / 100;
 
-    // Find matching slab (sorted by minCost)
-    const sortedSlabs = [...venueCostSlabs].sort((a, b) => Number(a.minCost || 0) - Number(b.minCost || 0));
-    const matchingSlab = sortedSlabs.find(slab => {
-      const min = Number(slab.minCost || 0);
-      const max = slab.maxCost !== null && slab.maxCost !== undefined && slab.maxCost !== '' && Number(slab.maxCost) > 0 ? Number(slab.maxCost) : Infinity;
-      return amt >= min && amt <= max;
-    }) || {
+    // Find matching slab (sorted by minCost, only when slabs system is active and slab is active)
+    const sortedSlabs = [...venueCostSlabs]
+      .filter(s => s && s.isActive !== false)
+      .sort((a, b) => Number(a.minCost || 0) - Number(b.minCost || 0));
+    const matchingSlab = (venueCostSlabsEnabled
+      ? sortedSlabs.find(slab => {
+          const min = Number(slab.minCost || 0);
+          const max = slab.maxCost !== null && slab.maxCost !== undefined && slab.maxCost !== '' && Number(slab.maxCost) > 0 ? Number(slab.maxCost) : Infinity;
+          return amt >= min && amt <= max;
+        })
+      : null) || {
       feeType: venue.platformFeeType,
       feeValue: venue.platformFeeValue,
       cgst: venue.platformCGST,
       sgst: venue.platformSGST,
-      label: 'Default Global'
+      label: venueCostSlabsEnabled ? 'Default Global' : 'Cost Slabs Inactive (Global Fallback)'
     };
 
     const basePFee = matchingSlab.feeType === 'fixed'
@@ -260,6 +298,26 @@ export default function PlatformSettings() {
     const pCgst = pFee * (matchingSlab.cgst || 0) / 100;
     const pSgst = pFee * (matchingSlab.sgst || 0) / 100;
 
+    // Venue Owner Wallet Deduction Slab match (only when owner slabs system & slab are active)
+    const sortedOwnerSlabs = [...venueOwnerCostSlabs]
+      .filter(s => s && s.isActive !== false)
+      .sort((a, b) => Number(a.minCost || 0) - Number(b.minCost || 0));
+    const matchingOwnerSlab = (venueOwnerCostSlabsEnabled
+      ? sortedOwnerSlabs.find(slab => {
+          const min = Number(slab.minCost || 0);
+          const max = slab.maxCost !== null && slab.maxCost !== undefined && slab.maxCost !== '' && Number(slab.maxCost) > 0 ? Number(slab.maxCost) : Infinity;
+          return amt >= min && amt <= max;
+        })
+      : null) || { label: venueOwnerCostSlabsEnabled ? 'None' : 'Inactive', feeType: 'percentage', feeValue: 0, cgst: 9, sgst: 9 };
+
+    const ownerFee = matchingOwnerSlab.feeType === 'fixed'
+      ? Number(matchingOwnerSlab.feeValue || 0)
+      : amt * Number(matchingOwnerSlab.feeValue || 0) / 100;
+    const ownerCgst = ownerFee > 0 ? ownerFee * Number(matchingOwnerSlab.cgst || 0) / 100 : 0;
+    const ownerSgst = ownerFee > 0 ? ownerFee * Number(matchingOwnerSlab.sgst || 0) / 100 : 0;
+    const ownerFeeTotal = ownerFee + ownerCgst + ownerSgst;
+    const netOwnerWallet = Math.max(0, (amt + cgst + sgst) - ownerFeeTotal);
+
     return {
       amt,
       cgst,
@@ -274,7 +332,17 @@ export default function PlatformSettings() {
       pCgst,
       pSgst,
       pTotal: pFee + pCgst + pSgst,
-      total: amt + cgst + sgst + pFee + pCgst + pSgst
+      total: amt + cgst + sgst + pFee + pCgst + pSgst,
+      ownerSlabLabel: matchingOwnerSlab.label,
+      ownerFeeType: matchingOwnerSlab.feeType,
+      ownerFeeValue: matchingOwnerSlab.feeValue,
+      ownerCgstRate: matchingOwnerSlab.cgst,
+      ownerSgstRate: matchingOwnerSlab.sgst,
+      ownerFee,
+      ownerCgst,
+      ownerSgst,
+      ownerFeeTotal,
+      netOwnerWallet
     };
   };
 
@@ -331,8 +399,8 @@ export default function PlatformSettings() {
             <div className="lg:col-span-8 space-y-6">
 
               {/* 1. Category / Cost-wise Platform Fee System */}
-              <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
-                <div className="flex items-center justify-between mb-4 border-b pb-3">
+              <div className={`bg-white rounded-xl border shadow-sm p-6 transition-opacity ${venueCostSlabsEnabled ? 'border-gray-100' : 'border-gray-200 bg-gray-50/40'}`}>
+                <div className="flex items-center justify-between mb-4 border-b pb-3 flex-wrap gap-3">
                   <div>
                     <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
                       <Layers className="w-5 h-5 text-primary-600" />
@@ -342,9 +410,25 @@ export default function PlatformSettings() {
                       Custom range (e.g. ₹1,000 – ₹10,00,000), Fee Type, CGST/SGST aur naye slabs add/edit karein.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setVenueCostSlabsEnabled(prev => !prev)}
+                      role="switch"
+                      aria-checked={venueCostSlabsEnabled}
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                        venueCostSlabsEnabled
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-gray-100 text-gray-600 border-gray-300 hover:bg-gray-200'
+                      }`}
+                    >
+                      <span className={`w-7 h-4 rounded-full p-0.5 transition-colors flex items-center ${venueCostSlabsEnabled ? 'bg-emerald-500 justify-end' : 'bg-gray-400 justify-start'}`}>
+                        <span className="w-3 h-3 rounded-full bg-white shadow-xs" />
+                      </span>
+                      {venueCostSlabsEnabled ? 'Active' : 'Inactive'}
+                    </button>
                     <span className="px-3 py-1 bg-primary-100 text-primary-800 text-xs font-bold rounded-full">
-                      {venueCostSlabs.length} Slabs Active
+                      {venueCostSlabs.filter(s => s.isActive !== false).length}/{venueCostSlabs.length} Slabs Active
                     </span>
                     <button
                       type="button"
@@ -356,7 +440,13 @@ export default function PlatformSettings() {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
+                {!venueCostSlabsEnabled && (
+                  <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-medium">
+                    Cost-slab System abhi <strong>Inactive</strong> hai — bookings par neeche diya gaya Global Platform Fee Fallback apply hoga.
+                  </div>
+                )}
+
+                <div className={`overflow-x-auto transition-opacity ${venueCostSlabsEnabled ? 'opacity-100' : 'opacity-60'}`}>
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-gray-50 text-gray-700 font-bold uppercase text-[11px] border-b">
@@ -368,12 +458,13 @@ export default function PlatformSettings() {
                         <th className="py-3 px-2 text-center">Platform Fee</th>
                         <th className="py-3 px-2 text-center">CGST %</th>
                         <th className="py-3 px-2 text-center">SGST %</th>
+                        <th className="py-3 px-2 text-center">Status</th>
                         <th className="py-3 px-2 text-center">Del</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
                       {venueCostSlabs.map((slab, i) => (
-                        <tr key={i} className="hover:bg-gray-50/80 transition-colors">
+                        <tr key={i} className={`hover:bg-gray-50/80 transition-colors ${slab.isActive === false ? 'opacity-50 bg-gray-50/60' : ''}`}>
                           <td className="py-2.5 px-2 font-bold text-gray-500">{i + 1}</td>
                           <td className="py-2.5 px-2">
                             <input
@@ -449,6 +540,20 @@ export default function PlatformSettings() {
                               onChange={e => updateSlab(i, 'sgst', parseFloat(e.target.value) || 0)}
                               className="w-14 px-2 py-1.5 text-center font-bold text-xs border-2 border-gray-200 rounded-lg focus:border-primary-500 outline-none"
                             />
+                          </td>
+                          <td className="py-2.5 px-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => updateSlab(i, 'isActive', slab.isActive === false)}
+                              className={`px-2 py-1 rounded-full text-[10px] font-bold border transition-colors ${
+                                slab.isActive !== false
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-gray-100 text-gray-500 border-gray-300 hover:bg-gray-200'
+                              }`}
+                              title={slab.isActive !== false ? 'Click to deactivate slab' : 'Click to activate slab'}
+                            >
+                              {slab.isActive !== false ? 'Active' : 'Inactive'}
+                            </button>
                           </td>
                           <td className="py-2.5 px-2 text-center">
                             <button
@@ -550,6 +655,181 @@ export default function PlatformSettings() {
                   <span className="font-bold">ℹ️ Note:</span>
                   <span>
                     The booking subtotal automatically falls into its matching cost slab. If a venue has configured a custom platform fee override in venue settings, that override takes precedence.
+                  </span>
+                </div>
+              </div>
+
+              {/* 1b. Venue Owner Platform Fee — Wallet Deduction Slabs */}
+              <div className={`bg-white rounded-xl border shadow-sm p-6 transition-opacity ${venueOwnerCostSlabsEnabled ? 'border-emerald-200' : 'border-gray-200 bg-gray-50/40'}`}>
+                <div className="flex items-center justify-between mb-4 border-b border-emerald-100 pb-3 flex-wrap gap-2">
+                  <div>
+                    <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                      <IndianRupee className="w-5 h-5 text-emerald-600" />
+                      Venue Owner Platform Fee — Wallet Deduction Slabs
+                    </h3>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Booking ke subtotal par ye fee lagti hai aur jab amount venue owner ke wallet me jata hai tab deduct hoke credit hota hai. Owner dashboard par bhi yahi slabs show hongi.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setVenueOwnerCostSlabsEnabled(prev => !prev)}
+                      role="switch"
+                      aria-checked={venueOwnerCostSlabsEnabled}
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                        venueOwnerCostSlabsEnabled
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-gray-100 text-gray-600 border-gray-300 hover:bg-gray-200'
+                      }`}
+                    >
+                      <span className={`w-7 h-4 rounded-full p-0.5 transition-colors flex items-center ${venueOwnerCostSlabsEnabled ? 'bg-emerald-500 justify-end' : 'bg-gray-400 justify-start'}`}>
+                        <span className="w-3 h-3 rounded-full bg-white shadow-xs" />
+                      </span>
+                      {venueOwnerCostSlabsEnabled ? 'Active' : 'Inactive'}
+                    </button>
+                    <span className="px-3 py-1 bg-emerald-100 text-emerald-800 text-xs font-bold rounded-full">
+                      {venueOwnerCostSlabs.filter(s => s.isActive !== false).length}/{venueOwnerCostSlabs.length} Venue Slabs
+                    </span>
+                    <button
+                      type="button"
+                      onClick={addCustomOwnerSlab}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Venue Slab
+                    </button>
+                  </div>
+                </div>
+
+                <div className={`overflow-x-auto transition-opacity ${venueOwnerCostSlabsEnabled ? 'opacity-100' : 'opacity-60'}`}>
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-emerald-50/70 text-emerald-900 font-bold uppercase text-[11px] border-b border-emerald-100">
+                        <th className="py-3 px-2">#</th>
+                        <th className="py-3 px-2">Label</th>
+                        <th className="py-3 px-2">Min Cost (₹)</th>
+                        <th className="py-3 px-2">Max Cost (₹)</th>
+                        <th className="py-3 px-2 text-center">Fee Type</th>
+                        <th className="py-3 px-2 text-center">Venue Fee</th>
+                        <th className="py-3 px-2 text-center">CGST %</th>
+                        <th className="py-3 px-2 text-center">SGST %</th>
+                        <th className="py-3 px-2 text-center">Status</th>
+                        <th className="py-3 px-2 text-center">Del</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {venueOwnerCostSlabs.map((slab, i) => (
+                        <tr key={i} className={`hover:bg-emerald-50/30 transition-colors ${slab.isActive === false ? 'opacity-50 bg-gray-50/60' : ''}`}>
+                          <td className="py-2.5 px-2 font-bold text-gray-500">{i + 1}</td>
+                          <td className="py-2.5 px-2">
+                            <input
+                              type="text"
+                              value={slab.label || ''}
+                              onChange={e => updateOwnerSlab(i, 'label', e.target.value)}
+                              className="w-36 px-2 py-1.5 text-xs font-semibold border border-gray-200 rounded-lg focus:border-emerald-500 outline-none"
+                              placeholder="Slab label"
+                            />
+                          </td>
+                          <td className="py-2.5 px-2">
+                            <input
+                              type="number"
+                              min="0"
+                              value={slab.minCost ?? 0}
+                              onChange={e => updateOwnerSlab(i, 'minCost', parseFloat(e.target.value) || 0)}
+                              className="w-24 px-2 py-1.5 text-xs font-bold border border-gray-200 rounded-lg focus:border-emerald-500 outline-none"
+                            />
+                          </td>
+                          <td className="py-2.5 px-2">
+                            <input
+                              type="number"
+                              min="0"
+                              placeholder="No Limit"
+                              value={slab.maxCost ?? ''}
+                              onChange={e => updateOwnerSlab(i, 'maxCost', e.target.value === '' ? null : (parseFloat(e.target.value) || 0))}
+                              className="w-24 px-2 py-1.5 text-xs font-bold border border-gray-200 rounded-lg focus:border-emerald-500 outline-none"
+                            />
+                          </td>
+                          <td className="py-2.5 px-2 text-center">
+                            <select
+                              value={slab.feeType}
+                              onChange={e => updateOwnerSlab(i, 'feeType', e.target.value)}
+                              className="px-2 py-1.5 text-xs font-semibold border border-gray-300 rounded-lg bg-white outline-none focus:ring-1 focus:ring-emerald-500"
+                            >
+                              <option value="percentage">% Percent</option>
+                              <option value="fixed">₹ Fixed</option>
+                            </select>
+                          </td>
+                          <td className="py-2.5 px-2 text-center">
+                            <div className="relative inline-block w-20">
+                              <input
+                                type="number"
+                                min="0"
+                                step={slab.feeType === 'fixed' ? '1' : '0.1'}
+                                value={slab.feeValue}
+                                onChange={e => updateOwnerSlab(i, 'feeValue', parseFloat(e.target.value) || 0)}
+                                className="w-full px-2 py-1.5 text-center font-bold text-xs border-2 border-gray-200 rounded-lg focus:border-emerald-500 outline-none"
+                              />
+                              <span className="absolute right-1.5 top-2 text-[10px] font-bold text-gray-400 pointer-events-none">
+                                {slab.feeType === 'fixed' ? '₹' : '%'}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2 text-center">
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.1"
+                              value={slab.cgst}
+                              onChange={e => updateOwnerSlab(i, 'cgst', parseFloat(e.target.value) || 0)}
+                              className="w-14 px-2 py-1.5 text-center font-bold text-xs border-2 border-gray-200 rounded-lg focus:border-emerald-500 outline-none"
+                            />
+                          </td>
+                          <td className="py-2.5 px-2 text-center">
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.1"
+                              value={slab.sgst}
+                              onChange={e => updateOwnerSlab(i, 'sgst', parseFloat(e.target.value) || 0)}
+                              className="w-14 px-2 py-1.5 text-center font-bold text-xs border-2 border-gray-200 rounded-lg focus:border-emerald-500 outline-none"
+                            />
+                          </td>
+                          <td className="py-2.5 px-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => updateOwnerSlab(i, 'isActive', slab.isActive === false)}
+                              className={`px-2 py-1 rounded-full text-[10px] font-bold border transition-colors ${
+                                slab.isActive !== false
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-gray-100 text-gray-500 border-gray-300 hover:bg-gray-200'
+                              }`}
+                              title={slab.isActive !== false ? 'Click to deactivate slab' : 'Click to activate slab'}
+                            >
+                              {slab.isActive !== false ? 'Active' : 'Inactive'}
+                            </button>
+                          </td>
+                          <td className="py-2.5 px-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => removeOwnerSlab(i)}
+                              className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                              title="Delete Venue Slab"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-start gap-2">
+                  <span className="font-bold">💡 Note:</span>
+                  <span>
+                    Customer invoice par ye charge nahi judega. Booking confirm/complete hone par ye fee subtotal ke hisaab se matching slab se venue owner ke payout (`ownerEarnings` / wallet) me se deduct hoti hai. `0` rakhne par koi deduction nahi hoga.
                   </span>
                 </div>
               </div>
@@ -815,9 +1095,39 @@ export default function PlatformSettings() {
                     <div className="flex justify-between items-center">
                       <div>
                         <p className="text-xs uppercase tracking-wider text-emerald-100 font-bold">Customer Total</p>
-                        <p className="text-xs text-emerald-100/80">Venue + Platform Fee</p>
+                        <p className="text-xs text-emerald-100/80">Venue + Customer Platform Fee</p>
                       </div>
                       <span className="text-2xl font-black">₹{ve.total.toLocaleString()}</span>
+                    </div>
+                  </div>
+
+                  {/* Venue Owner Wallet Payout Preview */}
+                  <div className="bg-amber-50/70 rounded-xl p-3.5 border border-amber-200">
+                    <div className="flex items-center justify-between mb-2">
+                      <p className="text-xs font-bold text-amber-900">💼 Venue Wallet Payout</p>
+                      <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-200 text-amber-950 rounded">
+                        {ve.ownerSlabLabel}
+                      </span>
+                    </div>
+                    <div className="space-y-1 text-xs text-gray-700">
+                      <div className="flex justify-between">
+                        <span>Gross Venue Share</span>
+                        <span>₹{ve.venueTotal.toLocaleString()}</span>
+                      </div>
+                      <div className="flex justify-between text-rose-600">
+                        <span>− Venue Fee ({ve.ownerFeeType === 'fixed' ? `Fixed ₹${ve.ownerFeeValue}` : `${ve.ownerFeeValue}%`})</span>
+                        <span>−₹{ve.ownerFee.toLocaleString()}</span>
+                      </div>
+                      {ve.ownerFee > 0 && (
+                        <div className="flex justify-between text-rose-500">
+                          <span>− GST on Venue Fee ({Number(ve.ownerCgstRate || 0) + Number(ve.ownerSgstRate || 0)}%)</span>
+                          <span>−₹{(ve.ownerCgst + ve.ownerSgst).toLocaleString()}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between font-bold text-amber-950 border-t border-amber-200 pt-1.5 mt-1">
+                        <span>Net to Owner Wallet</span>
+                        <span>₹{Math.round(ve.netOwnerWallet).toLocaleString()}</span>
+                      </div>
                     </div>
                   </div>
 

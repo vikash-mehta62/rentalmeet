@@ -259,16 +259,16 @@ export default function EmployeesPage() {
 
         {/* Filters */}
         <div className="bg-white rounded-lg shadow-soft border border-gray-100 p-4">
-          <div className="flex flex-col md:flex-row gap-4">
+          <div className="flex flex-col md:flex-row flex-wrap gap-3 items-stretch md:items-center">
             {/* Search */}
-            <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
+            <div className="flex-1 min-w-[240px] relative">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Search by name, email, phone, position..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500"
+                className="w-full h-10 pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 text-sm outline-none"
               />
             </div>
 
@@ -333,13 +333,12 @@ export default function EmployeesPage() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
-                          {employee.employeeDetails?.photo ? (
-                            <img src={employee.employeeDetails.photo} alt={employee.name} className="w-8 h-8 rounded-full object-cover flex-shrink-0" />
-                          ) : (
-                            <div className="w-8 h-8 rounded-full bg-primary-100 flex items-center justify-center font-bold text-primary-600 text-xs flex-shrink-0">
-                              {employee.name?.charAt(0).toUpperCase()}
-                            </div>
-                          )}
+                          <img
+                            src={employee.employeeDetails?.photo || '/images/employee-placeholder.svg'}
+                            alt={employee.name}
+                            onError={(e) => { e.currentTarget.src = '/images/employee-placeholder.svg'; }}
+                            className="w-8 h-8 rounded-full object-cover flex-shrink-0 border border-gray-200 bg-amber-50"
+                          />
                           <div>
                             <p className="text-xs font-semibold text-gray-900">{employee.name}</p>
                             <p className="text-xs text-gray-500">{employee.userId || `RM-${employee._id.slice(-8).toUpperCase()}`}</p>

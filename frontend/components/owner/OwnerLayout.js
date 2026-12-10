@@ -6,10 +6,11 @@ import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import NotificationBell from '@/components/NotificationBell';
 import VenueLimitUpgradeModal from '@/components/owner/VenueLimitUpgradeModal';
+import OwnerPermissionGuard from '@/components/owner/OwnerPermissionGuard';
 import {
   Building2, Calendar, User, LogOut, Menu, X, 
   Home, Plus, ChevronLeft, ChevronRight, Bell, Tag, FileText, IndianRupee, MessageSquare, ClipboardList,
-  Sparkles, Camera, Users, Lock
+  Sparkles, Camera, Users, Lock, Shield
 } from 'lucide-react';
 
 export default function OwnerLayout({ children, title, subtitle }) {
@@ -25,7 +26,14 @@ export default function OwnerLayout({ children, title, subtitle }) {
   const [venueLimitModalOpen, setVenueLimitModalOpen] = useState(false);
 
   const loadOwnerSubStatus = () => {
-    if (!token || user?.role !== 'owner') return;
+    const isOwnerOrStaff = user?.role === 'owner' || user?.role === 'owner_staff';
+    if (!token || !isOwnerOrStaff) return;
+    if (
+      user?.role === 'owner_staff' &&
+      !user?.permissions?.subscription &&
+      !user?.permissions?.addVenue &&
+      !user?.permissions?.venues
+    ) return;
     fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'}/subscription/my-status`, {
       headers: { Authorization: `Bearer ${token}` }
     })
@@ -47,7 +55,7 @@ export default function OwnerLayout({ children, title, subtitle }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    if (!token || user?.role !== 'owner') {
+    if (!token || (user?.role !== 'owner' && user?.role !== 'owner_staff')) {
       router.push('/login');
       return;
     }
@@ -68,21 +76,29 @@ export default function OwnerLayout({ children, title, subtitle }) {
   };
 
   const navItems = [
-    { href: '/owner/dashboard', icon: Home, label: 'Dashboard' },
-    { href: '/owner/venues', icon: Building2, label: 'My Venues' },
-    { href: '/owner/media-profile', icon: Camera, label: 'Media Profile' },
-    { href: '/owner/subscription', icon: Sparkles, label: 'Subscription Plans' },
-    { href: '/owner/bookings', icon: Calendar, label: 'Online Bookings' },
-    { href: '/owner/offline-bookings', icon: ClipboardList, label: 'Offline Bookings' },
-    { href: '/owner/customers', icon: Users, label: 'Customers' },
-    { href: '/owner/push-notifications', icon: Bell, label: 'Push Notifications' },
-    { href: '/owner/enquiries', icon: MessageSquare, label: 'Enquiries' },
-    { href: '/owner/payments', icon: IndianRupee, label: 'Payments' },
-    { href: '/owner/quotation-downloads', icon: FileText, label: 'Quotations' },
-    { href: '/owner/coupons', icon: Tag, label: 'Coupons' },
-    { href: '/register-venue', icon: Plus, label: 'Add New Venue' },
-    { href: '/owner/profile', icon: User, label: 'Profile' },
+    { href: '/owner/dashboard', icon: Home, label: 'Dashboard', permission: 'dashboard' },
+    { href: '/owner/venues', icon: Building2, label: 'My Venues', permission: 'venues' },
+    { href: '/owner/media-profile', icon: Camera, label: 'Media Profile', permission: 'mediaProfile' },
+    { href: '/owner/subscription', icon: Sparkles, label: 'Subscription Plans', permission: 'subscription' },
+    { href: '/owner/bookings', icon: Calendar, label: 'Online Bookings', permission: 'bookings' },
+    { href: '/owner/offline-bookings', icon: ClipboardList, label: 'Offline Bookings', permission: 'offlineBookings' },
+    { href: '/owner/customers', icon: Users, label: 'Customers', permission: 'customers' },
+    { href: '/owner/push-notifications', icon: Bell, label: 'Push Notifications', permission: 'notifications' },
+    { href: '/owner/enquiries', icon: MessageSquare, label: 'Enquiries', permission: 'enquiries' },
+    { href: '/owner/payments', icon: IndianRupee, label: 'Payments', permission: 'payments' },
+    { href: '/owner/quotation-downloads', icon: FileText, label: 'Quotations', permission: 'quotations' },
+    { href: '/owner/coupons', icon: Tag, label: 'Coupons', permission: 'coupons' },
+    { href: '/register-venue', icon: Plus, label: 'Add New Venue', permission: 'addVenue' },
+    { href: '/owner/staff', icon: Shield, label: 'Staff & Rights', ownerOnly: true },
+    { href: '/owner/profile', icon: User, label: 'Profile', permission: 'profile' },
   ];
+
+  const isStaff = user?.role === 'owner_staff';
+  const visibleNavItems = navItems.filter((item) => {
+    if (item.ownerOnly && isStaff) return false;
+    if (!isStaff) return true;
+    return Boolean(user?.permissions?.[item.permission]);
+  });
 
   if (!hydrated) return null;
 
@@ -114,7 +130,7 @@ export default function OwnerLayout({ children, title, subtitle }) {
 
         {/* Nav */}
         <nav className="flex-1 px-2 py-4 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href || pathname.startsWith(item.href + '/');
             return (
@@ -184,7 +200,11 @@ export default function OwnerLayout({ children, title, subtitle }) {
             <div className="h-8 w-px bg-gray-200 hidden sm:block"></div>
             <div className="hidden sm:flex flex-col text-right leading-tight">
               <span className="text-sm font-bold text-gray-800 max-w-[180px] truncate">{user?.name || 'Owner'}</span>
-              <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Owner Partner</span>
+              <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
+                {user?.role === 'owner_staff'
+                  ? (user?.staffDesignation ? `Staff • ${user.staffDesignation}` : 'Staff Access')
+                  : 'Owner Partner'}
+              </span>
             </div>
             <div className="w-10 h-10 rounded-full border-2 border-white shadow-md overflow-hidden bg-slate-100">
               <img src={user?.profilePicture || `https://ui-avatars.com/api/?name=${user?.name || 'Owner'}&background=random`} alt="user" />
@@ -199,9 +219,14 @@ export default function OwnerLayout({ children, title, subtitle }) {
           </div>
         </header>
 
-        <main className="flex-1 p-4 md:p-6 w-full">
-          <div className="animate-in fade-in slide-in-from-bottom-6 duration-700 ease-out">
-            {children}
+        <main className="flex-1 p-4 md:p-6 w-full min-w-0 max-w-full overflow-x-hidden">
+          <div className="min-w-0 max-w-full animate-in fade-in slide-in-from-bottom-6 duration-700 ease-out">
+            <OwnerPermissionGuard
+              permission={navItems.find((item) => pathname === item.href || pathname.startsWith(item.href + '/'))?.permission}
+              ownerOnly={Boolean(navItems.find((item) => pathname === item.href || pathname.startsWith(item.href + '/'))?.ownerOnly)}
+            >
+              {children}
+            </OwnerPermissionGuard>
           </div>
         </main>
       </div>

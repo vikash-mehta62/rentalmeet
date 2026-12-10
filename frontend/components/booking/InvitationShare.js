@@ -197,8 +197,9 @@ export default function InvitationShare({ booking }) {
     // Load Assets
     const logoB64 = await toBase64(window.location.origin + '/logo-pdf.jpg');
     
-    // Find featured or first image
-    const featuredImage = booking.venue?.images?.find(i => i.isFeatured || i.category === 'Featured')?.url || booking.venue?.images?.[0]?.url;
+    // Find space photo, featured, or first image
+    const selectedSpace = booking.priceBreakdown?.selectedSpace || booking.selectedSpace || null;
+    const featuredImage = selectedSpace?.photo || booking.venue?.images?.find(i => i.isFeatured || i.category === 'Featured')?.url || booking.venue?.images?.[0]?.url;
     const imgB64 = featuredImage ? await toBase64(featuredImage, 110 / 62) : null;
 
     // ── Draw Borders ─────────────────────────────────────────────────────
@@ -282,7 +283,15 @@ export default function InvitationShare({ booking }) {
     doc.setFontSize(13);
     doc.setTextColor(17, 24, 39);
     doc.text(venueNameText, W / 2, y, { align: 'center' });
-    y += 8;
+    y += selectedSpace?.name ? 5.5 : 8;
+
+    if (selectedSpace?.name) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(124, 58, 237);
+      doc.text(`Booked Area: ${selectedSpace.name}${selectedSpace.capacity ? ` (${selectedSpace.capacity})` : ''}`, W / 2, y, { align: 'center' });
+      y += 6.5;
+    }
 
     // ── Date & Time ──────────────────────────────────────────────────────
     doc.setFont('helvetica', 'bold');

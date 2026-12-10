@@ -54,7 +54,10 @@ export async function downloadSubscriptionInvoice(sub, ownerInfo = {}) {
   };
   const right = (text, x, y) => doc.text(String(text), x, y, { align: 'right' });
 
-  const invoiceNo = sub.subscriptionId || `SUB-${String(sub._id || '').slice(-8).toUpperCase()}`;
+  const rawSubRef = sub.subscriptionId || `SUB-${String(sub._id || '').slice(-8).toUpperCase()}`;
+  const invoiceNo = /^SUB-INV-/i.test(rawSubRef)
+    ? rawSubRef
+    : (/^SUB-/i.test(rawSubRef) ? rawSubRef.replace(/^SUB-/i, 'SUB-INV-') : `SUB-INV-${rawSubRef}`);
   const owner = sub.owner && typeof sub.owner === 'object' ? sub.owner : ownerInfo;
 
   const baseAmt = Number(sub.amount || 0);
@@ -207,12 +210,20 @@ export async function downloadSubscriptionInvoice(sub, ownerInfo = {}) {
   y += totH + 8;
 
   // Transaction / Reference Note
-  if (sub.paymentDetails?.razorpay_payment_id || sub.adminNote || sub.cancelReason) {
-    rect(M, y, CW, 16, [249, 250, 251], [229, 231, 235]);
+  const payIdNote = sub.paymentDetails?.razorpay_payment_id;
+  const ordIdNote = sub.paymentDetails?.razorpay_order_id || sub.razorpaySubscriptionId;
+  if (payIdNote || ordIdNote || sub.adminNote || sub.cancelReason) {
+    const noteLines = [payIdNote, ordIdNote, sub.adminNote, sub.cancelReason].filter(Boolean).length;
+    rect(M, y, CW, Math.max(14, noteLines * 4.8 + 5), [249, 250, 251], [229, 231, 235]);
     let ny = y + 5;
-    if (sub.paymentDetails?.razorpay_payment_id) {
+    if (payIdNote) {
       setFont('normal', 7.5, [75, 85, 99]);
-      doc.text(`Razorpay Payment ID: ${sub.paymentDetails.razorpay_payment_id}`, M + 3, ny);
+      doc.text(`Payment ID / Txn Ref: ${payIdNote}`, M + 3, ny);
+      ny += 4.5;
+    }
+    if (ordIdNote) {
+      setFont('normal', 7.5, [75, 85, 99]);
+      doc.text(`Order / Subscription Ref: ${ordIdNote}`, M + 3, ny);
       ny += 4.5;
     }
     if (sub.adminNote) {
@@ -224,8 +235,21 @@ export async function downloadSubscriptionInvoice(sub, ownerInfo = {}) {
       setFont('bold', 7.5, [185, 28, 28]);
       doc.text(`Cancellation Reason: ${sub.cancelReason}`, M + 3, ny);
     }
-    y += 20;
+    y += Math.max(18, noteLines * 4.8 + 9);
   }
+
+  // Admin Platform Signature (if configured in Admin -> Platform Settings)
+  const sigUrl = settings?.platformInvoiceSignature || settings?.gstInvoiceSignature || null;
+  const sigB64 = sigUrl ? await toBase64(sigUrl) : null;
+  const sigY = Math.min(248, Math.max(y + 4, 212));
+  const sigW = 40, sigH = 14, sigX = W - M - sigW;
+  if (sigB64) {
+    const imgFormat = sigB64.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+    doc.addImage(sigB64, imgFormat, sigX, sigY, sigW, sigH);
+  }
+  line(sigX, sigY + sigH + 1, sigX + sigW, sigY + sigH + 1, [55, 65, 81], 0.3);
+  setFont('bold', 7, [55, 65, 81]);
+  doc.text('For RentalMeet (Authorized)', sigX + sigW / 2, sigY + sigH + 4.5, { align: 'center' });
 
   // Footer
   line(M, 274, W - M, 274, [229, 231, 235], 0.3);

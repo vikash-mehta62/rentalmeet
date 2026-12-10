@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import { ChevronDown, ChevronUp, Download, Calendar } from 'lucide-react';
 import ServiceBookingDetailModal from '@/components/service/ServiceBookingDetailModal';
 import ListFilterBar from '@/components/common/ListFilterBar';
+import { buildStateFilterOptions, buildCityFilterOptions } from '@/components/common/StateCityFilter';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 
 const STATUS_STYLE = {
@@ -26,6 +27,9 @@ export default function VendorBookings() {
   const [selectedBooking, setSelectedBooking] = useState(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
@@ -183,7 +187,14 @@ export default function VendorBookings() {
 
       {(() => {
         const filteredBookings = bookings.filter((b) => {
+          const cat = (b.serviceSnapshot?.category || b.service?.category || '').toLowerCase();
+          const st = (b.service?.state || b.eventState || '').toLowerCase();
+          const ct = (b.service?.city || b.eventCity || '').toLowerCase();
+
           if (statusFilter !== 'all' && b.status !== statusFilter) return false;
+          if (categoryFilter !== 'all' && cat !== categoryFilter.toLowerCase()) return false;
+          if (stateFilter !== 'all' && !st.includes(stateFilter.toLowerCase())) return false;
+          if (cityFilter !== 'all' && !ct.includes(cityFilter.toLowerCase())) return false;
           if (search) {
             const q = search.toLowerCase();
             const hit =
@@ -198,6 +209,15 @@ export default function VendorBookings() {
           if (!matchesDateRange(b.eventDate || b.createdAt, startDate, endDate)) return false;
           return true;
         });
+
+        const categoryOptions = Array.from(
+          new Set(bookings.map(b => b.serviceSnapshot?.category || b.service?.category).filter(Boolean))
+        ).sort();
+        const stateOptions = buildStateFilterOptions(bookings.map(b => b.service?.state || b.eventState).filter(Boolean));
+        const cityOptions = buildCityFilterOptions(
+          stateFilter,
+          bookings.map(b => ({ state: b.service?.state || b.eventState, city: b.service?.city || b.eventCity })).filter(x => x.city)
+        );
 
         const exportVendorBookingsCsv = () => {
           downloadCsv(
@@ -239,12 +259,36 @@ export default function VendorBookings() {
                     { value: 'cancelled', label: 'Cancelled' },
                   ],
                 },
+                {
+                  key: 'category',
+                  label: 'Category',
+                  value: categoryFilter,
+                  onChange: setCategoryFilter,
+                  options: [
+                    { value: 'all', label: 'All Categories' },
+                    ...categoryOptions.map(c => ({ value: c, label: c })),
+                  ],
+                },
+                {
+                  key: 'state',
+                  label: 'State',
+                  value: stateFilter,
+                  onChange: (v) => { setStateFilter(v); setCityFilter('all'); },
+                  options: stateOptions,
+                },
+                {
+                  key: 'city',
+                  label: 'City',
+                  value: cityFilter,
+                  onChange: setCityFilter,
+                  options: cityOptions,
+                },
               ]}
               startDate={startDate}
               endDate={endDate}
               onStartDateChange={setStartDate}
               onEndDateChange={setEndDate}
-              onReset={() => { setSearch(''); setStatusFilter('all'); setStartDate(''); setEndDate(''); }}
+              onReset={() => { setSearch(''); setStatusFilter('all'); setCategoryFilter('all'); setStateFilter('all'); setCityFilter('all'); setStartDate(''); setEndDate(''); }}
               onExportCsv={exportVendorBookingsCsv}
               totalCount={filteredBookings.length}
             />

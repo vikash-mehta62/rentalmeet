@@ -9,6 +9,8 @@ import {
 } from 'lucide-react';
 import OwnerLayout from '@/components/owner/OwnerLayout';
 import ListFilterBar from '@/components/common/ListFilterBar';
+import { buildStateFilterOptions, buildCityFilterOptions } from '@/components/common/StateCityFilter';
+import { getMergedVenueTypeOptions, matchesVenueTypeFilter, useVenueTypes } from '@/lib/venueCategories';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import InvoiceDownload from '@/components/booking/InvoiceDownload';
 import PaymentHistoryModal from '@/components/admin/PaymentHistoryModal';
@@ -17,10 +19,16 @@ import toast from 'react-hot-toast';
 
 export default function OwnerBookings() {
   const { token } = useAuthStore();
+  const { names: dynamicVenueTypes } = useVenueTypes();
   const [loading, setLoading] = useState(true);
   const [bookings, setBookings] = useState([]);
   const [filteredBookings, setFilteredBookings] = useState([]);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [ownerVenues, setOwnerVenues] = useState([]);
+  const [venueFilter, setVenueFilter] = useState('all');
+  const [venueTypeFilter, setVenueTypeFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -76,12 +84,16 @@ export default function OwnerBookings() {
   useEffect(() => {
     if (token) {
       fetchBookings(1);
+      fetch(`${process.env.NEXT_PUBLIC_API_URL}/owner/venues`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(r => r.json())
+        .then(d => { if (d.success && Array.isArray(d.venues)) setOwnerVenues(d.venues); })
+        .catch(() => {});
     }
   }, [token]);
 
   useEffect(() => {
     if (token && activeTab === 'bookings') { setCurrentPage(1); fetchBookings(1); }
-  }, [statusFilter, searchQuery]);
+  }, [statusFilter, venueFilter, venueTypeFilter, stateFilter, cityFilter, searchQuery]);
 
   // Debounced search
   useEffect(() => {
@@ -101,6 +113,10 @@ export default function OwnerBookings() {
     try {
       const params = new URLSearchParams({ page, limit: LIMIT });
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (venueFilter !== 'all') params.set('venueId', venueFilter);
+      if (venueTypeFilter !== 'all') params.set('venueType', venueTypeFilter);
+      if (stateFilter !== 'all') params.set('state', stateFilter);
+      if (cityFilter !== 'all') params.set('city', cityFilter);
       if (searchQuery) params.set('search', searchQuery);
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/bookings?${params}`, {
         headers: { 'Authorization': `Bearer ${token}` }
@@ -441,6 +457,61 @@ export default function OwnerBookings() {
         search={searchInput}
         onSearchChange={setSearchInput}
         searchPlaceholder="Search by booking number, venue name, customer, or city..."
+        filters={[
+          {
+            key: 'status',
+            label: 'Status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { value: 'all', label: 'All Statuses' },
+              { value: 'pending', label: 'Pending' },
+              { value: 'confirmed', label: 'Confirmed' },
+              { value: 'completed', label: 'Completed' },
+              { value: 'cancelled', label: 'Cancelled' }
+            ]
+          },
+          {
+            key: 'state',
+            label: 'State',
+            value: stateFilter,
+            onChange: (val) => { setStateFilter(val); setCityFilter('all'); setVenueFilter('all'); },
+            options: buildStateFilterOptions(ownerVenues.map(v => v.location?.state).filter(Boolean))
+          },
+          {
+            key: 'city',
+            label: 'City',
+            value: cityFilter,
+            onChange: (val) => { setCityFilter(val); setVenueFilter('all'); },
+            options: buildCityFilterOptions(stateFilter, ownerVenues.map(v => ({ state: v.location?.state, city: v.location?.city })).filter(x => x.city))
+          },
+          {
+            key: 'venueType',
+            label: 'Venue Type',
+            value: venueTypeFilter,
+            onChange: (val) => { setVenueTypeFilter(val); setVenueFilter('all'); },
+            options: [
+              { value: 'all', label: 'All Venue Types' },
+              ...getMergedVenueTypeOptions(dynamicVenueTypes, ownerVenues).map(vt => ({ value: vt, label: vt }))
+            ]
+          },
+          {
+            key: 'venue',
+            label: 'Venue',
+            value: venueFilter,
+            onChange: setVenueFilter,
+            options: [
+              { value: 'all', label: 'All Venues' },
+              ...ownerVenues
+                .filter(v =>
+                  (stateFilter === 'all' || (v.location?.state || '').toLowerCase().includes(stateFilter.toLowerCase())) &&
+                  (cityFilter === 'all' || (v.location?.city || '').toLowerCase().includes(cityFilter.toLowerCase())) &&
+                  matchesVenueTypeFilter(v, venueTypeFilter)
+                )
+                .map(v => ({ value: v._id, label: v.businessName }))
+            ]
+          }
+        ]}
         startDate={startDate}
         endDate={endDate}
         onStartDateChange={setStartDate}
@@ -449,6 +520,10 @@ export default function OwnerBookings() {
           setSearchInput('');
           setSearchQuery('');
           setStatusFilter('all');
+          setVenueFilter('all');
+          setVenueTypeFilter('all');
+          setStateFilter('all');
+          setCityFilter('all');
           setStartDate('');
           setEndDate('');
         }}
@@ -459,7 +534,7 @@ export default function OwnerBookings() {
             filteredBookings.map((b, i) => [
               (currentPage - 1) * LIMIT + i + 1,
               b.bookingNumber,
-              b.venue?.businessName || '',
+              `${b.venue?.businessName || ''}${b.priceBreakdown?.selectedSpace?.name ? ` [${b.priceBreakdown.selectedSpace.name}]` : ''}`,
               b.customer?.name || b.customerDetails?.name || '',
               b.customer?.phone || b.customerDetails?.phone || '',
               b.bookingDate ? new Date(b.bookingDate).toLocaleDateString('en-IN') : '',
@@ -515,6 +590,12 @@ export default function OwnerBookings() {
                     <div>
                       <h3 className="text-xl font-bold text-dark-800 mb-1 flex flex-wrap items-center gap-2">
                         {booking.venue?.businessName}
+                        {(booking.priceBreakdown?.selectedSpace?.name || booking.selectedSpace?.name) && (
+                          <span className="text-xs font-bold bg-purple-100 text-purple-800 border border-purple-200 px-2.5 py-0.5 rounded-full">
+                            Area: {booking.priceBreakdown?.selectedSpace?.name || booking.selectedSpace?.name}
+                            {(booking.priceBreakdown?.selectedSpace?.capacity || booking.selectedSpace?.capacity) ? ` (${booking.priceBreakdown?.selectedSpace?.capacity || booking.selectedSpace?.capacity})` : ''}
+                          </span>
+                        )}
                         {booking.bookingNumber && (
                           <span className="text-xs font-mono font-bold bg-gray-100 text-gray-700 px-2 py-0.5 rounded">
                             #{booking.bookingNumber}
@@ -939,7 +1020,15 @@ export default function OwnerBookings() {
             <div className="flex items-center justify-between p-5 border-b border-gray-100 dark:border-slate-700">
               <div>
                 <h2 className="text-lg font-black text-slate-900 dark:text-slate-100">{selectedBooking.venue?.businessName}</h2>
-                <p className="text-xs text-gray-500 mt-0.5">#{selectedBooking.bookingNumber || selectedBooking._id.slice(-8).toUpperCase()}</p>
+                <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                  <p className="text-xs text-gray-500">#{selectedBooking.bookingNumber || selectedBooking._id.slice(-8).toUpperCase()}</p>
+                  {(selectedBooking.priceBreakdown?.selectedSpace?.name || selectedBooking.selectedSpace?.name) && (
+                    <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                      Area: {selectedBooking.priceBreakdown?.selectedSpace?.name || selectedBooking.selectedSpace?.name}
+                      {(selectedBooking.priceBreakdown?.selectedSpace?.capacity || selectedBooking.selectedSpace?.capacity) ? ` (${selectedBooking.priceBreakdown?.selectedSpace?.capacity || selectedBooking.selectedSpace?.capacity})` : ''}
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="flex items-center gap-3">
                 <span className={`px-3 py-1 rounded-full text-xs font-bold ${

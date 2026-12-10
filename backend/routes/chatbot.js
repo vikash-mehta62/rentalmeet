@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const ChatbotSettings = require('../models/ChatbotSettings');
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, checkPermission } = require('../middleware/auth');
 
 // GET /api/chatbot/quick-replies  — public
 router.get('/quick-replies', async (req, res) => {
@@ -20,7 +20,7 @@ router.get('/quick-replies', async (req, res) => {
 });
 
 // GET /api/chatbot/settings  — admin
-router.get('/settings', protect, authorize('admin', 'subadmin'), async (req, res) => {
+router.get('/settings', protect, authorize('admin', 'subadmin'), checkPermission('chatbot'), async (req, res) => {
   try {
     let settings = await ChatbotSettings.findOne();
     if (!settings) settings = await ChatbotSettings.create({});
@@ -31,7 +31,7 @@ router.get('/settings', protect, authorize('admin', 'subadmin'), async (req, res
 });
 
 // PUT /api/chatbot/settings  — admin
-router.put('/settings', protect, authorize('admin', 'subadmin'), async (req, res) => {
+router.put('/settings', protect, authorize('admin', 'subadmin'), checkPermission('chatbot'), async (req, res) => {
   try {
     const { quickReplies, welcomeMessage, isEnabled } = req.body;
     let settings = await ChatbotSettings.findOne();

@@ -8,7 +8,8 @@ import {
   Phone, Mail, User, CreditCard, FileCheck, Download, Edit3, Navigation,
   Bus, Train, ShieldCheck, Check, Sparkles, Shield, Wifi, Coffee,
   ChevronDown, AlertTriangle, AlertCircle, PlayCircle, PauseCircle, ShieldAlert,
-  RefreshCw, Car, Bike, Globe, ExternalLink
+  RefreshCw, Car, Bike, Globe, ExternalLink, UtensilsCrossed, Layers, Share2,
+  Camera, UserCheck, Star, MessageSquare
 } from 'lucide-react';
 import { normalizeCustomGST, normalizeCustomPlatformFee } from '@/lib/venuePricing';
 import { downloadVenuePDF } from '@/utils/generateVenuePDF';
@@ -51,13 +52,19 @@ export default function VenueDetailsModal({
   onClose, 
   onStatusUpdate, 
   onToggleBooking,
-  showActions = false, 
+  showActions = false,
+  viewerRole = null,
   platformSettings = null, 
   customSettings = null, 
   onUpdateSettings = null,
   onQuickEdit = null,
+  editLabel = 'Quick Edit',
   onVenueUpdated = null
 }) {
+  const effectiveRole = viewerRole || (showActions ? 'admin' : 'owner');
+  const isAdminViewer = effectiveRole === 'admin';
+  const isAmbassadorViewer = effectiveRole === 'ambassador';
+  const canViewSensitiveDocs = !isAmbassadorViewer;
   const [currentVenue, setCurrentVenue] = useState(venue);
   const [activeTab, setActiveTab] = useState('basic');
   const [actionLoading, setActionLoading] = useState(null);
@@ -111,19 +118,20 @@ export default function VenueDetailsModal({
     : `${effectivePlatformFee.feeValue}%`;
 
   const tabs = [
-    { id: 'basic', label: 'Basic Info', icon: Building2 },
-    { id: 'location', label: 'Location & Parking', icon: MapPin },
-    { id: 'amenities', label: 'Amenities & Food', icon: Utensils },
-    { id: 'pricing', label: 'Pricing & Taxes', icon: IndianRupee },
-    { id: 'images', label: 'Photos', icon: ImageIcon },
-    { id: 'owner', label: 'Owner & Authorised', icon: User },
-    { id: 'documents', label: 'Documents & Proofs', icon: FileCheck },
-    { id: 'bank', label: 'Bank Details', icon: CreditCard },
-    { id: 'rules', label: 'Rules & Policies', icon: ShieldCheck },
-    { id: 'reviews', label: 'Reviews', icon: FileText },
+    { id: 'basic', label: '1. Basic Info', icon: Building2 },
+    { id: 'location', label: '2. Address Location', icon: MapPin },
+    { id: 'amenities', label: '3. Amenities', icon: Sparkles },
+    { id: 'catering', label: '4. Catering Facility', icon: UtensilsCrossed },
+    { id: 'facilities', label: '5. Additional Facilities', icon: Layers },
+    { id: 'pricing', label: '6. Pricing & Taxes', icon: IndianRupee },
+    { id: 'photos', label: '7. Photos', icon: Camera },
+    { id: 'social', label: '8. Social Pages', icon: Share2 },
+    ...(canViewSensitiveDocs ? [{ id: 'documents', label: '9. Documents & Proofs', icon: FileCheck }] : []),
+    { id: 'rules', label: canViewSensitiveDocs ? '10. Rules & Terms' : '9. Rules & Terms', icon: ShieldCheck },
+    { id: 'reviews', label: 'Reviews', icon: Star },
   ];
 
-  if (showActions && (currentVenue.status === 'approved' || currentVenue.status === 'suspended')) {
+  if (showActions && isAdminViewer && (currentVenue.status === 'approved' || currentVenue.status === 'suspended')) {
     tabs.push({ id: 'settings', label: 'Custom Settings', icon: CreditCard });
   }
 
@@ -207,14 +215,56 @@ export default function VenueDetailsModal({
     }
   };
 
-  // Normalize amenities whether strings or objects
+  // Normalize amenities whether strings or objects (only enabled / available)
   const basicAmenitiesList = (currentVenue.amenities?.basic || []).map(a => 
     typeof a === 'string' ? { name: a, available: true, type: 'Included' } : a
-  ).filter(a => a && a.available !== false);
+  ).filter(a => a && a.available !== false && a.name);
 
-  const additionalFacilitiesList = (currentVenue.amenities?.additional || []).map(a => 
-    typeof a === 'string' ? { name: a, available: true, type: 'Included' } : a
-  ).filter(a => a && a.available !== false);
+  // Catering data (prefer cateringFacility, fallback gracefully to legacy amenities)
+  const cf = currentVenue.cateringFacility || {};
+  const cateringBeverages = (cf.beverages?.length ? cf.beverages : currentVenue.amenities?.beverages || [])
+    .filter(b => b && Boolean(b.available));
+  const cateringBreakfast = (cf.breakfast?.length ? cf.breakfast : currentVenue.amenities?.refreshmentFood || [])
+    .filter(f => f && Boolean(f.available));
+  const cateringLunchDinner = (cf.lunchDinner?.length ? cf.lunchDinner : currentVenue.amenities?.lunchThalis || [])
+    .filter(t => t && Boolean(t.available));
+  const inHouseCateringActive = Boolean(
+    cf.available || cateringBeverages.length > 0 || cateringBreakfast.length > 0 || cateringLunchDinner.length > 0
+  );
+  const cateringKitchenAccess = cf.kitchenAccess?.available ? cf.kitchenAccess : currentVenue.amenities?.kitchenAccess;
+  const cateringDiningArea = cf.diningArea?.available ? cf.diningArea : currentVenue.amenities?.diningArea;
+
+  // Additional facilities (merge venue.additionalFacilities + legacy amenities.additional, deduplicated, enabled only)
+  const additionalFacilitiesList = (() => {
+    const map = new Map();
+    (currentVenue.additionalFacilities || []).forEach(item => {
+      if (item && Boolean(item.available) && item.name) {
+        map.set(item.name.trim().toLowerCase(), item);
+      }
+    });
+    (currentVenue.amenities?.additional || []).forEach(raw => {
+      const item = typeof raw === 'string' ? { name: raw, available: true, type: 'Included' } : raw;
+      if (item && item.available !== false && item.name) {
+        const k = item.name.trim().toLowerCase();
+        if (!map.has(k)) map.set(k, item);
+      }
+    });
+    return Array.from(map.values());
+  })();
+
+  // Pricing normalization helper
+  const normalizeModelKey = (val) => {
+    const k = String(val || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (k === 'onlyrent') return 'onlyRent';
+    if (k === 'rentwithamenities' || k === 'rentwithincludedamenities') return 'rentWithAmenities';
+    if (k === 'perpax' || k === 'perpaxpackages') return 'perPax';
+    if (k === 'custompricing' || k === 'custompricemodel' || k === 'custom') return 'customPricing';
+    return val;
+  };
+  const vp = currentVenue.pricing || {};
+  const selectedPricingModels = Array.from(new Set(
+    (Array.isArray(vp.selectedPricingModels) ? vp.selectedPricingModels : []).map(normalizeModelKey).filter(Boolean)
+  ));
 
   const onlineBookingSched = currentVenue.availability?.onlineBookingSchedule || currentVenue.pricing?.onlineBookingSchedule;
 
@@ -345,34 +395,36 @@ export default function VenueDetailsModal({
               )
             )}
 
-            <button
-              onClick={async () => {
-                setPdfLoading(true);
-                try {
-                  await downloadVenuePDF(currentVenue, platformSettings);
-                } finally {
-                  setPdfLoading(false);
-                }
-              }}
-              disabled={pdfLoading}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-primary-600 hover:bg-primary-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
-              title="Download Complete Venue PDF Dossier"
-            >
-              {pdfLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              <span>{pdfLoading ? 'Generating...' : 'Download PDF'}</span>
-            </button>
+            {!isAmbassadorViewer && (
+              <button
+                onClick={async () => {
+                  setPdfLoading(true);
+                  try {
+                    await downloadVenuePDF(currentVenue, platformSettings);
+                  } finally {
+                    setPdfLoading(false);
+                  }
+                }}
+                disabled={pdfLoading}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-primary-600 hover:bg-primary-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
+                title="Download Complete Venue PDF Dossier"
+              >
+                {pdfLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>{pdfLoading ? 'Generating...' : 'Download PDF'}</span>
+              </button>
+            )}
             {onQuickEdit && (
               <button
                 onClick={() => onQuickEdit(currentVenue)}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
-                title="Quick edit venue details"
+                title={editLabel}
               >
                 <Edit3 className="w-3.5 h-3.5" />
-                Quick Edit
+                {editLabel}
               </button>
             )}
             <button
@@ -385,15 +437,15 @@ export default function VenueDetailsModal({
         </div>
 
         {/* Tabs */}
-        <div className="border-b border-gray-200 bg-gray-50 px-3 overflow-x-auto flex-shrink-0">
-          <div className="flex gap-0.5">
+        <div className="border-b border-gray-200 bg-gray-50 px-3 flex-shrink-0">
+          <div className="flex flex-wrap gap-0.5">
             {tabs.map((tab) => {
               const Icon = tab.icon;
               return (
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3.5 py-2.5 font-medium text-xs transition-all whitespace-nowrap ${
+                  className={`flex items-center gap-1.5 px-2.5 py-2 font-medium text-xs transition-all whitespace-nowrap ${
                     activeTab === tab.id
                       ? 'border-b-2 border-primary-500 text-primary-600 bg-white -mb-px font-bold'
                       : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
@@ -412,7 +464,92 @@ export default function VenueDetailsModal({
           {/* Basic Info Tab */}
           {activeTab === 'basic' && (
             <div className="space-y-4">
-              
+              {/* Venue Owner & Primary Contact Card (Matching Edit Tab 1!) */}
+              <div className="p-4 bg-gradient-to-br from-amber-50 to-orange-50/40 rounded-xl border border-amber-200/90 shadow-xs">
+                <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="p-1.5 bg-amber-500 text-white rounded-lg shadow-xs">
+                      <User className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-amber-950 uppercase tracking-wider">
+                        Venue Owner &amp; Primary Contact
+                      </h4>
+                      <p className="text-[11px] text-amber-800">
+                        Owner identity, primary mobile, email &amp; booking coordination contact
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {currentVenue.listingSource && (
+                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                        Listing Source: {currentVenue.listingSource === 'ambassador' ? '👑 Ambassador' : currentVenue.listingSource === 'admin' ? '⚡ Admin' : '👤 Owner'}
+                      </span>
+                    )}
+                    {currentVenue.venueId && (
+                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-white text-slate-700 border border-amber-200">
+                        {currentVenue.venueId}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                  <div className="bg-white p-2.5 rounded-lg border border-amber-100">
+                    <span className="text-gray-500 block mb-0.5">Owner / Contact Name</span>
+                    <p className="font-bold text-gray-900">{currentVenue.ownerInfo?.fullName || currentVenue.owner?.name || 'N/A'}</p>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-lg border border-amber-100">
+                    <span className="text-gray-500 block mb-0.5">Owner Mobile</span>
+                    <p className="font-mono font-bold text-gray-900 flex items-center gap-1">
+                      <Phone className="w-3 h-3 text-amber-600" />
+                      {currentVenue.ownerInfo?.mobile || currentVenue.owner?.phone || 'N/A'}
+                    </p>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-lg border border-amber-100">
+                    <span className="text-gray-500 block mb-0.5">Owner Login Email</span>
+                    <p className="font-medium text-gray-900 truncate flex items-center gap-1" title={currentVenue.ownerInfo?.email || currentVenue.owner?.email || ''}>
+                      <Mail className="w-3 h-3 text-amber-600 flex-shrink-0" />
+                      {currentVenue.ownerInfo?.email || currentVenue.owner?.email || 'N/A'}
+                    </p>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-lg border border-amber-100">
+                    <span className="text-gray-500 block mb-0.5">Alternate / Manager Phone</span>
+                    <p className="font-mono font-semibold text-gray-900">
+                      {currentVenue.ownerInfo?.alternatePhone || currentVenue.ownerInfo?.authorisedPerson?.alternatePhone || 'None'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Authorised Person & Ambassador Remark */}
+                {(currentVenue.ownerInfo?.authorisedPerson?.fullName || currentVenue.ownerInfo?.authorisedPerson?.name || currentVenue.ambassadorRemark) && (
+                  <div className="mt-3 pt-2.5 border-t border-amber-200/70 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    {(currentVenue.ownerInfo?.authorisedPerson?.fullName || currentVenue.ownerInfo?.authorisedPerson?.name) && (
+                      <div className="bg-white/80 p-2.5 rounded-lg border border-amber-100">
+                        <span className="text-[10px] font-bold uppercase text-blue-800 block mb-0.5">Booking Authorised Person</span>
+                        <p className="font-semibold text-gray-900">
+                          {currentVenue.ownerInfo.authorisedPerson.fullName || currentVenue.ownerInfo.authorisedPerson.name}
+                          {(currentVenue.ownerInfo.authorisedPerson.designation || currentVenue.ownerInfo.authorisedPerson.role)
+                            ? ` (${currentVenue.ownerInfo.authorisedPerson.designation || currentVenue.ownerInfo.authorisedPerson.role})`
+                            : ''}
+                          {(currentVenue.ownerInfo.authorisedPerson.mobile || currentVenue.ownerInfo.authorisedPerson.phone)
+                            ? ` • ${currentVenue.ownerInfo.authorisedPerson.mobile || currentVenue.ownerInfo.authorisedPerson.phone}`
+                            : ''}
+                        </p>
+                      </div>
+                    )}
+                    {currentVenue.ambassadorRemark && (
+                      <div className="bg-amber-100/70 p-2.5 rounded-lg border border-amber-300">
+                        <span className="text-[10px] font-bold uppercase text-amber-900 flex items-center gap-1 mb-0.5">
+                          <MessageSquare className="w-3 h-3" /> Ambassador Remark
+                        </span>
+                        <p className="font-medium text-amber-950">{currentVenue.ambassadorRemark}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* Highlight Status & Booking Control Summary */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                 {/* 1. Venue Listing Lifecycle Status */}
@@ -628,39 +765,39 @@ export default function VenueDetailsModal({
             </div>
           )}
 
-          {/* Location Tab */}
+          {/* 2. Address Location Tab */}
           {activeTab === 'location' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-white p-4 rounded-xl border border-gray-200">
                 <div className="md:col-span-2">
                   <label className="text-xs font-semibold text-gray-500 block mb-1">Complete Physical Address</label>
-                  <p className="text-sm text-gray-900 bg-gray-50 p-3 rounded-lg border border-gray-200 font-medium">{venue.location?.address || 'N/A'}</p>
+                  <p className="text-sm text-gray-900 bg-gray-50 p-3 rounded-lg border border-gray-200 font-medium">{currentVenue.location?.address || 'N/A'}</p>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-gray-500 block mb-1">Landmark</label>
-                  <p className="text-sm text-gray-900 font-medium">{venue.location?.landmark || 'N/A'}</p>
+                  <p className="text-sm text-gray-900 font-medium">{currentVenue.location?.landmark || 'N/A'}</p>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-gray-500 block mb-1">Area / Locality</label>
-                  <p className="text-sm text-gray-900 font-medium">{venue.location?.area || 'N/A'}</p>
+                  <p className="text-sm text-gray-900 font-medium">{currentVenue.location?.area || 'N/A'}</p>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-gray-500 block mb-1">City</label>
-                  <p className="text-sm text-gray-900 font-medium">{venue.location?.city || 'N/A'}</p>
+                  <p className="text-sm text-gray-900 font-medium">{currentVenue.location?.city || 'N/A'}</p>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-gray-500 block mb-1">State</label>
-                  <p className="text-sm text-gray-900 font-medium">{venue.location?.state || 'N/A'}</p>
+                  <p className="text-sm text-gray-900 font-medium">{currentVenue.location?.state || 'N/A'}</p>
                 </div>
-                {venue.location?.village && (
+                {currentVenue.location?.village && (
                   <div>
                     <label className="text-xs font-semibold text-gray-500 block mb-1">Village / Ward</label>
-                    <p className="text-sm text-gray-900 font-medium">{venue.location?.village}</p>
+                    <p className="text-sm text-gray-900 font-medium">{currentVenue.location?.village}</p>
                   </div>
                 )}
                 <div>
                   <label className="text-xs font-semibold text-gray-500 block mb-1">Pincode</label>
-                  <p className="text-sm text-gray-900 font-medium">{venue.location?.pincode || 'N/A'}</p>
+                  <p className="text-sm text-gray-900 font-medium">{currentVenue.location?.pincode || 'N/A'}</p>
                 </div>
               </div>
 
@@ -668,13 +805,13 @@ export default function VenueDetailsModal({
               <div className="p-4 bg-blue-50/70 rounded-xl border border-blue-200">
                 <h4 className="text-xs font-bold text-blue-950 uppercase tracking-wider mb-3 flex items-center gap-1.5">
                   <Car className="w-4 h-4 text-blue-600" />
-                  Parking Facility & Capacity
+                  Parking Facility &amp; Capacity
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
                   <div className="bg-white p-3 rounded-lg border border-blue-100">
                     <span className="text-gray-500 block mb-1">Parking Type</span>
                     <span className="font-bold text-blue-950 px-2.5 py-0.5 rounded bg-blue-100/70 text-xs">
-                      {venue.location?.parkingDetails?.type || 'None'} Parking
+                      {currentVenue.location?.parkingDetails?.type || 'None'} Parking
                     </span>
                   </div>
                   <div className="bg-white p-3 rounded-lg border border-blue-100">
@@ -682,11 +819,11 @@ export default function VenueDetailsModal({
                       <Bike className="w-3.5 h-3.5 text-blue-600" /> 2-Wheeler / Bike
                     </span>
                     <p className="font-bold text-gray-900">
-                      {venue.location?.parkingDetails?.twoWheelerCapacity || 0} Capacity
+                      {currentVenue.location?.parkingDetails?.twoWheelerCapacity || 0} Capacity
                     </p>
                     <p className="text-[11px] text-blue-700 font-semibold mt-0.5">
-                      {(venue.location?.parkingDetails?.type === 'Paid' || Number(venue.location?.parkingDetails?.twoWheelerCharges || 0) > 0)
-                        ? `₹${venue.location?.parkingDetails?.twoWheelerCharges || 0}/bike`
+                      {(currentVenue.location?.parkingDetails?.type === 'Paid' || Number(currentVenue.location?.parkingDetails?.twoWheelerCharges || 0) > 0)
+                        ? `₹${currentVenue.location?.parkingDetails?.twoWheelerCharges || 0}/bike`
                         : 'Free of charge'}
                     </p>
                   </div>
@@ -695,23 +832,31 @@ export default function VenueDetailsModal({
                       <Car className="w-3.5 h-3.5 text-blue-600" /> 4-Wheeler / Car
                     </span>
                     <p className="font-bold text-gray-900">
-                      {venue.location?.parkingDetails?.carsCapacity || 0} Capacity
+                      {currentVenue.location?.parkingDetails?.carsCapacity || 0} Capacity
                     </p>
                     <p className="text-[11px] text-blue-700 font-semibold mt-0.5">
-                      {(venue.location?.parkingDetails?.type === 'Paid' || Number(venue.location?.parkingDetails?.carCharges || 0) > 0)
-                        ? `₹${venue.location?.parkingDetails?.carCharges || 0}/car`
+                      {(currentVenue.location?.parkingDetails?.type === 'Paid' || Number(currentVenue.location?.parkingDetails?.carCharges || 0) > 0)
+                        ? `₹${currentVenue.location?.parkingDetails?.carCharges || 0}/car`
                         : 'Free of charge'}
                     </p>
                   </div>
                   <div className="bg-white p-3 rounded-lg border border-blue-100">
                     <span className="text-gray-500 block mb-1">Valet Parking</span>
-                    <span className={`font-bold px-2.5 py-0.5 rounded text-xs inline-block ${
-                      venue.servicesAvailable?.includes('Valet Parking')
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-gray-100 text-gray-600'
-                    }`}>
-                      {venue.servicesAvailable?.includes('Valet Parking') ? '✓ Available' : '✗ Not Available'}
-                    </span>
+                    {(() => {
+                      const hasValet = Boolean(
+                        currentVenue.location?.parkingDetails?.valetAvailable ||
+                        currentVenue.location?.parkingDetails?.valetParking ||
+                        currentVenue.servicesAvailable?.includes('Valet Parking') ||
+                        additionalFacilitiesList.some(f => /valet/i.test(f?.name || ''))
+                      );
+                      return (
+                        <span className={`font-bold px-2.5 py-0.5 rounded text-xs inline-block ${
+                          hasValet ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'
+                        }`}>
+                          {hasValet ? '✓ Available' : '✗ Not Available'}
+                        </span>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -720,51 +865,50 @@ export default function VenueDetailsModal({
               <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
                 <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wider mb-3 flex items-center gap-1.5">
                   <Navigation className="w-4 h-4 text-primary-600" />
-                  Transit & Connectivity
+                  Transit &amp; Connectivity
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <span className="text-xs text-gray-500 flex items-center gap-1 mb-1">
                       <Train className="w-3.5 h-3.5 text-purple-600" /> Nearest Metro Station
                     </span>
-                    <p className="text-xs font-semibold text-gray-900">{venue.location?.nearestMetro || venue.location?.nearestMetroTrain || 'Not provided'}</p>
+                    <p className="text-xs font-semibold text-gray-900">{currentVenue.location?.nearestMetro || currentVenue.location?.nearestMetroTrain || 'Not provided'}</p>
                   </div>
                   <div>
                     <span className="text-xs text-gray-500 flex items-center gap-1 mb-1">
                       <Bus className="w-3.5 h-3.5 text-emerald-600" /> Nearest Bus / Auto Stand
                     </span>
-                    <p className="text-xs font-semibold text-gray-900">{venue.location?.nearestBusStop || venue.location?.nearestBusAuto || 'Not provided'}</p>
+                    <p className="text-xs font-semibold text-gray-900">{currentVenue.location?.nearestBusStop || currentVenue.location?.nearestBusAuto || 'Not provided'}</p>
                   </div>
                   <div>
                     <span className="text-xs text-gray-500 flex items-center gap-1 mb-1">
                       <Train className="w-3.5 h-3.5 text-orange-600" /> Nearest Railway Station
                     </span>
-                    <p className="text-xs font-semibold text-gray-900">{venue.location?.nearestRailway || 'Not provided'}</p>
+                    <p className="text-xs font-semibold text-gray-900">{currentVenue.location?.nearestRailway || 'Not provided'}</p>
                   </div>
                 </div>
               </div>
 
-              {venue.location?.googleMapLink && (
+              {currentVenue.location?.googleMapLink && (
                 <div>
                   <label className="text-xs font-semibold text-gray-500 block mb-1">Google Maps Direction Link</label>
                   <a
-                    href={venue.location.googleMapLink}
+                    href={currentVenue.location.googleMapLink}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-primary-600 hover:text-primary-700 underline text-xs font-bold inline-flex items-center gap-1.5 bg-primary-50 px-3 py-2 rounded-lg border border-primary-200"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" /> Open Google Maps Direction ({venue.location.googleMapLink}) →
+                    <ExternalLink className="w-3.5 h-3.5" /> Open Google Maps Direction ({currentVenue.location.googleMapLink}) →
                   </a>
                 </div>
               )}
             </div>
           )}
 
-          {/* Amenities Tab */}
+          {/* 3. Amenities Tab */}
           {activeTab === 'amenities' && (
-            <div className="space-y-5">
-              {/* 4 Categorized Amenity Groups */}
-              {(() => {
+            <div className="space-y-4">
+              {basicAmenitiesList.length > 0 ? (() => {
                 const groups = {
                   'Basic Facilities': [],
                   'Meeting / Conference Facilities': [],
@@ -833,58 +977,123 @@ export default function VenueDetailsModal({
                     </div>
                   );
                 });
-              })()}
+              })() : (
+                <div className="text-center py-10 bg-gray-50 rounded-xl border border-dashed border-gray-300">
+                  <Sparkles className="w-10 h-10 text-gray-300 mx-auto mb-2" />
+                  <p className="text-sm font-semibold text-gray-600">No amenities selected for this venue yet</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 4. Catering Facility Tab */}
+          {activeTab === 'catering' && (
+            <div className="space-y-4">
+              {/* Catering Status Summary Cards */}
+              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
+                <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                  <UtensilsCrossed className="w-4 h-4 text-amber-600" />
+                  Catering Facility &amp; Kitchen Options
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                  <div className="bg-white p-3 rounded-lg border border-slate-200">
+                    <span className="text-gray-500 block mb-1">In-House Catering</span>
+                    <span className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] inline-block ${
+                      inHouseCateringActive ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'
+                    }`}>
+                      {inHouseCateringActive ? '✓ Available' : '✗ Not Offered'}
+                    </span>
+                  </div>
+                  <div className="bg-white p-3 rounded-lg border border-slate-200">
+                    <span className="text-gray-500 block mb-1">Outside Catering</span>
+                    <span className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] inline-block ${
+                      cf.outsideCateringAllowed ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'
+                    }`}>
+                      {cf.outsideCateringAllowed ? '✓ Allowed' : '✗ Not Allowed'}
+                    </span>
+                  </div>
+                  <div className="bg-white p-3 rounded-lg border border-slate-200">
+                    <span className="text-gray-500 block mb-1">Food Type Served</span>
+                    <span className="px-2.5 py-0.5 rounded-full font-bold text-[11px] bg-amber-100 text-amber-900 inline-block">
+                      {currentVenue.foodType || 'Veg'}
+                    </span>
+                  </div>
+                  <div className="bg-white p-3 rounded-lg border border-slate-200">
+                    <span className="text-gray-500 block mb-1">Kitchen / Dining Access</span>
+                    <p className="font-semibold text-gray-900">
+                      {cateringKitchenAccess?.available
+                        ? `Kitchen: ${cateringKitchenAccess.type || 'Included'}${cateringKitchenAccess.charges ? ` (₹${cateringKitchenAccess.charges})` : ''}`
+                        : cateringDiningArea?.available
+                        ? `Dining: ${cateringDiningArea.type || 'Included'}`
+                        : 'Not specified'}
+                    </p>
+                  </div>
+                </div>
+              </div>
 
               {/* Beverages */}
-              {venue.amenities?.beverages && venue.amenities.beverages.filter(b => b.available).length > 0 && (
+              {cateringBeverages.length > 0 && (
                 <div className="p-4 bg-blue-50/70 rounded-xl border border-blue-200">
                   <h3 className="text-xs font-bold uppercase tracking-wider mb-3 text-blue-950 flex items-center gap-1.5">
-                    <Coffee className="w-4 h-4 text-blue-600" /> Beverages Offered
+                    <Coffee className="w-4 h-4 text-blue-600" /> Beverages Offered ({cateringBeverages.length})
                   </h3>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {venue.amenities.beverages.filter(b => b.available).map((bev, idx) => (
+                    {cateringBeverages.map((bev, idx) => (
                       <div key={idx} className="bg-white rounded-lg p-2.5 border border-blue-100 shadow-xs">
                         <p className="font-bold text-gray-900 text-xs mb-0.5">{bev.name}</p>
                         {bev.brand && <p className="text-[10px] text-gray-500">Brand: {bev.brand}</p>}
-                        {bev.ratePerUnit && <p className="text-xs text-blue-700 font-bold mt-1">₹{bev.ratePerUnit}/unit</p>}
+                        {Number(bev.ratePerUnit) > 0 && <p className="text-xs text-blue-700 font-bold mt-1">₹{bev.ratePerUnit}/unit</p>}
                       </div>
                     ))}
                   </div>
                 </div>
               )}
 
-              {/* Refreshment/Food */}
-              {venue.amenities?.refreshmentFood && venue.amenities.refreshmentFood.filter(f => f.available).length > 0 && (
+              {/* Breakfast / Refreshment Snacks */}
+              {cateringBreakfast.length > 0 && (
                 <div className="p-4 bg-orange-50/70 rounded-xl border border-orange-200">
                   <h3 className="text-xs font-bold uppercase tracking-wider mb-3 text-orange-950 flex items-center gap-1.5">
-                    <Utensils className="w-4 h-4 text-orange-600" /> Refreshments & Snacks
+                    <Utensils className="w-4 h-4 text-orange-600" /> Breakfast &amp; Refreshments ({cateringBreakfast.length})
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {venue.amenities.refreshmentFood.filter(f => f.available).map((food, idx) => (
-                      <div key={idx} className="bg-white rounded-lg p-2.5 border border-orange-100 shadow-xs flex items-center justify-between">
+                    {cateringBreakfast.map((food, idx) => (
+                      <div key={idx} className="bg-white rounded-lg p-2.5 border border-orange-100 shadow-xs flex items-center justify-between gap-2">
                         <div>
                           <p className="font-bold text-gray-900 text-xs">{food.name}</p>
                           {food.items && <p className="text-[11px] text-gray-500 mt-0.5">{food.items}</p>}
                         </div>
-                        {food.ratePerPlate && <span className="text-xs font-bold text-orange-700 bg-orange-50 px-2 py-1 rounded">₹{food.ratePerPlate}/plate</span>}
+                        {Number(food.ratePerPlate) > 0 && (
+                          <span className="text-xs font-bold text-orange-700 bg-orange-50 px-2 py-1 rounded whitespace-nowrap">₹{food.ratePerPlate}/plate</span>
+                        )}
                       </div>
                     ))}
                   </div>
                 </div>
               )}
 
-              {/* Lunch Thalis */}
-              {venue.amenities?.lunchThalis && venue.amenities.lunchThalis.filter(t => t.available !== false).length > 0 && (
+              {/* Lunch / Dinner Buffets & Thalis */}
+              {cateringLunchDinner.length > 0 && (
                 <div className="p-4 bg-amber-50/70 rounded-xl border border-amber-200">
                   <h3 className="text-xs font-bold uppercase tracking-wider mb-3 text-amber-950 flex items-center gap-1.5">
-                    <Utensils className="w-4 h-4 text-amber-600" /> Lunch Thalis & Meal Packages
+                    <UtensilsCrossed className="w-4 h-4 text-amber-600" /> Lunch &amp; Dinner Packages ({cateringLunchDinner.length})
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {venue.amenities.lunchThalis.filter(t => t.available !== false).map((thali, idx) => (
+                    {cateringLunchDinner.map((thali, idx) => (
                       <div key={idx} className="bg-white rounded-xl p-3 border border-amber-200 shadow-xs">
-                        <h4 className="font-bold text-gray-900 text-xs mb-2 text-amber-950">{thali.thaliType || thali.type}</h4>
-                        {thali.categories && thali.categories.map((cat, catIdx) => (
-                          <div key={catIdx} className="bg-amber-50/50 rounded-lg p-2 mb-1.5 text-xs flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <h4 className="font-bold text-xs text-amber-950">{thali.name || thali.thaliType || thali.type}</h4>
+                          <div className="flex items-center gap-1.5">
+                            {thali.foodType && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">{thali.foodType}</span>
+                            )}
+                            {Number(thali.ratePerPlate) > 0 && (
+                              <span className="text-xs font-bold text-amber-900 bg-amber-50 px-2 py-0.5 rounded">₹{thali.ratePerPlate}/plate</span>
+                            )}
+                          </div>
+                        </div>
+                        {thali.items && <p className="text-[11px] text-gray-600 mb-1.5">{thali.items}</p>}
+                        {Array.isArray(thali.categories) && thali.categories.map((cat, catIdx) => (
+                          <div key={catIdx} className="bg-amber-50/50 rounded-lg p-2 mb-1 text-xs flex items-center justify-between">
                             <span className="font-medium text-gray-800">{cat.category}</span>
                             <span className="font-bold text-amber-800">₹{cat.ratePerPlate}/plate</span>
                           </div>
@@ -895,36 +1104,67 @@ export default function VenueDetailsModal({
                 </div>
               )}
 
-              {/* Kitchen & Dining Access */}
-              {(venue.amenities?.kitchenAccess?.available || venue.amenities?.diningArea?.available) && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {venue.amenities?.kitchenAccess?.available && (
-                    <div className="bg-purple-50/80 rounded-xl p-3.5 border border-purple-200 text-xs">
-                      <p className="font-bold text-purple-950 mb-1">Kitchen Access</p>
-                      <p className="text-gray-700">{venue.amenities.kitchenAccess.type} {venue.amenities.kitchenAccess.charges ? `(₹${venue.amenities.kitchenAccess.charges})` : ''}</p>
-                    </div>
-                  )}
-                  {venue.amenities?.diningArea?.available && (
-                    <div className="bg-purple-50/80 rounded-xl p-3.5 border border-purple-200 text-xs">
-                      <p className="font-bold text-purple-950 mb-1">Dining Area Access</p>
-                      <p className="text-gray-700">{venue.amenities.diningArea.type} {venue.amenities.diningArea.charges ? `(₹${venue.amenities.diningArea.charges})` : ''}</p>
-                    </div>
-                  )}
+              {!inHouseCateringActive && (
+                <div className="text-center py-6 bg-gray-50 rounded-xl border border-dashed border-gray-300 text-xs text-gray-500">
+                  No in-house catering menus are enabled for this venue.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 5. Additional Facilities Tab */}
+          {activeTab === 'facilities' && (
+            <div className="space-y-4">
+              {additionalFacilitiesList.length > 0 ? (
+                <div className="p-4 bg-emerald-50/70 rounded-xl border border-emerald-200">
+                  <h3 className="text-xs font-bold uppercase tracking-wider mb-3 text-emerald-950 flex items-center gap-1.5">
+                    <Layers className="w-4 h-4 text-emerald-600" /> Additional Facilities &amp; Event Services ({additionalFacilitiesList.length})
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {additionalFacilitiesList.map((fac, idx) => (
+                      <div key={idx} className="bg-white rounded-xl p-3.5 border border-emerald-100 shadow-xs flex flex-col justify-between gap-2">
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-emerald-950 text-xs flex items-center gap-1.5">
+                              <Check className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
+                              {fac.name}
+                            </span>
+                            <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${
+                              fac.type === 'Paid' ? 'bg-orange-100 text-orange-700' : 'bg-emerald-100 text-emerald-700'
+                            }`}>
+                              {fac.type === 'Paid'
+                                ? `Paid${Number(fac.charges) > 0 ? ` • ₹${Number(fac.charges).toLocaleString('en-IN')}` : ''}`
+                                : (fac.type || 'Included')}
+                            </span>
+                          </div>
+                          {fac.description && (
+                            <p className="text-[11px] text-gray-500 mt-1">{fac.description}</p>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="text-center py-8 bg-gray-50 rounded-xl border border-dashed border-gray-300">
+                  <Layers className="w-10 h-10 text-gray-300 mx-auto mb-2" />
+                  <p className="text-sm font-semibold text-gray-600">No additional facilities selected</p>
                 </div>
               )}
 
-              {/* Additional Facilities */}
-              {additionalFacilitiesList.length > 0 && (
-                <div className="p-4 bg-emerald-50/70 rounded-xl border border-emerald-200">
-                  <h3 className="text-xs font-bold uppercase tracking-wider mb-3 text-emerald-950 flex items-center gap-1.5">
-                    <Shield className="w-4 h-4 text-emerald-600" /> Additional Facilities & Safety
-                  </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {additionalFacilitiesList.map((amenity, idx) => (
-                      <div key={idx} className="bg-white rounded-lg p-2.5 border border-emerald-100 shadow-xs flex items-center gap-2">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-                        <span className="font-medium text-emerald-950 text-xs">{amenity.name}</span>
-                      </div>
+              {/* Partner Services Available */}
+              {currentVenue.servicesAvailable && currentVenue.servicesAvailable.length > 0 && (
+                <div className="bg-indigo-50/70 p-4 rounded-xl border border-indigo-200">
+                  <h4 className="text-xs font-bold text-indigo-950 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-indigo-600" />
+                    Event Services Supported At Venue ({currentVenue.servicesAvailable.length})
+                  </h4>
+                  <div className="flex flex-wrap gap-2">
+                    {currentVenue.servicesAvailable.map((srv, idx) => (
+                      <span key={idx} className="px-3 py-1.5 bg-white text-indigo-900 rounded-lg text-xs font-semibold border border-indigo-200 shadow-xs flex items-center gap-1.5">
+                        <Check className="w-3.5 h-3.5 text-indigo-600" />
+                        {srv}
+                      </span>
                     ))}
                   </div>
                 </div>
@@ -932,337 +1172,553 @@ export default function VenueDetailsModal({
             </div>
           )}
 
-          {/* Pricing & Timings Tab */}
-          {activeTab === 'pricing' && (
-            <div className="space-y-5">
-              {/* Pricing Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {venue.pricing?.perHour && (
-                  <div className="bg-blue-50/80 rounded-xl p-3.5 border border-blue-200">
-                    <h4 className="font-bold text-blue-900 text-xs uppercase mb-2">Per Hour Pricing</h4>
-                    <div className="space-y-1 text-xs">
-                      <div className="flex justify-between bg-white p-2 rounded">
-                        <span className="text-gray-500">Weekday:</span>
-                        <span className="font-bold text-primary-600">₹{venue.pricing.perHour.weekday}/hr</span>
-                      </div>
-                      <div className="flex justify-between bg-white p-2 rounded">
-                        <span className="text-gray-500">Weekend:</span>
-                        <span className="font-bold text-primary-600">₹{venue.pricing.perHour.weekend}/hr</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-                {venue.pricing?.halfDay && (
-                  <div className="bg-emerald-50/80 rounded-xl p-3.5 border border-emerald-200">
-                    <h4 className="font-bold text-emerald-900 text-xs uppercase mb-2">Half Day (4 hrs)</h4>
-                    <div className="space-y-1 text-xs">
-                      <div className="flex justify-between bg-white p-2 rounded">
-                        <span className="text-gray-500">Weekday:</span>
-                        <span className="font-bold text-emerald-700">₹{venue.pricing.halfDay.weekday}</span>
-                      </div>
-                      <div className="flex justify-between bg-white p-2 rounded">
-                        <span className="text-gray-500">Weekend:</span>
-                        <span className="font-bold text-emerald-700">₹{venue.pricing.halfDay.weekend}</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-                {venue.pricing?.fullDay && (
-                  <div className="bg-purple-50/80 rounded-xl p-3.5 border border-purple-200">
-                    <h4 className="font-bold text-purple-900 text-xs uppercase mb-2">Full Day (8+ hrs)</h4>
-                    <div className="space-y-1 text-xs">
-                      <div className="flex justify-between bg-white p-2 rounded">
-                        <span className="text-gray-500">Weekday:</span>
-                        <span className="font-bold text-purple-700">₹{venue.pricing.fullDay.weekday}</span>
-                      </div>
-                      <div className="flex justify-between bg-white p-2 rounded">
-                        <span className="text-gray-500">Weekend:</span>
-                        <span className="font-bold text-purple-700">₹{venue.pricing.fullDay.weekend}</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
+          {/* 6. Pricing & Taxes Tab */}
+          {activeTab === 'pricing' && (() => {
+            const hasOnlyRent = selectedPricingModels.includes('onlyRent') ||
+              Number(vp.onlyRent?.hourly?.rate) > 0 || Number(vp.onlyRent?.halfDay?.rate) > 0 || Number(vp.onlyRent?.fullDay?.rate) > 0;
+            const hasRentWithAmenities = selectedPricingModels.includes('rentWithAmenities') ||
+              Number(vp.rentWithAmenities?.hourly?.rate) > 0 || Number(vp.rentWithAmenities?.halfDay?.rate) > 0 || Number(vp.rentWithAmenities?.fullDay?.rate) > 0;
+            const hasPerPax = selectedPricingModels.includes('perPax') ||
+              Object.values(vp.perPax || {}).some(pkg => Number(pkg?.rate) > 0);
+            const customPackages = Array.isArray(vp.customPricing?.packages) ? vp.customPricing.packages : [];
+            const hasCustomPricing = selectedPricingModels.includes('customPricing') ||
+              Number(vp.customPricing?.hourly?.rate) > 0 || Number(vp.customPricing?.halfDay?.rate) > 0 ||
+              Number(vp.customPricing?.fullDay?.rate) > 0 || customPackages.length > 0;
 
-              {/* Extra Hour Rate */}
-              {venue.pricing?.extraHourRate && (
-                <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 flex items-center justify-between text-xs">
-                  <div>
-                    <span className="font-bold text-amber-900 block">Extra Hour Overtime Charge</span>
-                    <span className="text-gray-500">Applicable for hours extending beyond booked slot</span>
-                  </div>
-                  <div className="flex gap-3">
-                    <span className="font-semibold text-gray-700">Weekday: <strong>₹{venue.pricing.extraHourRate.weekday}/hr</strong></span>
-                    <span className="font-semibold text-gray-700">Weekend: <strong>₹{venue.pricing.extraHourRate.weekend}/hr</strong></span>
-                  </div>
-                </div>
-              )}
-
-              {/* Taxes & GST Settings Card */}
-              <div className="p-4 bg-teal-50/70 rounded-xl border border-teal-200">
-                <h4 className="text-xs font-bold text-teal-950 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-                  <CreditCard className="w-4 h-4 text-teal-600" />
-                  Taxes & GST Configuration
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                  <div className="bg-white p-3 rounded-lg border border-teal-100 shadow-xs">
-                    <span className="text-gray-500 block mb-1">GST Application Mode</span>
-                    <span className="font-bold text-teal-950 px-2 py-0.5 rounded bg-teal-100/70 text-xs">
-                      {venue.taxSettings?.gstType || (venue.ownerInfo?.hasGST ? 'Extra (Exclusive)' : 'Not Applicable')}
-                    </span>
-                  </div>
-                  <div className="bg-white p-3 rounded-lg border border-teal-100 shadow-xs">
-                    <span className="text-gray-500 block mb-1">Applicable GST Rate</span>
-                    <p className="font-bold text-gray-900 text-sm">
-                      {venue.taxSettings?.gstRate ? `${venue.taxSettings.gstRate}%` : '18% Standard'}
-                    </p>
-                  </div>
-                  <div className="bg-white p-3 rounded-lg border border-teal-100 shadow-xs">
-                    <span className="text-gray-500 block mb-1">GSTIN Registration Number</span>
-                    <p className="font-mono font-bold text-teal-950">
-                      {venue.taxSettings?.gstin || venue.ownerInfo?.gstNumber || venue.documents?.gstNumber || 'Not provided / Unregistered'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Availability & Operating Schedule */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-2">
-                  <h4 className="text-xs font-bold text-gray-900 uppercase flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 text-blue-600" /> Physical Operating Hours
+            return (
+              <div className="space-y-5">
+                {/* Active Pricing Models Bar */}
+                <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
+                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                    <IndianRupee className="w-4 h-4 text-primary-600" />
+                    Configured Pricing Models
                   </h4>
-                  <p className="text-xs text-gray-700">
-                    Opens: <strong>{venue.availability?.openingTime || venue.pricing?.openingTime || '09:00'}</strong> — Closes: <strong>{venue.availability?.closingTime || venue.pricing?.closingTime || '22:00'}</strong>
-                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { key: 'onlyRent', label: '1. Only Rent', active: hasOnlyRent },
+                      { key: 'rentWithAmenities', label: '2. Rent with Included Amenities', active: hasRentWithAmenities },
+                      { key: 'perPax', label: '3. Per Pax (Food Packages)', active: hasPerPax },
+                      { key: 'customPricing', label: '4. Custom Price Model', active: hasCustomPricing }
+                    ].map((m) => (
+                      <span key={m.key} className={`px-3 py-1.5 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 ${
+                        m.active
+                          ? 'bg-primary-50 text-primary-700 border-primary-300'
+                          : 'bg-white text-gray-400 border-gray-200'
+                      }`}>
+                        <span>{m.active ? '✓' : '—'}</span> {m.label}
+                      </span>
+                    ))}
+                  </div>
                 </div>
 
-                <div className="p-4 bg-indigo-50 rounded-xl border border-indigo-200 space-y-2">
-                  <h4 className="text-xs font-bold text-indigo-950 uppercase flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-indigo-600" /> Online Booking Window
-                  </h4>
-                  <p className="text-xs text-indigo-900">
-                    Accepting Bookings: <strong>{onlineBookingSched?.openingTime || '06:00'}</strong> to <strong>{onlineBookingSched?.closingTime || '02:00 next day'}</strong>
-                  </p>
-                </div>
-              </div>
+                {/* Model 1: Only Rent */}
+                {hasOnlyRent && (
+                  <div className="p-4 bg-blue-50/70 rounded-xl border border-blue-200 space-y-2.5">
+                    <h4 className="text-xs font-bold text-blue-950 uppercase tracking-wider flex items-center gap-1.5">
+                      <IndianRupee className="w-4 h-4 text-blue-600" /> Model 1: Only Rent Rates
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div className="bg-white p-3 rounded-lg border border-blue-100">
+                        <span className="text-gray-500 block mb-0.5">Hourly Rate</span>
+                        <p className="text-base font-bold text-blue-900">
+                          {Number(vp.onlyRent?.hourly?.rate) > 0 ? `₹${Number(vp.onlyRent.hourly.rate).toLocaleString('en-IN')}/hr` : 'Not set'}
+                        </p>
+                      </div>
+                      <div className="bg-white p-3 rounded-lg border border-blue-100">
+                        <span className="text-gray-500 block mb-0.5">Half-Day Rate (4 hrs)</span>
+                        <p className="text-base font-bold text-blue-900">
+                          {Number(vp.onlyRent?.halfDay?.rate) > 0 ? `₹${Number(vp.onlyRent.halfDay.rate).toLocaleString('en-IN')}` : 'Not set'}
+                        </p>
+                      </div>
+                      <div className="bg-white p-3 rounded-lg border border-blue-100">
+                        <span className="text-gray-500 block mb-0.5">Full-Day Rate (8+ hrs)</span>
+                        <p className="text-base font-bold text-blue-900">
+                          {Number(vp.onlyRent?.fullDay?.rate) > 0 ? `₹${Number(vp.onlyRent.fullDay.rate).toLocaleString('en-IN')}` : 'Not set'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
-              {/* Advance Booking & Confirmation Rules */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="p-3.5 bg-gray-50 rounded-xl border border-gray-200">
-                  <span className="text-xs text-gray-500 block mb-1">Minimum Advance Booking Rule:</span>
-                  <p className="text-sm font-bold text-primary-600">
-                    {venue.availability?.advanceBookingRule || venue.pricing?.advanceBookingRule || '1 Day'}
-                  </p>
-                </div>
-                <div className="p-3.5 bg-gray-50 rounded-xl border border-gray-200">
-                  <span className="text-xs text-gray-500 block mb-1">Maximum Time to Confirm Booking:</span>
-                  <p className="text-sm font-bold text-amber-600">
-                    {venue.availability?.confirmationHours ?? venue.pricing?.confirmationHours ?? 3} Hours
-                  </p>
-                </div>
-              </div>
+                {/* Model 2: Rent with Included Amenities */}
+                {hasRentWithAmenities && (
+                  <div className="p-4 bg-emerald-50/70 rounded-xl border border-emerald-200 space-y-2.5">
+                    <h4 className="text-xs font-bold text-emerald-950 uppercase tracking-wider flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-emerald-600" /> Model 2: Rent with Included Amenities
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div className="bg-white p-3 rounded-lg border border-emerald-100">
+                        <span className="text-gray-500 block mb-0.5">Hourly Rate</span>
+                        <p className="text-base font-bold text-emerald-900">
+                          {Number(vp.rentWithAmenities?.hourly?.rate) > 0 ? `₹${Number(vp.rentWithAmenities.hourly.rate).toLocaleString('en-IN')}/hr` : 'Not set'}
+                        </p>
+                      </div>
+                      <div className="bg-white p-3 rounded-lg border border-emerald-100">
+                        <span className="text-gray-500 block mb-0.5">Half-Day Rate (4 hrs)</span>
+                        <p className="text-base font-bold text-emerald-900">
+                          {Number(vp.rentWithAmenities?.halfDay?.rate) > 0 ? `₹${Number(vp.rentWithAmenities.halfDay.rate).toLocaleString('en-IN')}` : 'Not set'}
+                        </p>
+                      </div>
+                      <div className="bg-white p-3 rounded-lg border border-emerald-100">
+                        <span className="text-gray-500 block mb-0.5">Full-Day Rate (8+ hrs)</span>
+                        <p className="text-base font-bold text-emerald-900">
+                          {Number(vp.rentWithAmenities?.fullDay?.rate) > 0 ? `₹${Number(vp.rentWithAmenities.fullDay.rate).toLocaleString('en-IN')}` : 'Not set'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
-              {/* Available Days */}
-              <div>
-                <label className="text-xs font-semibold text-gray-500 block mb-1.5">Available Days of Week</label>
-                <div className="flex flex-wrap gap-1.5">
-                  {(venue.availability?.availableDays || venue.pricing?.availableDays || ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']).map((d) => (
-                    <span key={d} className="px-3 py-1 bg-green-100 text-green-800 rounded-lg text-xs font-semibold">
-                      ✓ {d}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
+                {/* Model 3: Per Pax */}
+                {hasPerPax && (
+                  <div className="p-4 bg-amber-50/70 rounded-xl border border-amber-200 space-y-2.5">
+                    <h4 className="text-xs font-bold text-amber-950 uppercase tracking-wider flex items-center gap-1.5">
+                      <UtensilsCrossed className="w-4 h-4 text-amber-600" /> Model 3: Per Pax Rates (Per Person)
+                    </h4>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                      {[
+                        { label: 'Without Food', val: vp.perPax?.withoutFood?.rate, minPax: vp.perPax?.withoutFood?.minPax },
+                        { label: 'Breakfast Only', val: vp.perPax?.breakfastOnly?.rate ?? vp.perPax?.onlyBreakfast?.rate, minPax: vp.perPax?.breakfastOnly?.minPax },
+                        { label: 'Breakfast + Lunch', val: vp.perPax?.breakfastLunch?.rate, minPax: vp.perPax?.breakfastLunch?.minPax },
+                        { label: 'Lunch Only', val: vp.perPax?.lunchOnly?.rate ?? vp.perPax?.onlyLunch?.rate, minPax: vp.perPax?.lunchOnly?.minPax },
+                        { label: 'Dinner Only', val: vp.perPax?.dinnerOnly?.rate ?? vp.perPax?.onlyDinner?.rate, minPax: vp.perPax?.dinnerOnly?.minPax },
+                        { label: 'All Meals', val: vp.perPax?.allMeals?.rate, minPax: vp.perPax?.allMeals?.minPax }
+                      ].map((pp) => (
+                        <div key={pp.label} className="bg-white p-3 rounded-lg border border-amber-100">
+                          <span className="text-gray-500 block mb-0.5">{pp.label}</span>
+                          <p className="font-bold text-amber-900">
+                            {Number(pp.val) > 0 ? `₹${Number(pp.val).toLocaleString('en-IN')} / pax` : 'Not set'}
+                          </p>
+                          {Number(pp.val) > 0 && Number(pp.minPax) > 0 && (
+                            <span className="text-[10px] text-amber-700 font-medium">Min {pp.minPax} pax</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
-          {/* Images Tab */}
-          {activeTab === 'images' && (
-            <div className="space-y-4">
-              {venue.images && venue.images.length > 0 ? (
-                ['Featured', 'Front / Entrance', 'Main Hall / Space', 'Additional Hall', 'Seating Area', 'Stage', 'Dining Area', 'Kitchen', 'Bedroom', 'Washroom', 'Parking', 'Garden / Lawn', 'Outdoor Area', 'Exterior', 'Interior', 'Amenities', 'Other', 'Additional'].map(category => {
-                  const categoryImages = venue.images.filter(img => img.category === category);
-                  if (categoryImages.length === 0) return null;
-                  
-                  return (
-                    <div key={category}>
-                      <h3 className="text-xs font-bold uppercase tracking-wider mb-2 text-gray-800">{category} Photos ({categoryImages.length})</h3>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                        {categoryImages.map((img, idx) => (
-                          <div key={idx} className="relative group rounded-xl overflow-hidden border border-gray-200 shadow-xs bg-slate-100">
-                            <img
-                              src={img.url}
-                              alt={`${category} ${idx + 1}`}
-                              className="w-full h-32 object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                            {img.isFeatured && (
-                              <span className="absolute top-1.5 right-1.5 bg-yellow-500 text-white text-[10px] px-2 py-0.5 rounded font-bold shadow-xs">
-                                ⭐ Featured Cover
-                              </span>
+                {/* Model 4: Custom Price Model + Bookable Areas */}
+                {hasCustomPricing && (
+                  <div className="p-4 bg-violet-50/70 rounded-xl border border-violet-200 space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <h4 className="text-xs font-bold text-violet-950 uppercase tracking-wider flex items-center gap-1.5">
+                        <Layers className="w-4 h-4 text-violet-600" />
+                        Model 4: Custom Price Model {vp.customPricing?.name ? `— ${vp.customPricing.name}` : ''}
+                      </h4>
+                      {customPackages.length > 0 && (
+                        <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-800 border border-violet-300">
+                          {customPackages.length} Bookable Area{customPackages.length > 1 ? 's' : ''}
+                        </span>
+                      )}
+                    </div>
+
+                    {(Number(vp.customPricing?.hourly?.rate) > 0 || Number(vp.customPricing?.halfDay?.rate) > 0 || Number(vp.customPricing?.fullDay?.rate) > 0) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                        <div className="bg-white p-2.5 rounded-lg border border-violet-100">
+                          <span className="text-gray-500 block">Custom Hourly</span>
+                          <p className="font-bold text-violet-900">₹{Number(vp.customPricing?.hourly?.rate || 0).toLocaleString('en-IN')}/hr</p>
+                        </div>
+                        <div className="bg-white p-2.5 rounded-lg border border-violet-100">
+                          <span className="text-gray-500 block">Custom Half-Day</span>
+                          <p className="font-bold text-violet-900">₹{Number(vp.customPricing?.halfDay?.rate || 0).toLocaleString('en-IN')}</p>
+                        </div>
+                        <div className="bg-white p-2.5 rounded-lg border border-violet-100">
+                          <span className="text-gray-500 block">Custom Full-Day</span>
+                          <p className="font-bold text-violet-900">₹{Number(vp.customPricing?.fullDay?.rate || 0).toLocaleString('en-IN')}</p>
+                        </div>
+                      </div>
+                    )}
+
+                    {customPackages.length > 0 && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {customPackages.map((sp, idx) => (
+                          <div key={idx} className="bg-white p-3 rounded-xl border border-violet-200 shadow-xs flex gap-3">
+                            {sp.photo && (
+                              <a href={sp.photo} target="_blank" rel="noreferrer" className="flex-shrink-0">
+                                <img src={sp.photo} alt={sp.name || `Space ${idx + 1}`} className="w-16 h-16 rounded-lg object-cover border border-violet-100" />
+                              </a>
                             )}
-                            <a
-                              href={img.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-1"
-                            >
-                              <Download className="w-3.5 h-3.5" /> View Photo
-                            </a>
+                            <div className="flex-1 min-w-0 text-xs space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="font-bold text-gray-900 truncate">{sp.name || `Space #${idx + 1}`}</p>
+                                {sp.capacity && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-violet-100 text-violet-800 whitespace-nowrap">
+                                    Cap: {sp.capacity}
+                                  </span>
+                                )}
+                              </div>
+                              {sp.description && <p className="text-[11px] text-gray-500 line-clamp-2">{sp.description}</p>}
+                              <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-bold text-violet-900">
+                                {Number(sp.hourlyRate) > 0 && <span className="bg-violet-50 px-2 py-0.5 rounded">Hr: ₹{Number(sp.hourlyRate).toLocaleString('en-IN')}</span>}
+                                {Number(sp.halfDayRate) > 0 && <span className="bg-violet-50 px-2 py-0.5 rounded">Half: ₹{Number(sp.halfDayRate).toLocaleString('en-IN')}</span>}
+                                {Number(sp.fullDayRate) > 0 && <span className="bg-violet-50 px-2 py-0.5 rounded">Full: ₹{Number(sp.fullDayRate).toLocaleString('en-IN')}</span>}
+                              </div>
+                            </div>
                           </div>
                         ))}
                       </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Base Weekday / Weekend Breakdown */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {vp.perHour && (
+                    <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
+                      <h4 className="font-bold text-slate-800 text-xs uppercase mb-2">Hourly Rent (Base / Synced)</h4>
+                      <div className="space-y-1 text-xs">
+                        <div className="flex justify-between bg-white p-2 rounded">
+                          <span className="text-gray-500">Weekday:</span>
+                          <span className="font-bold text-primary-600">₹{vp.perHour.weekday || 0}/hr</span>
+                        </div>
+                        <div className="flex justify-between bg-white p-2 rounded">
+                          <span className="text-gray-500">Weekend:</span>
+                          <span className="font-bold text-primary-600">₹{vp.perHour.weekend || 0}/hr</span>
+                        </div>
+                      </div>
                     </div>
-                  );
-                })
-              ) : (
-                <div className="text-center py-8">
-                  <ImageIcon className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-                  <p className="text-gray-500 text-sm">No images uploaded</p>
+                  )}
+                  {vp.halfDay && (
+                    <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
+                      <h4 className="font-bold text-slate-800 text-xs uppercase mb-2">Half Day (4 hrs Base)</h4>
+                      <div className="space-y-1 text-xs">
+                        <div className="flex justify-between bg-white p-2 rounded">
+                          <span className="text-gray-500">Weekday:</span>
+                          <span className="font-bold text-emerald-700">₹{vp.halfDay.weekday || 0}</span>
+                        </div>
+                        <div className="flex justify-between bg-white p-2 rounded">
+                          <span className="text-gray-500">Weekend:</span>
+                          <span className="font-bold text-emerald-700">₹{vp.halfDay.weekend || 0}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {vp.fullDay && (
+                    <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
+                      <h4 className="font-bold text-slate-800 text-xs uppercase mb-2">Full Day (8+ hrs Base)</h4>
+                      <div className="space-y-1 text-xs">
+                        <div className="flex justify-between bg-white p-2 rounded">
+                          <span className="text-gray-500">Weekday:</span>
+                          <span className="font-bold text-purple-700">₹{vp.fullDay.weekday || 0}</span>
+                        </div>
+                        <div className="flex justify-between bg-white p-2 rounded">
+                          <span className="text-gray-500">Weekend:</span>
+                          <span className="font-bold text-purple-700">₹{vp.fullDay.weekend || 0}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          )}
 
-          {/* Owner & Authorised Tab */}
-          {activeTab === 'owner' && (
-            <div className="space-y-4">
-              {/* Owner Details Card */}
-              <div className="bg-amber-50/80 rounded-xl p-4 border border-amber-200">
-                <h3 className="text-sm font-bold mb-3 text-amber-950 flex items-center gap-1.5">
-                  <User className="w-4 h-4 text-amber-600" />
-                  Venue Owner Details
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="text-gray-500 block mb-0.5">Owner Full Name</label>
-                    <p className="text-sm font-bold text-gray-900">{venue.ownerInfo?.fullName || venue.owner?.name || 'N/A'}</p>
+                {/* Extra Hour Rate */}
+                {vp.extraHourRate && (Number(vp.extraHourRate.weekday) > 0 || Number(vp.extraHourRate.weekend) > 0) && (
+                  <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 flex items-center justify-between text-xs">
+                    <div>
+                      <span className="font-bold text-amber-900 block">Extra Hour Overtime Charge</span>
+                      <span className="text-gray-500">Applicable for hours extending beyond booked slot</span>
+                    </div>
+                    <div className="flex gap-3">
+                      <span className="font-semibold text-gray-700">Weekday: <strong>₹{vp.extraHourRate.weekday || 0}/hr</strong></span>
+                      <span className="font-semibold text-gray-700">Weekend: <strong>₹{vp.extraHourRate.weekend || 0}/hr</strong></span>
+                    </div>
                   </div>
-                  <div>
-                    <label className="text-gray-500 block mb-0.5">Owner Email</label>
-                    <p className="text-sm text-gray-900 flex items-center gap-1.5">
-                      <Mail className="w-3.5 h-3.5 text-gray-400" />
-                      {venue.ownerInfo?.email || venue.owner?.email || 'N/A'}
+                )}
+
+                {/* Taxes & GST Settings Card */}
+                <div className="p-4 bg-teal-50/70 rounded-xl border border-teal-200">
+                  <h4 className="text-xs font-bold text-teal-950 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                    <CreditCard className="w-4 h-4 text-teal-600" />
+                    Taxes &amp; GST Configuration
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="bg-white p-3 rounded-lg border border-teal-100 shadow-xs">
+                      <span className="text-gray-500 block mb-1">GST Application Mode</span>
+                      <span className="font-bold text-teal-950 px-2 py-0.5 rounded bg-teal-100/70 text-xs">
+                        {(() => {
+                          const t = currentVenue.taxSettings?.taxType || currentVenue.taxSettings?.gstType;
+                          if (t === 'Not Applicable' || t === 'GST Not Applicable' || currentVenue.taxSettings?.gstRate === 0) return 'GST Not Applicable';
+                          if (t === 'Included (Inclusive)' || t === 'GST Included') return 'GST Included';
+                          if (t === 'Extra (Exclusive)' || t === 'GST Extra') return 'GST Extra';
+                          return (currentVenue.ownerInfo?.hasGST || currentVenue.ownerInfo?.gstNumber || currentVenue.customGST?.enabled) ? 'GST Extra' : 'GST Not Applicable';
+                        })()}
+                      </span>
+                    </div>
+                    <div className="bg-white p-3 rounded-lg border border-teal-100 shadow-xs">
+                      <span className="text-gray-500 block mb-1">Applicable GST Rate</span>
+                      <p className="font-bold text-gray-900 text-sm">
+                        {currentVenue.customGST?.enabled
+                          ? `${Number(currentVenue.customGST.cgstRate || 0) + Number(currentVenue.customGST.sgstRate || 0)}% (Custom)`
+                          : (currentVenue.taxSettings?.taxType === 'GST Not Applicable' || currentVenue.taxSettings?.gstType === 'Not Applicable' || currentVenue.taxSettings?.gstRate === 0)
+                          ? '0% (Exempt / N/A)'
+                          : currentVenue.taxSettings?.gstRate !== undefined && currentVenue.taxSettings?.gstRate !== null
+                          ? `${currentVenue.taxSettings.gstRate}%`
+                          : (currentVenue.ownerInfo?.hasGST || currentVenue.ownerInfo?.gstNumber) ? '18% Standard' : '0% (Not Registered)'}
+                      </p>
+                    </div>
+                    <div className="bg-white p-3 rounded-lg border border-teal-100 shadow-xs">
+                      <span className="text-gray-500 block mb-1">GSTIN Registration Number</span>
+                      <p className="font-mono font-bold text-teal-950">
+                        {currentVenue.taxSettings?.gstin || currentVenue.ownerInfo?.gstNumber || currentVenue.documents?.gstNumber || 'Not provided / Unregistered'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Availability & Operating Schedule */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-2">
+                    <h4 className="text-xs font-bold text-gray-900 uppercase flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-blue-600" /> Physical Operating Hours
+                    </h4>
+                    <p className="text-xs text-gray-700">
+                      Opens: <strong>{currentVenue.availability?.openingTime || vp.openingTime || '09:00'}</strong> — Closes: <strong>{currentVenue.availability?.closingTime || vp.closingTime || '22:00'}</strong>
                     </p>
                   </div>
-                  <div>
-                    <label className="text-gray-500 block mb-0.5">Owner Mobile</label>
-                    <p className="text-sm text-gray-900 flex items-center gap-1.5">
-                      <Phone className="w-3.5 h-3.5 text-gray-400" />
-                      {venue.ownerInfo?.mobile || venue.owner?.phone || 'N/A'}
+
+                  <div className="p-4 bg-indigo-50 rounded-xl border border-indigo-200 space-y-2">
+                    <h4 className="text-xs font-bold text-indigo-950 uppercase flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-indigo-600" /> Online Booking Window
+                    </h4>
+                    <p className="text-xs text-indigo-900">
+                      Accepting Bookings: <strong>{onlineBookingSched?.openingTime || '06:00'}</strong> to <strong>{onlineBookingSched?.closingTime || '02:00 next day'}</strong>
                     </p>
                   </div>
-                  <div>
-                    <label className="text-gray-500 block mb-0.5">Alternate Mobile</label>
-                    <p className="text-sm text-gray-900 flex items-center gap-1.5">
-                      <Phone className="w-3.5 h-3.5 text-gray-400" />
-                      {venue.ownerInfo?.alternatePhone || 'None'}
+                </div>
+
+                {/* Advance Booking & Confirmation Rules */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="p-3.5 bg-gray-50 rounded-xl border border-gray-200">
+                    <span className="text-xs text-gray-500 block mb-1">Minimum Advance Booking Rule:</span>
+                    <p className="text-sm font-bold text-primary-600">
+                      {currentVenue.availability?.advanceBookingRule || vp.advanceBookingRule || '1 Day'}
                     </p>
+                  </div>
+                  <div className="p-3.5 bg-gray-50 rounded-xl border border-gray-200">
+                    <span className="text-xs text-gray-500 block mb-1">Maximum Time to Confirm Booking:</span>
+                    <p className="text-sm font-bold text-amber-600">
+                      {currentVenue.availability?.confirmationHours ?? vp.confirmationHours ?? 3} Hours
+                    </p>
+                  </div>
+                </div>
+
+                {/* Available Days */}
+                <div>
+                  <label className="text-xs font-semibold text-gray-500 block mb-1.5">Available Days of Week</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(currentVenue.availability?.availableDays || vp.availableDays || ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']).map((d) => (
+                      <span key={d} className="px-3 py-1 bg-green-100 text-green-800 rounded-lg text-xs font-semibold">
+                        ✓ {d}
+                      </span>
+                    ))}
                   </div>
                 </div>
               </div>
+            );
+          })()}
 
-              {/* Booking Authorised Person Card */}
-              <div className="bg-blue-50/80 rounded-xl p-4 border border-blue-200">
-                <h3 className="text-sm font-bold mb-3 text-blue-950 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-blue-600" />
-                  Booking Authorised Person (For Booking & Coordination)
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="text-gray-500 block mb-0.5">Authorised Person Name</label>
-                    <p className="text-sm text-gray-900 font-bold">{venue.ownerInfo?.authorisedPerson?.fullName || venue.ownerInfo?.authorisedPerson?.name || 'Same as Owner'}</p>
+          {/* 7. Photos Tab */}
+          {activeTab === 'photos' && (() => {
+            const imgs = Array.isArray(currentVenue.images) ? currentVenue.images : [];
+            const knownCategories = [
+              'Featured', 'Front / Entrance', 'Main Hall / Space', 'Additional Hall', 'Seating Area',
+              'Stage', 'Dining Area', 'Kitchen', 'Bedroom', 'Washroom', 'Parking', 'Garden / Lawn',
+              'Outdoor Area', 'Exterior', 'Interior', 'Amenities', 'Custom Area', 'Other', 'Additional'
+            ];
+            const extraCategories = Array.from(new Set(imgs.map(i => i.category).filter(c => c && !knownCategories.includes(c))));
+            const allCategories = [...knownCategories, ...extraCategories];
+            const uncategorized = imgs.filter(i => !i.category);
+
+            return (
+              <div className="space-y-4" data-lightbox-group="venue-photos">
+                {imgs.length > 0 ? (
+                  <>
+                    {allCategories.map(category => {
+                      const categoryImages = imgs.filter(img => img.category === category);
+                      if (categoryImages.length === 0) return null;
+                      return (
+                        <div key={category}>
+                          <h3 className="text-xs font-bold uppercase tracking-wider mb-2 text-gray-800">{category} Photos ({categoryImages.length})</h3>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            {categoryImages.map((img, idx) => (
+                              <div key={idx} className="relative group rounded-xl overflow-hidden border border-gray-200 shadow-xs bg-slate-100">
+                                <img
+                                  src={img.url}
+                                  alt={`${category} Photo ${idx + 1}`}
+                                  className="w-full h-32 object-cover group-hover:scale-105 transition-transform duration-300"
+                                />
+                                {img.isFeatured && (
+                                  <span className="absolute top-1.5 right-1.5 bg-yellow-500 text-white text-[10px] px-2 py-0.5 rounded font-bold shadow-xs">
+                                    ⭐ Featured Cover
+                                  </span>
+                                )}
+                                <a
+                                  href={img.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  data-caption={`${category} Photo ${idx + 1}`}
+                                  className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-1"
+                                >
+                                  <Download className="w-3.5 h-3.5" /> View Photo
+                                </a>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {uncategorized.length > 0 && (
+                      <div>
+                        <h3 className="text-xs font-bold uppercase tracking-wider mb-2 text-gray-800">Other Uploaded Photos ({uncategorized.length})</h3>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                          {uncategorized.map((img, idx) => (
+                            <div key={idx} className="relative group rounded-xl overflow-hidden border border-gray-200 shadow-xs bg-slate-100">
+                              <img src={img.url} alt={`Photo ${idx + 1}`} className="w-full h-32 object-cover" />
+                              <a href={img.url} target="_blank" rel="noopener noreferrer" className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-1">
+                                <Download className="w-3.5 h-3.5" /> View Photo
+                              </a>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="text-center py-8">
+                    <ImageIcon className="w-12 h-12 text-gray-300 mx-auto mb-3" />
+                    <p className="text-gray-500 text-sm">No images uploaded</p>
                   </div>
-                  <div>
-                    <label className="text-gray-500 block mb-0.5">Designation / Role</label>
-                    <p className="text-sm text-gray-900 font-semibold">{venue.ownerInfo?.authorisedPerson?.designation || venue.ownerInfo?.authorisedPerson?.role || 'Venue Owner / Proprietor'}</p>
-                  </div>
-                  <div>
-                    <label className="text-gray-500 block mb-0.5">Authorised Mobile</label>
-                    <p className="text-sm text-gray-900 flex items-center gap-1.5">
-                      <Phone className="w-3.5 h-3.5 text-gray-400" />
-                      {venue.ownerInfo?.authorisedPerson?.mobile || venue.ownerInfo?.authorisedPerson?.phone || venue.ownerInfo?.mobile || 'N/A'}
-                    </p>
-                  </div>
-                  <div>
-                    <label className="text-gray-500 block mb-0.5">Authorised Alternate Mobile</label>
-                    <p className="text-sm text-gray-900 flex items-center gap-1.5">
-                      <Phone className="w-3.5 h-3.5 text-gray-400" />
-                      {venue.ownerInfo?.authorisedPerson?.alternatePhone || 'None'}
-                    </p>
-                  </div>
-                  <div className="md:col-span-2">
-                    <label className="text-gray-500 block mb-0.5">Authorised Email</label>
-                    <p className="text-sm text-gray-900 flex items-center gap-1.5">
-                      <Mail className="w-3.5 h-3.5 text-gray-400" />
-                      {venue.ownerInfo?.authorisedPerson?.email || venue.ownerInfo?.email || 'N/A'}
-                    </p>
-                  </div>
-                </div>
+                )}
               </div>
+            );
+          })()}
 
-              {/* Social Pages & Web Links Card */}
-              {(venue.socialLinks?.website || venue.socialLinks?.instagram || venue.socialLinks?.facebook || venue.socialLinks?.youtube || venue.socialLinks?.virtualTour) && (
+          {/* 8. Social Pages Tab */}
+          {activeTab === 'social' && (() => {
+            const sl = currentVenue.socialLinks || {};
+            const youtubeLinks = Array.isArray(sl.youtube) ? sl.youtube.filter(Boolean) : (sl.youtube ? [sl.youtube] : []);
+            const hasSocial = sl.website || sl.virtualTour || sl.instagram || sl.facebook || youtubeLinks.length > 0;
+            return (
+              <div className="space-y-4">
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
                   <h3 className="text-xs font-bold uppercase tracking-wider mb-3 text-slate-800 flex items-center gap-1.5">
                     <Globe className="w-4 h-4 text-primary-600" />
-                    Social Media & Virtual Tour Links
+                    Social Media Profiles &amp; 360 Virtual Tour
                   </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    {venue.socialLinks?.website && (
-                      <div>
-                        <span className="text-gray-500 block mb-0.5">Official Website:</span>
-                        <a href={venue.socialLinks.website} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline font-semibold flex items-center gap-1 truncate">
-                          <Globe className="w-3 h-3 flex-shrink-0" /> {venue.socialLinks.website}
-                        </a>
+                  {hasSocial ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="bg-white p-3 rounded-lg border border-slate-200">
+                        <span className="text-gray-500 block mb-1">Official Website URL</span>
+                        {sl.website ? (
+                          <a href={sl.website} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline font-semibold flex items-center gap-1 truncate">
+                            <Globe className="w-3.5 h-3.5 flex-shrink-0" /> {sl.website}
+                          </a>
+                        ) : <span className="text-gray-400 italic">Not provided</span>}
                       </div>
-                    )}
-                    {venue.socialLinks?.virtualTour && (
-                      <div>
-                        <span className="text-gray-500 block mb-0.5">360° Virtual Tour:</span>
-                        <a href={venue.socialLinks.virtualTour} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline font-semibold flex items-center gap-1 truncate">
-                          <ExternalLink className="w-3 h-3 flex-shrink-0" /> {venue.socialLinks.virtualTour}
-                        </a>
+                      <div className="bg-white p-3 rounded-lg border border-slate-200">
+                        <span className="text-gray-500 block mb-1">360° Virtual Tour Link</span>
+                        {sl.virtualTour ? (
+                          <a href={sl.virtualTour} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline font-semibold flex items-center gap-1 truncate">
+                            <ExternalLink className="w-3.5 h-3.5 flex-shrink-0" /> {sl.virtualTour}
+                          </a>
+                        ) : <span className="text-gray-400 italic">Not provided</span>}
                       </div>
-                    )}
-                    {venue.socialLinks?.instagram && (
-                      <div>
-                        <span className="text-gray-500 block mb-0.5">Instagram Profile:</span>
-                        <a href={venue.socialLinks.instagram} target="_blank" rel="noreferrer" className="text-pink-600 hover:underline font-semibold flex items-center gap-1 truncate">
-                          <ExternalLink className="w-3 h-3 flex-shrink-0" /> {venue.socialLinks.instagram}
-                        </a>
+                      <div className="bg-white p-3 rounded-lg border border-slate-200">
+                        <span className="text-gray-500 block mb-1">Instagram Profile</span>
+                        {sl.instagram ? (
+                          <a href={sl.instagram} target="_blank" rel="noreferrer" className="text-pink-600 hover:underline font-semibold flex items-center gap-1 truncate">
+                            <ExternalLink className="w-3.5 h-3.5 flex-shrink-0" /> {sl.instagram}
+                          </a>
+                        ) : <span className="text-gray-400 italic">Not provided</span>}
                       </div>
-                    )}
-                    {venue.socialLinks?.facebook && (
-                      <div>
-                        <span className="text-gray-500 block mb-0.5">Facebook Page:</span>
-                        <a href={venue.socialLinks.facebook} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline font-semibold flex items-center gap-1 truncate">
-                          <ExternalLink className="w-3 h-3 flex-shrink-0" /> {venue.socialLinks.facebook}
-                        </a>
+                      <div className="bg-white p-3 rounded-lg border border-slate-200">
+                        <span className="text-gray-500 block mb-1">Facebook Page</span>
+                        {sl.facebook ? (
+                          <a href={sl.facebook} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline font-semibold flex items-center gap-1 truncate">
+                            <ExternalLink className="w-3.5 h-3.5 flex-shrink-0" /> {sl.facebook}
+                          </a>
+                        ) : <span className="text-gray-400 italic">Not provided</span>}
                       </div>
-                    )}
-                    {venue.socialLinks?.youtube && (
-                      <div>
-                        <span className="text-gray-500 block mb-0.5">YouTube Video:</span>
-                        <a href={venue.socialLinks.youtube} target="_blank" rel="noreferrer" className="text-red-600 hover:underline font-semibold flex items-center gap-1 truncate">
-                          <ExternalLink className="w-3 h-3 flex-shrink-0" /> {venue.socialLinks.youtube}
-                        </a>
+                      {youtubeLinks.length > 0 && (
+                        <div className="bg-white p-3 rounded-lg border border-slate-200 sm:col-span-2">
+                          <span className="text-gray-500 block mb-1">YouTube Videos</span>
+                          <div className="space-y-1">
+                            {youtubeLinks.map((yt, idx) => (
+                              <a key={idx} href={yt} target="_blank" rel="noreferrer" className="text-red-600 hover:underline font-semibold flex items-center gap-1 truncate">
+                                <ExternalLink className="w-3.5 h-3.5 flex-shrink-0" /> {yt}
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-center py-6 bg-white rounded-lg border border-dashed border-slate-300 text-xs text-gray-500">
+                      No social links or website URLs added for this venue.
+                    </div>
+                  )}
+                </div>
+
+                {/* Public Enquiry / Coordination Contacts if stored on socialLinks */}
+                {(sl.contactMobile || sl.alternateMobile || sl.contactEmail) && (
+                  <div className="bg-blue-50/70 p-4 rounded-xl border border-blue-200">
+                    <h4 className="text-xs font-bold uppercase tracking-wider mb-3 text-blue-950 flex items-center gap-1.5">
+                      <Phone className="w-4 h-4 text-blue-600" /> Coordination Contact Info
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div className="bg-white p-2.5 rounded-lg border border-blue-100">
+                        <span className="text-gray-500 block mb-0.5">Contact Mobile</span>
+                        <p className="font-mono font-bold text-gray-900">{sl.contactMobile || 'N/A'}</p>
                       </div>
-                    )}
+                      <div className="bg-white p-2.5 rounded-lg border border-blue-100">
+                        <span className="text-gray-500 block mb-0.5">Alternate Mobile</span>
+                        <p className="font-mono font-semibold text-gray-900">{sl.alternateMobile || 'None'}</p>
+                      </div>
+                      <div className="bg-white p-2.5 rounded-lg border border-blue-100">
+                        <span className="text-gray-500 block mb-0.5">Contact Email</span>
+                        <p className="font-medium text-gray-900 truncate">{sl.contactEmail || 'N/A'}</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* 9. Documents & Proofs + Bank Details Tab (Admin & Owner only) */}
+          {activeTab === 'documents' && canViewSensitiveDocs && (
+            <div className="space-y-4" data-lightbox-group="venue-docs">
+              {/* Authorised Signatory Details */}
+              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
+                <h3 className="text-xs font-bold uppercase tracking-wider mb-3 text-slate-900 flex items-center gap-1.5">
+                  <UserCheck className="w-4 h-4 text-primary-600" />
+                  Authorised Signatory / Representative Details
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                  <div className="bg-white p-2.5 rounded-lg border border-slate-200">
+                    <span className="text-gray-500 block mb-0.5">Authorised Name</span>
+                    <p className="font-bold text-gray-900">{currentVenue.ownerInfo?.authorisedPerson?.fullName || currentVenue.ownerInfo?.authorisedPerson?.name || currentVenue.ownerInfo?.fullName || 'Same as Owner'}</p>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-lg border border-slate-200">
+                    <span className="text-gray-500 block mb-0.5">Designation / Role</span>
+                    <p className="font-semibold text-gray-900">{currentVenue.ownerInfo?.authorisedPerson?.designation || currentVenue.ownerInfo?.authorisedPerson?.role || currentVenue.ownerInfo?.role || 'Owner'}</p>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-lg border border-slate-200">
+                    <span className="text-gray-500 block mb-0.5">Authorised Mobile</span>
+                    <p className="font-mono font-bold text-gray-900">{currentVenue.ownerInfo?.authorisedPerson?.mobile || currentVenue.ownerInfo?.authorisedPerson?.phone || currentVenue.ownerInfo?.mobile || 'N/A'}</p>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-lg border border-slate-200">
+                    <span className="text-gray-500 block mb-0.5">Authorised Email</span>
+                    <p className="font-medium text-gray-900 truncate">{currentVenue.ownerInfo?.authorisedPerson?.email || currentVenue.ownerInfo?.email || 'N/A'}</p>
                   </div>
                 </div>
-              )}
-            </div>
-          )}
+              </div>
 
-          {/* Documents Tab */}
-          {activeTab === 'documents' && (
-            <div className="space-y-4">
               {/* 1. Authorised Person ID Proofs (Aadhaar & PAN) */}
               <div className="bg-blue-50/80 rounded-xl p-4 border border-blue-200">
                 <h3 className="text-sm font-bold mb-3 text-blue-900 flex items-center gap-1.5">
                   <FileCheck className="w-4 h-4 text-blue-600" />
-                  1. Authorised Person ID Proofs (Aadhaar & PAN)
+                  1. Authorised Person ID Proofs (Aadhaar &amp; PAN)
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {/* Aadhaar Card */}
@@ -1272,15 +1728,15 @@ export default function VenueDetailsModal({
                       <span className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded font-bold">Mandatory</span>
                     </div>
                     <p className="text-xs font-mono font-bold text-gray-800 mb-3">
-                      Number: {venue.documents?.idProof?.aadhaarNumber || venue.documents?.idProof?.number || 'Not provided'}
+                      Number: {currentVenue.documents?.idProof?.aadhaarNumber || currentVenue.documents?.idProof?.number || 'Not provided'}
                     </p>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <span className="text-[10px] text-gray-500 block mb-1">Front Image</span>
-                        {(venue.documents?.idProof?.aadhaarFrontUrl || venue.documents?.idProof?.frontUrl) ? (
-                          <a href={venue.documents.idProof.aadhaarFrontUrl || venue.documents.idProof.frontUrl} target="_blank" rel="noreferrer">
+                        {(currentVenue.documents?.idProof?.aadhaarFrontUrl || currentVenue.documents?.idProof?.frontUrl) ? (
+                          <a href={currentVenue.documents.idProof.aadhaarFrontUrl || currentVenue.documents.idProof.frontUrl} target="_blank" rel="noreferrer">
                             <img
-                              src={venue.documents.idProof.aadhaarFrontUrl || venue.documents.idProof.frontUrl}
+                              src={currentVenue.documents.idProof.aadhaarFrontUrl || currentVenue.documents.idProof.frontUrl}
                               alt="Aadhaar Front"
                               className="w-full h-24 object-contain bg-gray-50 rounded border hover:opacity-90"
                             />
@@ -1291,10 +1747,10 @@ export default function VenueDetailsModal({
                       </div>
                       <div>
                         <span className="text-[10px] text-gray-500 block mb-1">Back Image</span>
-                        {(venue.documents?.idProof?.aadhaarBackUrl || venue.documents?.idProof?.backUrl) ? (
-                          <a href={venue.documents.idProof.aadhaarBackUrl || venue.documents.idProof.backUrl} target="_blank" rel="noreferrer">
+                        {(currentVenue.documents?.idProof?.aadhaarBackUrl || currentVenue.documents?.idProof?.backUrl) ? (
+                          <a href={currentVenue.documents.idProof.aadhaarBackUrl || currentVenue.documents.idProof.backUrl} target="_blank" rel="noreferrer">
                             <img
-                              src={venue.documents.idProof.aadhaarBackUrl || venue.documents.idProof.backUrl}
+                              src={currentVenue.documents.idProof.aadhaarBackUrl || currentVenue.documents.idProof.backUrl}
                               alt="Aadhaar Back"
                               className="w-full h-24 object-contain bg-gray-50 rounded border hover:opacity-90"
                             />
@@ -1313,14 +1769,14 @@ export default function VenueDetailsModal({
                       <span className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded font-bold">Mandatory</span>
                     </div>
                     <p className="text-xs font-mono font-bold text-gray-800 mb-3">
-                      Number: {venue.documents?.idProof?.panNumber || 'Not provided'}
+                      Number: {currentVenue.documents?.idProof?.panNumber || 'Not provided'}
                     </p>
                     <div>
                       <span className="text-[10px] text-gray-500 block mb-1">PAN Card Image</span>
-                      {(venue.documents?.idProof?.panUrl) ? (
-                        <a href={venue.documents.idProof.panUrl} target="_blank" rel="noreferrer">
+                      {(currentVenue.documents?.idProof?.panUrl) ? (
+                        <a href={currentVenue.documents.idProof.panUrl} target="_blank" rel="noreferrer">
                           <img
-                            src={venue.documents.idProof.panUrl}
+                            src={currentVenue.documents.idProof.panUrl}
                             alt="PAN Card"
                             className="w-full h-24 object-contain bg-gray-50 rounded border hover:opacity-90"
                           />
@@ -1334,15 +1790,15 @@ export default function VenueDetailsModal({
               </div>
 
               {/* Owner / Authorised Person Selfie */}
-              {venue.documents?.selfieUrl && (
+              {currentVenue.documents?.selfieUrl && (
                 <div className="bg-green-50/80 rounded-xl p-4 border border-green-200 flex items-center justify-between">
                   <div>
                     <h3 className="text-xs font-bold text-green-900 mb-1">Live Captured Verification Selfie</h3>
                     <p className="text-xs text-gray-600">Captured during verification</p>
                   </div>
-                  <a href={venue.documents.selfieUrl} target="_blank" rel="noreferrer">
+                  <a href={currentVenue.documents.selfieUrl} target="_blank" rel="noreferrer">
                     <img
-                      src={venue.documents.selfieUrl}
+                      src={currentVenue.documents.selfieUrl}
                       alt="Selfie"
                       className="w-20 h-20 object-cover rounded-xl border border-green-300 hover:opacity-90"
                     />
@@ -1360,22 +1816,22 @@ export default function VenueDetailsModal({
                   <div>
                     <span className="text-gray-500 block mb-1">Business Proof Type:</span>
                     <p className="text-sm font-bold text-emerald-950 bg-white px-3 py-1.5 rounded border border-emerald-200">
-                      {venue.documents?.businessProof?.type || 'Not specified'}
+                      {currentVenue.documents?.businessProof?.type || 'Not specified'}
                     </p>
                   </div>
-                  {venue.documents?.businessProof?.otherSpecify && (
+                  {currentVenue.documents?.businessProof?.otherSpecify && (
                     <div>
                       <span className="text-gray-500 block mb-1">Other Specified:</span>
                       <p className="text-sm font-semibold text-gray-900 bg-white px-3 py-1.5 rounded border border-emerald-200">
-                        {venue.documents.businessProof.otherSpecify}
+                        {currentVenue.documents.businessProof.otherSpecify}
                       </p>
                     </div>
                   )}
                 </div>
-                {(venue.documents?.businessProof?.documentUrl || venue.documents?.businessProof?.url) && (
+                {(currentVenue.documents?.businessProof?.documentUrl || currentVenue.documents?.businessProof?.url) && (
                   <div>
                     <a
-                      href={venue.documents.businessProof.documentUrl || venue.documents.businessProof.url}
+                      href={currentVenue.documents.businessProof.documentUrl || currentVenue.documents.businessProof.url}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-white px-3 py-2 rounded-lg border border-emerald-300"
@@ -1396,22 +1852,22 @@ export default function VenueDetailsModal({
                   <div>
                     <span className="text-gray-500 block mb-1">Property Proof Type:</span>
                     <p className="text-sm font-bold text-indigo-950 bg-white px-3 py-1.5 rounded border border-indigo-200">
-                      {venue.documents?.propertyProof?.type || 'Not specified'}
+                      {currentVenue.documents?.propertyProof?.type || 'Not specified'}
                     </p>
                   </div>
-                  {venue.documents?.propertyProof?.otherSpecify && (
+                  {currentVenue.documents?.propertyProof?.otherSpecify && (
                     <div>
                       <span className="text-gray-500 block mb-1">Specified Detail:</span>
                       <p className="text-sm font-semibold text-gray-900 bg-white px-3 py-1.5 rounded border border-indigo-200">
-                        {venue.documents.propertyProof.otherSpecify}
+                        {currentVenue.documents.propertyProof.otherSpecify}
                       </p>
                     </div>
                   )}
                 </div>
-                {(venue.documents?.propertyProof?.documentUrl || venue.documents?.propertyProof?.url) && (
+                {(currentVenue.documents?.propertyProof?.documentUrl || currentVenue.documents?.propertyProof?.url) && (
                   <div>
                     <a
-                      href={venue.documents.propertyProof.documentUrl || venue.documents.propertyProof.url}
+                      href={currentVenue.documents.propertyProof.documentUrl || currentVenue.documents.propertyProof.url}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 hover:text-indigo-800 bg-white px-3 py-2 rounded-lg border border-indigo-300"
@@ -1426,15 +1882,14 @@ export default function VenueDetailsModal({
               <div className="bg-amber-50/80 rounded-xl p-4 border border-amber-200">
                 <h3 className="text-sm font-bold mb-3 text-amber-950 flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-amber-600" />
-                  4. Applicable Certificates & Compliance NOCs
+                  4. Applicable Certificates &amp; Compliance NOCs
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Fire NOC */}
                   <div className="bg-white p-3 rounded-lg border border-amber-200 shadow-xs">
                     <span className="text-xs font-bold text-amber-900 block mb-1">Fire NOC Certificate</span>
-                    {(venue.documents?.fireNOC?.url || venue.documents?.applicableCertificates?.fireNOCUrl) ? (
+                    {(currentVenue.documents?.fireNOC?.url || currentVenue.documents?.applicableCertificates?.fireNOCUrl) ? (
                       <a
-                        href={venue.documents.fireNOC?.url || venue.documents.applicableCertificates?.fireNOCUrl}
+                        href={currentVenue.documents.fireNOC?.url || currentVenue.documents.applicableCertificates?.fireNOCUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 hover:underline"
@@ -1446,12 +1901,11 @@ export default function VenueDetailsModal({
                     )}
                   </div>
 
-                  {/* FSSAI Certificate */}
                   <div className="bg-white p-3 rounded-lg border border-amber-200 shadow-xs">
                     <span className="text-xs font-bold text-amber-900 block mb-1">FSSAI Food License</span>
-                    {(venue.documents?.fssai?.url || venue.documents?.applicableCertificates?.fssaiUrl) ? (
+                    {(currentVenue.documents?.fssai?.url || currentVenue.documents?.applicableCertificates?.fssaiUrl) ? (
                       <a
-                        href={venue.documents.fssai?.url || venue.documents.applicableCertificates?.fssaiUrl}
+                        href={currentVenue.documents.fssai?.url || currentVenue.documents.applicableCertificates?.fssaiUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 hover:underline"
@@ -1463,12 +1917,11 @@ export default function VenueDetailsModal({
                     )}
                   </div>
 
-                  {/* Trade License */}
-                  {venue.documents?.applicableCertificates?.tradeLicenseUrl && (
+                  {currentVenue.documents?.applicableCertificates?.tradeLicenseUrl && (
                     <div className="bg-white p-3 rounded-lg border border-amber-200 shadow-xs">
                       <span className="text-xs font-bold text-amber-900 block mb-1">Municipal Trade License</span>
                       <a
-                        href={venue.documents.applicableCertificates.tradeLicenseUrl}
+                        href={currentVenue.documents.applicableCertificates.tradeLicenseUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 hover:underline"
@@ -1478,12 +1931,11 @@ export default function VenueDetailsModal({
                     </div>
                   )}
 
-                  {/* Pollution / Safety */}
-                  {venue.documents?.applicableCertificates?.pollutionCertificateUrl && (
+                  {currentVenue.documents?.applicableCertificates?.pollutionCertificateUrl && (
                     <div className="bg-white p-3 rounded-lg border border-amber-200 shadow-xs">
                       <span className="text-xs font-bold text-amber-900 block mb-1">Pollution / Safety Clearance</span>
                       <a
-                        href={venue.documents.applicableCertificates.pollutionCertificateUrl}
+                        href={currentVenue.documents.applicableCertificates.pollutionCertificateUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 hover:underline"
@@ -1499,21 +1951,21 @@ export default function VenueDetailsModal({
               <div className="bg-purple-50/80 rounded-xl p-4 border border-purple-200">
                 <h3 className="text-sm font-bold mb-2 text-purple-950 flex items-center gap-1.5">
                   <Building2 className="w-4 h-4 text-purple-600" />
-                  GST Registration Details
+                  5. GST Registration Details
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
                     <span className="text-gray-500 block mb-0.5">Has GST Registration:</span>
-                    <span className="font-bold text-gray-900">{venue.ownerInfo?.hasGST || venue.documents?.hasGST ? '✓ Yes' : '✗ No'}</span>
+                    <span className="font-bold text-gray-900">{currentVenue.ownerInfo?.hasGST || currentVenue.documents?.hasGST ? '✓ Yes' : '✗ No'}</span>
                   </div>
                   <div>
                     <span className="text-gray-500 block mb-0.5">GST Number:</span>
-                    <span className="font-mono font-bold text-purple-950">{venue.ownerInfo?.gstNumber || venue.documents?.gstNumber || 'N/A'}</span>
+                    <span className="font-mono font-bold text-purple-950">{currentVenue.taxSettings?.gstin || currentVenue.ownerInfo?.gstNumber || currentVenue.documents?.gstNumber || 'N/A'}</span>
                   </div>
-                  {(venue.documents?.gstDocUrl || venue.ownerInfo?.gstCertificateUrl) && (
+                  {(currentVenue.documents?.gstDocUrl || currentVenue.ownerInfo?.gstCertificateUrl) && (
                     <div className="sm:col-span-2 mt-1">
                       <a
-                        href={venue.documents?.gstDocUrl || venue.ownerInfo?.gstCertificateUrl}
+                        href={currentVenue.documents?.gstDocUrl || currentVenue.ownerInfo?.gstCertificateUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-700 bg-white px-3 py-1.5 rounded-lg border border-purple-300"
@@ -1524,51 +1976,49 @@ export default function VenueDetailsModal({
                   )}
                 </div>
               </div>
-            </div>
-          )}
 
-          {/* Bank Details Tab */}
-          {activeTab === 'bank' && (
-            <div className="space-y-4">
+              {/* 6. Payout Bank Account Details (Included inside Tab 9 just like Edit Tab 9!) */}
               <div className="bg-emerald-50/80 rounded-xl p-4 border border-emerald-200">
                 <h3 className="text-sm font-bold mb-3 text-emerald-950 flex items-center gap-1.5">
                   <CreditCard className="w-4 h-4 text-emerald-600" />
-                  Payout Bank Account Details
+                  6. Payout Bank Account Details
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
                   <div>
                     <label className="text-gray-500 block mb-0.5">Account Holder Name</label>
-                    <p className="text-sm font-bold text-gray-900">{venue.bankDetails?.accountHolderName || 'N/A'}</p>
+                    <p className="text-sm font-bold text-gray-900">{currentVenue.bankDetails?.accountHolderName || 'N/A'}</p>
                   </div>
                   <div>
                     <label className="text-gray-500 block mb-0.5">Account Type</label>
-                    <p className="text-sm font-bold text-emerald-800">{venue.bankDetails?.accountType || 'Current'} Account</p>
+                    <p className="text-sm font-bold text-emerald-800">{currentVenue.bankDetails?.accountType || 'Current'} Account</p>
                   </div>
                   <div>
                     <label className="text-gray-500 block mb-0.5">Bank Name</label>
-                    <p className="text-sm font-bold text-gray-900">{venue.bankDetails?.bankName || 'N/A'}</p>
+                    <p className="text-sm font-bold text-gray-900">{currentVenue.bankDetails?.bankName || 'N/A'}</p>
                   </div>
                   <div>
                     <label className="text-gray-500 block mb-0.5">Branch Name</label>
-                    <p className="text-sm text-gray-900">{venue.bankDetails?.branchName || 'N/A'}</p>
+                    <p className="text-sm text-gray-900">{currentVenue.bankDetails?.branchName || 'N/A'}</p>
                   </div>
                   <div>
                     <label className="text-gray-500 block mb-0.5">IFSC Code</label>
                     <p className="text-sm font-mono font-bold text-gray-900 bg-white px-2.5 py-1 rounded border border-emerald-200 inline-block">
-                      {venue.bankDetails?.ifscCode || 'N/A'}
+                      {currentVenue.bankDetails?.ifscCode || 'N/A'}
                     </p>
                   </div>
                   <div>
                     <label className="text-gray-500 block mb-0.5">Account Number</label>
                     <p className="text-sm font-mono font-bold text-gray-900 bg-white px-2.5 py-1 rounded border border-emerald-200 inline-block">
-                      {venue.bankDetails?.accountNumber || 'N/A'}
+                      {currentVenue.bankDetails?.accountNumber && !String(currentVenue.bankDetails.accountNumber).startsWith('U2FsdGVk')
+                        ? currentVenue.bankDetails.accountNumber
+                        : (currentVenue.bankDetails?.accountNumber ? 'Encrypted (Open Edit to update)' : 'N/A')}
                     </p>
                   </div>
-                  {venue.bankDetails?.bankProofUrl && (
-                    <div className="sm:col-span-2 pt-2">
+                  {currentVenue.bankDetails?.bankProofUrl && (
+                    <div className="sm:col-span-2 md:col-span-3 pt-1">
                       <label className="text-gray-500 block mb-1">Bank Proof (Passbook / Cancelled Cheque)</label>
                       <a
-                        href={venue.bankDetails.bankProofUrl}
+                        href={currentVenue.bankDetails.bankProofUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-white px-3.5 py-2 rounded-lg border border-emerald-300 shadow-xs"
@@ -1582,59 +2032,59 @@ export default function VenueDetailsModal({
             </div>
           )}
 
-          {/* Rules & Policies Tab */}
+          {/* 10. Rules & Terms Tab */}
           {activeTab === 'rules' && (
             <div className="space-y-4">
               {/* Venue Rules & Policies */}
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
                 <h3 className="text-sm font-bold mb-3 text-slate-900 flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-primary-600" />
-                  Venue Rules & Guest Guidelines
+                  Venue Rules &amp; Guest Guidelines
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs mb-3">
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                     <span className="text-gray-500 block mb-1">Alcohol Policy:</span>
-                    <span className={`font-bold ${venue.rulesAndPolicies?.alcoholAllowed ? 'text-green-700' : 'text-rose-700'}`}>
-                      {venue.rulesAndPolicies?.alcoholAllowed ? '✓ Allowed' : '✗ Not Allowed'}
+                    <span className={`font-bold ${currentVenue.rulesAndPolicies?.alcoholAllowed ? 'text-green-700' : 'text-rose-700'}`}>
+                      {currentVenue.rulesAndPolicies?.alcoholAllowed ? '✓ Allowed' : '✗ Not Allowed'}
                     </span>
                   </div>
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                     <span className="text-gray-500 block mb-1">Smoking Policy:</span>
-                    <span className={`font-bold ${venue.rulesAndPolicies?.smokingAllowed ? 'text-green-700' : 'text-rose-700'}`}>
-                      {venue.rulesAndPolicies?.smokingAllowed ? '✓ Allowed' : '✗ Not Allowed'}
+                    <span className={`font-bold ${currentVenue.rulesAndPolicies?.smokingAllowed ? 'text-green-700' : 'text-rose-700'}`}>
+                      {currentVenue.rulesAndPolicies?.smokingAllowed ? '✓ Allowed' : '✗ Not Allowed'}
                     </span>
                   </div>
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                     <span className="text-gray-500 block mb-1">Outside Food Allowed:</span>
-                    <span className={`font-bold ${venue.rulesAndPolicies?.outsideFoodAllowed ? 'text-green-700' : 'text-rose-700'}`}>
-                      {venue.rulesAndPolicies?.outsideFoodAllowed ? '✓ Allowed' : '✗ Not Allowed'}
+                    <span className={`font-bold ${currentVenue.rulesAndPolicies?.outsideFoodAllowed ? 'text-green-700' : 'text-rose-700'}`}>
+                      {currentVenue.rulesAndPolicies?.outsideFoodAllowed ? '✓ Allowed' : '✗ Not Allowed'}
                     </span>
                   </div>
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                     <span className="text-gray-500 block mb-1">Music / DJ Deadline:</span>
                     <span className="font-bold text-gray-800">
-                      {venue.rulesAndPolicies?.musicDeadline || '10:00 PM'}
+                      {currentVenue.rulesAndPolicies?.musicDeadline || '10:00 PM'}
                     </span>
                   </div>
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                     <span className="text-gray-500 block mb-1">Firecrackers Policy:</span>
-                    <span className={`font-bold ${venue.rulesAndPolicies?.firecrackersAllowed ? 'text-green-700' : 'text-rose-700'}`}>
-                      {venue.rulesAndPolicies?.firecrackersAllowed ? '✓ Allowed' : '✗ Not Allowed'}
+                    <span className={`font-bold ${currentVenue.rulesAndPolicies?.firecrackersAllowed ? 'text-green-700' : 'text-rose-700'}`}>
+                      {currentVenue.rulesAndPolicies?.firecrackersAllowed ? '✓ Allowed' : '✗ Not Allowed'}
                     </span>
                   </div>
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                     <span className="text-gray-500 block mb-1">Pet Friendly:</span>
-                    <span className={`font-bold ${venue.rulesAndPolicies?.petFriendly ? 'text-green-700' : 'text-rose-700'}`}>
-                      {venue.rulesAndPolicies?.petFriendly ? '✓ Yes' : '✗ No'}
+                    <span className={`font-bold ${currentVenue.rulesAndPolicies?.petFriendly ? 'text-green-700' : 'text-rose-700'}`}>
+                      {currentVenue.rulesAndPolicies?.petFriendly ? '✓ Yes' : '✗ No'}
                     </span>
                   </div>
                 </div>
 
-                {venue.rulesAndPolicies?.customRules && (
+                {currentVenue.rulesAndPolicies?.customRules && (
                   <div>
                     <label className="text-xs font-semibold text-gray-500 block mb-1">Custom House Rules</label>
                     <div className="bg-white p-3 rounded-lg border border-slate-200 text-xs text-gray-700 whitespace-pre-line">
-                      {venue.rulesAndPolicies.customRules}
+                      {currentVenue.rulesAndPolicies.customRules}
                     </div>
                   </div>
                 )}
@@ -1648,28 +2098,48 @@ export default function VenueDetailsModal({
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
                   <div className="bg-white p-3 rounded-lg border border-rose-100 shadow-xs">
-                    <span className="text-gray-500 block mb-1">Tier 1: Before {venue.cancellationPolicy?.tier1?.days || 7} Days</span>
-                    <p className="text-base font-bold text-emerald-600">{venue.cancellationPolicy?.tier1?.refundPercent ?? 100}% Refund</p>
+                    <span className="text-gray-500 block mb-1">Tier 1: Before {currentVenue.cancellationPolicy?.tier1?.days || 7} Days</span>
+                    <p className="text-base font-bold text-emerald-600">{currentVenue.cancellationPolicy?.tier1?.refundPercent ?? 100}% Refund</p>
                   </div>
                   <div className="bg-white p-3 rounded-lg border border-rose-100 shadow-xs">
-                    <span className="text-gray-500 block mb-1">Tier 2: Within {venue.cancellationPolicy?.tier2?.days || 3} Days</span>
-                    <p className="text-base font-bold text-amber-600">{venue.cancellationPolicy?.tier2?.refundPercent ?? 50}% Refund</p>
+                    <span className="text-gray-500 block mb-1">Tier 2: Within {currentVenue.cancellationPolicy?.tier2?.days || 3} Days</span>
+                    <p className="text-base font-bold text-amber-600">{currentVenue.cancellationPolicy?.tier2?.refundPercent ?? 50}% Refund</p>
                   </div>
                   <div className="bg-white p-3 rounded-lg border border-rose-100 shadow-xs">
-                    <span className="text-gray-500 block mb-1">Tier 3: Within {venue.cancellationPolicy?.tier3?.hours || 24} Hours</span>
-                    <p className="text-base font-bold text-rose-600">{venue.cancellationPolicy?.tier3?.refundPercent ?? 0}% Refund</p>
+                    <span className="text-gray-500 block mb-1">Tier 3: Within {currentVenue.cancellationPolicy?.tier3?.hours || 24} Hours</span>
+                    <p className="text-base font-bold text-rose-600">{currentVenue.cancellationPolicy?.tier3?.refundPercent ?? 0}% Refund</p>
                   </div>
                   <div className="bg-white p-3 rounded-lg border border-rose-100 shadow-xs">
                     <span className="text-gray-500 block mb-1">Tier 4: Event Day / No-Show</span>
-                    <p className="text-base font-bold text-rose-700">{venue.cancellationPolicy?.tier4?.refundPercent ?? 0}% Refund</p>
+                    <p className="text-base font-bold text-rose-700">{currentVenue.cancellationPolicy?.tier4?.refundPercent ?? 0}% Refund</p>
                   </div>
                 </div>
+              </div>
+
+              {/* Terms Acceptance Badge */}
+              <div className="bg-emerald-50/60 p-3.5 rounded-xl border border-emerald-200 flex items-center justify-between text-xs">
+                <span className="font-bold text-emerald-950 flex items-center gap-1.5">
+                  <CheckCircle className="w-4 h-4 text-emerald-600" />
+                  Platform Agreement &amp; Venue Onboarding Terms Accepted
+                </span>
+                <span className={`px-2.5 py-0.5 rounded-full font-bold ${
+                  currentVenue.termsAccepted !== false ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                }`}>
+                  {currentVenue.termsAccepted !== false ? '✓ Accepted' : 'Pending'}
+                </span>
               </div>
             </div>
           )}
 
+          {/* 11. Reviews Tab */}
+          {activeTab === 'reviews' && currentVenue?._id && (
+            <div className="space-y-4">
+              <VenueReviews venueId={currentVenue._id} />
+            </div>
+          )}
+
           {/* Custom Settings Tab (Admin Only) */}
-          {activeTab === 'settings' && showActions && (venue.status === 'approved' || venue.status === 'suspended') && (
+          {activeTab === 'settings' && showActions && isAdminViewer && (currentVenue.status === 'approved' || currentVenue.status === 'suspended') && (
             <div className="space-y-4">
               {/* Effective Settings Preview */}
               {platformSettings && (
@@ -1835,25 +2305,27 @@ export default function VenueDetailsModal({
         <div className="px-5 py-3 border-t border-gray-200 bg-gray-50 flex items-center justify-between flex-shrink-0">
           <span className="text-xs text-gray-500">ID: {currentVenue._id}</span>
           <div className="flex items-center gap-2">
-            <button
-              onClick={async () => {
-                setPdfLoading(true);
-                try {
-                  await downloadVenuePDF(currentVenue, platformSettings);
-                } finally {
-                  setPdfLoading(false);
-                }
-              }}
-              disabled={pdfLoading}
-              className="flex items-center gap-1.5 px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold shadow-sm transition-colors"
-            >
-              {pdfLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              <span>{pdfLoading ? 'Generating PDF...' : 'Download Venue PDF'}</span>
-            </button>
+            {!isAmbassadorViewer && (
+              <button
+                onClick={async () => {
+                  setPdfLoading(true);
+                  try {
+                    await downloadVenuePDF(currentVenue, platformSettings);
+                  } finally {
+                    setPdfLoading(false);
+                  }
+                }}
+                disabled={pdfLoading}
+                className="flex items-center gap-1.5 px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold shadow-sm transition-colors"
+              >
+                {pdfLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>{pdfLoading ? 'Generating PDF...' : 'Download Venue PDF'}</span>
+              </button>
+            )}
             <button
               onClick={onClose}
               className="px-4 py-2 text-xs font-bold text-gray-700 hover:bg-gray-200 rounded-lg transition-colors"

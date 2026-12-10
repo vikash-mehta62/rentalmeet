@@ -3,6 +3,13 @@
 import { useState, useEffect, useRef } from 'react';
 import { MapPin } from 'lucide-react';
 
+const FALLBACK_INDIAN_CITIES = [
+  'Bhopal', 'Indore', 'Gwalior', 'Jabalpur', 'Ujjain', 'Rewa', 'Sagar', 'Satna',
+  'Mumbai', 'Delhi', 'New Delhi', 'Bengaluru', 'Hyderabad', 'Pune', 'Chennai',
+  'Kolkata', 'Jaipur', 'Ahmedabad', 'Surat', 'Lucknow', 'Kanpur', 'Nagpur',
+  'Chandigarh', 'Kochi', 'Goa', 'Udaipur', 'Agra', 'Varanasi', 'Patna', 'Ranchi',
+];
+
 export default function CityAutocomplete({ 
   value, 
   onChange, 
@@ -12,14 +19,16 @@ export default function CityAutocomplete({
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [cachedLocations, setCachedLocations] = useState(null);
   const inputRef = useRef(null);
   const timeoutRef = useRef(null);
 
   useEffect(() => {
-    // Load Google Places API
-    if (!window.google) {
+    const apiKey = (process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || '').trim();
+    if (apiKey && !window.google && !document.querySelector('script[data-rm-gplaces]')) {
       const script = document.createElement('script');
-      script.src = `https://maps.googleapis.com/maps/api/js?key=${process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}&libraries=places`;
+      script.dataset.rmGplaces = 'true';
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=places`;
       script.async = true;
       document.head.appendChild(script);
     }
@@ -34,7 +43,7 @@ export default function CityAutocomplete({
     setLoading(true);
 
     try {
-      if (window.google && window.google.maps) {
+      if (window.google?.maps?.places) {
         const service = new window.google.maps.places.AutocompleteService();
         
         service.getPlacePredictions(
@@ -58,7 +67,52 @@ export default function CityAutocomplete({
             setLoading(false);
           }
         );
+        return;
       }
+
+      // Free fallback: RentalMeet locations endpoint + curated Indian cities (no API key needed)
+      let pool = cachedLocations;
+      if (!pool) {
+        const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
+        const mergedMap = new Map();
+        FALLBACK_INDIAN_CITIES.forEach((c) => mergedMap.set(c.toLowerCase(), { fullName: c, cityName: c }));
+        if (apiUrl) {
+          try {
+            const res = await fetch(`${apiUrl}/venues/locations/all`);
+            const data = await res.json();
+            if (data?.success && Array.isArray(data.cities)) {
+              data.cities.forEach((c) => {
+                if (c) mergedMap.set(c.toLowerCase(), { fullName: c, cityName: c });
+              });
+            }
+            if (data?.success && Array.isArray(data.locations)) {
+              data.locations.forEach((loc) => {
+                if (loc?.city) {
+                  mergedMap.set(loc.city.toLowerCase(), { fullName: loc.city, cityName: loc.city });
+                }
+                if (Array.isArray(loc?.areas)) {
+                  loc.areas.forEach((a) => {
+                    if (a && loc.city) {
+                      const label = `${a}, ${loc.city}`;
+                      mergedMap.set(label.toLowerCase(), { fullName: label, cityName: loc.city });
+                    }
+                  });
+                }
+              });
+            }
+          } catch {}
+        }
+        pool = Array.from(mergedMap.values());
+        setCachedLocations(pool);
+      }
+
+      const q = input.toLowerCase().trim();
+      const matched = pool
+        .filter((item) => item.fullName.toLowerCase().includes(q))
+        .slice(0, 8);
+      setSuggestions(matched);
+      setShowSuggestions(matched.length > 0);
+      setLoading(false);
     } catch (error) {
       console.error('Error fetching city suggestions:', error);
       setLoading(false);

@@ -40,36 +40,40 @@ export default function GlobalImageLightbox() {
       if (!anchor) return;
       if (anchor.hasAttribute('download')) return;
 
-      const href = anchor.getAttribute('href') || '';
-      if (!href || href.startsWith('mailto:') || href.startsWith('tel:') || href.startsWith('#')) return;
-      if (PDF_EXT_REGEX.test(href)) return;
+      const isImageAnchor = (a) => {
+        const h = a?.getAttribute?.('href') || '';
+        if (!h || h.startsWith('mailto:') || h.startsWith('tel:') || h.startsWith('#')) return false;
+        if (PDF_EXT_REGEX.test(h)) return false;
+        const txt = (a.textContent || '').toLowerCase();
+        if (txt.includes('pdf') || txt.includes('invoice') || txt.includes('receipt')) return false;
+        if (h.startsWith('/') && !IMAGE_EXT_REGEX.test(h) && !h.startsWith('/uploads/')) return false;
+        if (/wa\.me|whatsapp|google\.com\/maps|maps\.app\.goo\.gl|instagram\.com|facebook\.com|youtube\.com|twitter\.com|linkedin\.com/i.test(h)) return false;
 
-      // Ignore external route/social/map links unless it points to an uploaded image / image file
-      const containsImg = Boolean(anchor.querySelector('img'));
-      const isImageUrl = IMAGE_EXT_REGEX.test(href);
-      const isUploadedAsset =
-        href.includes('amazonaws.com') ||
-        href.includes('cloudinary.com') ||
-        href.includes('/uploads/');
-      const anchorText = (anchor.textContent || '').toLowerCase();
-      const isExplicitPdfLabel = anchorText.includes('pdf') || anchorText.includes('invoice') || anchorText.includes('receipt');
-      if (isExplicitPdfLabel) return;
-      if (!isImageUrl && !isUploadedAsset && !containsImg) return;
-      if (href.startsWith('/') && !isImageUrl && !href.startsWith('/uploads/')) return;
-      if (/wa\.me|whatsapp|google\.com\/maps|maps\.app\.goo\.gl|instagram\.com|facebook\.com|youtube\.com|twitter\.com|linkedin\.com/i.test(href)) return;
+        const containsImg = Boolean(a.querySelector('img'));
+        const siblingImg = a.parentElement?.querySelector?.('img');
+        const hasSiblingMatchingImg = Boolean(siblingImg && siblingImg.getAttribute('src') === h);
+        const isImageUrl = IMAGE_EXT_REGEX.test(h);
+        const isUploadedAsset =
+          h.includes('amazonaws.com') ||
+          h.includes('cloudinary.com') ||
+          h.includes('/uploads/');
+        return Boolean(isImageUrl || isUploadedAsset || containsImg || hasSiblingMatchingImg || a.hasAttribute('data-lightbox'));
+      };
+
+      const href = anchor.getAttribute('href') || '';
+      if (!isImageAnchor(anchor)) return;
 
       e.preventDefault();
       e.stopPropagation();
 
-      // Collect sibling image anchors inside the same grid/group container for Prev/Next slides!
-      const parentGroup = anchor.closest('.grid, .flex, [data-lightbox-group]') || anchor.parentElement;
+      // Collect sibling image anchors inside explicit group, open dialog, or grid/flex container for Prev/Next slides!
+      const parentGroup =
+        anchor.closest('[data-lightbox-group]') ||
+        anchor.closest('[role="dialog"]') ||
+        anchor.closest('.grid, .flex') ||
+        anchor.parentElement;
       const siblingAnchors = parentGroup
-        ? Array.from(parentGroup.querySelectorAll('a[target="_blank"]')).filter((a) => {
-            const h = a.getAttribute('href') || '';
-            if (!h || PDF_EXT_REGEX.test(h)) return false;
-            if (/wa\.me|whatsapp|google\.com\/maps|maps\.app\.goo\.gl|instagram\.com|facebook\.com|youtube\.com/i.test(h)) return false;
-            return IMAGE_EXT_REGEX.test(h) || h.includes('amazonaws.com') || h.includes('cloudinary.com') || h.includes('/uploads/') || Boolean(a.querySelector('img'));
-          })
+        ? Array.from(parentGroup.querySelectorAll('a[target="_blank"]')).filter(isImageAnchor)
         : [anchor];
 
       const uniqueUrls = [];
@@ -80,7 +84,12 @@ export default function GlobalImageLightbox() {
           seen.add(u);
           uniqueUrls.push({
             url: u,
-            caption: a.getAttribute('title') || a.querySelector('img')?.getAttribute('alt') || ''
+            caption:
+              a.getAttribute('data-caption') ||
+              a.getAttribute('title') ||
+              a.querySelector('img')?.getAttribute('alt') ||
+              a.parentElement?.querySelector('img')?.getAttribute('alt') ||
+              ''
           });
         }
       });

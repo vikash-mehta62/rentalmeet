@@ -4,9 +4,11 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Users, Star, ArrowRight, Leaf, UtensilsCrossed, Utensils, CheckCircle2, Info, Share2, Heart } from 'lucide-react';
 import { getVenueStartingPrice, isVenueVerified } from '@/lib/venuePricing';
+import { parseVenueTypes } from '@/lib/venueCategories';
 import { useFavorites } from '@/lib/favorites';
 import { shareItem } from '@/lib/share';
 import OptimizedImage from '@/components/common/OptimizedImage';
+import { VenueTrustBadges, VenueCardAmenitiesRow } from '@/components/common/VenueTrustBadges';
 
 function getFoodTypeIcon(foodType) {
   if (foodType === 'Veg') return Leaf;
@@ -132,14 +134,14 @@ export default function FeaturedVenues() {
             const featuredImage = venue.images?.find((img) => img.isFeatured)?.url || venue.images?.[0]?.url || '/hero-img.jpg';
             const foodType = venue.foodType || 'Veg';
             const FoodIcon = getFoodTypeIcon(foodType);
-            const venueTypeLabel = getVenueTypeLabel(venue);
+            const { primary: primaryVenueType, extraCount: extraVenueTypesCount, list: allVenueTypes } = parseVenueTypes(venue);
             const capacityLabel = getCapacityLabel(venue);
             
             return (
               <div
                 key={venue._id}
                 onClick={() => router.push(`/venues/${venue.sku}`)}
-                className="group relative bg-white dark:bg-slate-900 rounded-xl overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 cursor-pointer border border-transparent dark:border-slate-800"
+                className="group relative flex flex-col justify-between bg-white dark:bg-slate-900 rounded-xl overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 cursor-pointer border border-transparent dark:border-slate-800"
               >
                 {/* Image Container */}
                 <div className="relative h-48 overflow-hidden bg-gray-200 dark:bg-slate-800">
@@ -205,20 +207,9 @@ export default function FeaturedVenues() {
                     </button>
                   </div>
 
-                  {/* Verification Pill Overlay */}
+                  {/* Verified & Trusted Badges Overlay */}
                   <div className="absolute bottom-3 right-3 z-10">
-                    {isVenueVerified(venue) ? (
-                      <span className="bg-emerald-600/95 text-white px-2 py-0.5 rounded-full flex items-center gap-1 shadow-md text-[10px] font-bold backdrop-blur-xs">
-                        <CheckCircle2 className="w-3 h-3" /> Verified
-                      </span>
-                    ) : (
-                      <span
-                        title="Listed for Information — not yet fully verified"
-                        className="bg-blue-600/95 text-white px-2 py-0.5 rounded-full flex items-center gap-1 shadow-md text-[10px] font-bold backdrop-blur-xs"
-                      >
-                        <Info className="w-3 h-3" /> Info
-                      </span>
-                    )}
+                    <VenueTrustBadges venue={venue} verified={isVenueVerified(venue)} showInfoFallback size="sm" />
                   </div>
 
                   {/* Coupon Badge — bottom-left overlay */}
@@ -234,38 +225,40 @@ export default function FeaturedVenues() {
                 </div>
 
                 {/* Content */}
-                <div className="p-4">
-                  {/* Category Label */}
-                  <p className="text-xs text-gray-500 dark:text-slate-400 mb-1">
-                    {venueTypeLabel} ({capacityLabel})
-                  </p>
+                <div className="p-4 flex flex-col flex-1 justify-between">
+                  <div>
+                    {/* 1. Venue Name First */}
+                    <h3 className="font-serif text-lg font-semibold text-gray-900 dark:text-slate-100 mb-1.5 line-clamp-1 group-hover:text-primary-500 transition-colors">
+                      {venue.businessName}
+                    </h3>
 
-                  {/* Venue Name */}
-                  <h3 className="font-serif text-lg font-semibold text-gray-900 dark:text-slate-100 mb-2 line-clamp-1 group-hover:text-primary-500 transition-colors">
-                    {venue.businessName}
-                  </h3>
+                    {/* 2. Venue Type (+N badge when multiple) & Capacity */}
+                    <div className="flex flex-wrap items-center gap-1.5 mb-2" title={allVenueTypes.join(', ')}>
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50 text-[11px] font-semibold">
+                        {primaryVenueType}
+                      </span>
+                      {extraVenueTypesCount > 0 && (
+                        <span
+                          title={allVenueTypes.join(', ')}
+                          className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-bold"
+                        >
+                          +{extraVenueTypesCount} more
+                        </span>
+                      )}
+                      <span className="text-xs text-gray-500 dark:text-slate-400">
+                        • {capacityLabel}
+                      </span>
+                    </div>
 
-                  {/* Address row */}
-                  <p className="text-xs text-gray-500 dark:text-slate-400 mb-2 line-clamp-1">
-                    {[venue.location?.area, venue.location?.city, venue.location?.state].filter(Boolean).join(', ') || venue.location?.address || 'Address not available'}
-                  </p>
+                    {/* 3. Address row */}
+                    <p className="text-xs text-gray-500 dark:text-slate-400 mb-2 line-clamp-1">
+                      {[venue.location?.area, venue.location?.city, venue.location?.state].filter(Boolean).join(', ') || venue.location?.address || 'Address not available'}
+                    </p>
+                  </div>
 
                   {/* Amenities Icons */}
-                  <div className="flex flex-wrap items-center gap-2 mb-3 text-gray-500 dark:text-slate-400">
-                    <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20">
-                      <path d="M10.394 2.08a1 1 0 00-.788 0l-7 3a1 1 0 000 1.84L5.25 8.051a.999.999 0 01.356-.257l4-1.714a1 1 0 11.788 1.838L7.667 9.088l1.94.831a1 1 0 00.787 0l7-3a1 1 0 000-1.838l-7-3zM3.31 9.397L5 10.12v4.102a8.969 8.969 0 00-1.05-.174 1 1 0 01-.89-.89 11.115 11.115 0 01.25-3.762zM9.3 16.573A9.026 9.026 0 007 14.935v-3.957l1.818.78a3 3 0 002.364 0l5.508-2.361a11.026 11.026 0 01.25 3.762 1 1 0 01-.89.89 8.968 8.968 0 00-5.35 2.524 1 1 0 01-1.4 0zM6 18a1 1 0 001-1v-2.065a8.935 8.935 0 00-2-.712V17a1 1 0 001 1z"/>
-                    </svg>
-                    <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M4 4a2 2 0 012-2h8a2 2 0 012 2v12a1 1 0 110 2h-3a1 1 0 01-1-1v-2a1 1 0 00-1-1H9a1 1 0 00-1 1v2a1 1 0 01-1 1H4a1 1 0 110-2V4zm3 1h2v2H7V5zm2 4H7v2h2V9zm2-4h2v2h-2V5zm2 4h-2v2h2V9z" clipRule="evenodd"/>
-                    </svg>
-                    <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20">
-                      <path d="M2 11a1 1 0 011-1h2a1 1 0 011 1v5a1 1 0 01-1 1H3a1 1 0 01-1-1v-5zM8 7a1 1 0 011-1h2a1 1 0 011 1v9a1 1 0 01-1 1H9a1 1 0 01-1-1V7zM14 4a1 1 0 011-1h2a1 1 0 011 1v12a1 1 0 01-1 1h-2a1 1 0 01-1-1V4z"/>
-                    </svg>
-                    <span className="inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-800 px-2 py-0.5 rounded-full text-xs font-semibold">
-                      <FoodIcon className="w-3.5 h-3.5" />
-                      {foodType}
-                    </span>
-                    <span className="text-xs text-gray-500">+13 more</span>
+                  <div className="mb-3">
+                    <VenueCardAmenitiesRow venue={venue} foodType={foodType} FoodIcon={FoodIcon} />
                   </div>
 
                   {/* Price and Button */}

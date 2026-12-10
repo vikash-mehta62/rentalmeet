@@ -48,6 +48,8 @@ export default function CTASection() {
                 alt="iOS QR Code"
                 width={112}
                 height={112}
+                priority
+                loading="eager"
                 className="rounded-lg"
               />
             </div>
@@ -61,6 +63,8 @@ export default function CTASection() {
                 alt="Android QR Code"
                 width={112}
                 height={112}
+                priority
+                loading="eager"
                 className="rounded-lg"
               />
             </div>

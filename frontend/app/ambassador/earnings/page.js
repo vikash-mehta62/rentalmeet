@@ -379,7 +379,9 @@ export default function AmbassadorEarningsPage() {
                       <td className="py-3 text-slate-400">{new Date(p.createdAt).toLocaleDateString('en-IN')}</td>
                       <td className="py-3 uppercase font-bold text-slate-700 dark:text-slate-300">{p.payoutMethod}</td>
                       <td className="py-3 text-slate-600 dark:text-slate-400">
-                        {p.payoutMethod === 'upi' ? p.upiId : `${p.bankDetails?.bankName} (A/C: ••••${p.bankDetails?.accountNumber?.slice(-4)})`}
+                        {String(p.payoutMethod || '').toLowerCase() === 'upi'
+                          ? (p.payoutDetails?.upiId || p.upiId || '—')
+                          : `${p.payoutDetails?.bankName || p.bankDetails?.bankName || 'Bank'} (A/C: ••••${(p.payoutDetails?.accountNumber || p.bankDetails?.accountNumber || 'XXXX').slice(-4)})`}
                       </td>
                       <td className="py-3">
                         {p.status === 'completed' ? (

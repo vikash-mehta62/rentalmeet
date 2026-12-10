@@ -2,6 +2,7 @@ const Venue = require('../models/Venue');
 const User = require('../models/User');
 const AmbassadorProfile = require('../models/AmbassadorProfile');
 const AmbassadorReward = require('../models/AmbassadorReward');
+const { sendAmbassadorStreakUnlockEmail } = require('./emailService');
 
 /**
  * Get Level and Listing Rate based on total approved venues
@@ -96,12 +97,10 @@ const processVenueApprovalReward = async (venueId) => {
     profile.walletBalance = (profile.walletBalance || 0) + listingRewardAmount;
     profile.totalEarnings = (profile.totalEarnings || 0) + listingRewardAmount;
 
-    // Daily 5-Venue Challenge Check
-    const todayStr = now.toISOString().split('T')[0];
-    
-    // Count how many venues were approved today for this ambassador
-    const startOfDay = new Date(todayStr + 'T00:00:00.000Z');
-    const endOfDay = new Date(todayStr + 'T23:59:59.999Z');
+    // Daily 5-Venue Challenge Check (IST / Asia/Kolkata)
+    const { startOfDayIST, endOfDayIST } = require('./istDate');
+    const startOfDay = startOfDayIST(now);
+    const endOfDay = endOfDayIST(now);
 
     const todayRewardsCount = await AmbassadorReward.countDocuments({
       ambassador: venue.ambassador,
@@ -188,13 +187,23 @@ const processVenueApprovalReward = async (venueId) => {
         profile.profitShareUnlocked = true;
         profile.profitShareUnlockedAt = now;
         profile.profitShareExpiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
+        const { toISTDateKey } = require('./istDate');
         profile.weeklyStreak = {
-          weekStart: sevenDaysAgo.toISOString().split('T')[0],
+          weekStart: toISTDateKey(sevenDaysAgo),
           approvedCount: venuesPast7Days,
           bonusAwarded: true
         };
 
         console.log(`[AMBASSADOR STREAK] ⚡ 7-Day Power Streak Bonus of ₹1,000 & 1-Year 25% Profit Share UNLOCKED for ambassador: ${venue.ambassador}`);
+        User.findById(venue.ambassador).select('name email').lean()
+          .then((u) => sendAmbassadorStreakUnlockEmail({
+            email: profile.personalInfo?.email || u?.email,
+            name: profile.personalInfo?.fullName || u?.name,
+            rewardType: 'weekly_streak',
+            bonusAmount: weeklyBonusAmount,
+            expiryDate: profile.profitShareExpiresAt
+          }))
+          .catch(() => {});
       }
     }
 
@@ -233,6 +242,15 @@ const processVenueApprovalReward = async (venueId) => {
         profile.profitShareExpiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
 
         console.log(`[AMBASSADOR STREAK] 🏆 30-Day Monthly Champion Bonus of ₹5,000 & 1-Year 25% Profit Share UNLOCKED for ambassador: ${venue.ambassador}`);
+        User.findById(venue.ambassador).select('name email').lean()
+          .then((u) => sendAmbassadorStreakUnlockEmail({
+            email: profile.personalInfo?.email || u?.email,
+            name: profile.personalInfo?.fullName || u?.name,
+            rewardType: 'monthly_champion',
+            bonusAmount: monthlyBonusAmount,
+            expiryDate: profile.profitShareExpiresAt
+          }))
+          .catch(() => {});
       }
     }
 
@@ -262,9 +280,9 @@ const getAmbassadorStreakAndProfitShareStatus = async (ambassadorId) => {
     const now = new Date();
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-    const todayStr = now.toISOString().split('T')[0];
-    const startOfDay = new Date(todayStr + 'T00:00:00.000Z');
-    const endOfDay = new Date(todayStr + 'T23:59:59.999Z');
+    const { startOfDayIST, endOfDayIST } = require('./istDate');
+    const startOfDay = startOfDayIST(now);
+    const endOfDay = endOfDayIST(now);
 
     // Count today's approved venues
     const todayVerifiedCount = await AmbassadorReward.countDocuments({

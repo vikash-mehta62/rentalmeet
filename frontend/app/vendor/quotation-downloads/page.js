@@ -6,6 +6,7 @@ import VendorLayout from '@/components/vendor/VendorLayout';
 import toast from 'react-hot-toast';
 import { Download, Printer, FileText } from 'lucide-react';
 import ListFilterBar from '@/components/common/ListFilterBar';
+import { buildStateFilterOptions, buildCityFilterOptions } from '@/components/common/StateCityFilter';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 
 export default function VendorQuotationDownloads() {
@@ -13,6 +14,10 @@ export default function VendorQuotationDownloads() {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [serviceFilter, setServiceFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
   const [actionFilter, setActionFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -35,8 +40,33 @@ export default function VendorQuotationDownloads() {
     </VendorLayout>
   );
 
+  const categoryOptions = Array.from(
+    new Set(records.map(r => r.serviceSnapshot?.category || r.service?.category).filter(Boolean))
+  ).sort();
+
+  const serviceOptions = Array.from(
+    new Set(records.map(r => r.serviceSnapshot?.title || r.service?.title).filter(Boolean))
+  ).sort();
+
+  const stateOptions = buildStateFilterOptions(
+    records.map(r => r.serviceSnapshot?.state || r.service?.state).filter(Boolean)
+  );
+  const cityOptions = buildCityFilterOptions(
+    stateFilter,
+    records.map(r => ({ state: r.serviceSnapshot?.state || r.service?.state, city: r.serviceSnapshot?.city || r.service?.city })).filter(x => x.city)
+  );
+
   const filteredRecords = records.filter((r) => {
+    const recCat = (r.serviceSnapshot?.category || r.service?.category || '').toLowerCase();
+    const recSvc = (r.serviceSnapshot?.title || r.service?.title || '').toLowerCase();
+    const recState = (r.serviceSnapshot?.state || r.service?.state || '').toLowerCase();
+    const recCity = (r.serviceSnapshot?.city || r.service?.city || '').toLowerCase();
+
     if (actionFilter !== 'all' && r.action !== actionFilter) return false;
+    if (categoryFilter !== 'all' && recCat !== categoryFilter.toLowerCase()) return false;
+    if (serviceFilter !== 'all' && recSvc !== serviceFilter.toLowerCase()) return false;
+    if (stateFilter !== 'all' && !recState.includes(stateFilter.toLowerCase())) return false;
+    if (cityFilter !== 'all' && !recCity.includes(cityFilter.toLowerCase())) return false;
     if (search) {
       const q = search.toLowerCase();
       const hit =
@@ -59,6 +89,40 @@ export default function VendorQuotationDownloads() {
         searchPlaceholder="Search quotation #, customer, service..."
         filters={[
           {
+            key: 'category',
+            label: 'Category',
+            value: categoryFilter,
+            onChange: setCategoryFilter,
+            options: [
+              { value: 'all', label: 'All Categories' },
+              ...categoryOptions.map(c => ({ value: c, label: c })),
+            ],
+          },
+          {
+            key: 'service',
+            label: 'Service',
+            value: serviceFilter,
+            onChange: setServiceFilter,
+            options: [
+              { value: 'all', label: 'All Services' },
+              ...serviceOptions.map(s => ({ value: s, label: s })),
+            ],
+          },
+          {
+            key: 'state',
+            label: 'State',
+            value: stateFilter,
+            onChange: (v) => { setStateFilter(v); setCityFilter('all'); },
+            options: stateOptions,
+          },
+          {
+            key: 'city',
+            label: 'City',
+            value: cityFilter,
+            onChange: setCityFilter,
+            options: cityOptions,
+          },
+          {
             key: 'action',
             label: 'Action',
             value: actionFilter,
@@ -74,7 +138,7 @@ export default function VendorQuotationDownloads() {
         endDate={endDate}
         onStartDateChange={setStartDate}
         onEndDateChange={setEndDate}
-        onReset={() => { setSearch(''); setActionFilter('all'); setStartDate(''); setEndDate(''); }}
+        onReset={() => { setSearch(''); setCategoryFilter('all'); setServiceFilter('all'); setStateFilter('all'); setCityFilter('all'); setActionFilter('all'); setStartDate(''); setEndDate(''); }}
         onExportCsv={() => downloadCsv(
           'vendor-quotation-downloads',
           ['Sr. No.', 'Quotation No', 'Action', 'Customer', 'Phone', 'Email', 'Service', 'Event Date', 'Amount', 'Downloaded At'],

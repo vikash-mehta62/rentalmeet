@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -9,16 +10,21 @@ import {
   School, PartyPopper, GraduationCap, Leaf, Laptop, BookOpen,
   Home, Flower2, TreePine, Coffee, Projector, AlertCircle, Utensils, Car,
   SlidersHorizontal, Calendar, Heart, Share2, ShieldCheck, Info, Check, CheckCircle2,
-  Briefcase, Presentation, Sparkles, Wifi, ArrowRight, RotateCcw, Loader2
+  Briefcase, Presentation, Sparkles, Wifi, ArrowRight, RotateCcw, Loader2, Map as MapIcon
 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import CityAutocomplete from '@/components/CityAutocomplete';
 import { getVenueStartingPrice, isVenueVerified, calculateProfileCompletion } from '@/lib/venuePricing';
-import { DEFAULT_CATEGORY_ITEMS, formatVenueCategoryItems } from '@/lib/venueCategories';
+import { DEFAULT_CATEGORY_ITEMS, formatVenueCategoryItems, parseVenueTypes } from '@/lib/venueCategories';
 import { useFavorites, toggleVenueFavorite } from '@/lib/favorites';
 import { shareItem } from '@/lib/share';
 import OptimizedImage from '@/components/common/OptimizedImage';
+import { VenueTrustBadges, VenueCardAmenitiesRow } from '@/components/common/VenueTrustBadges';
+
+const VenueMapModal = dynamic(() => import('@/components/map/VenueMapModal'), {
+  ssr: false,
+});
 
 const LIMIT = 16;
 const DEBOUNCE_MS = 350;
@@ -74,23 +80,31 @@ function VenueCardSkeleton() {
 }
 
 // ── Modern Venue Card Component ────────────────────────────────────────────
-function VenueCard({ venue, isFavorite, onToggleFavorite }) {
+function VenueCard({ venue, isFavorite, onToggleFavorite, selectedType = '' }) {
   const images = (venue.images || [])
     .map(img => (typeof img === 'string' ? img : img?.url))
     .filter(Boolean);
 
   const mainImage = images[0] || '/her-img2.jpg';
-  const subImages = images.slice(1, 5);
 
   const foodType = getVenueFoodType(venue);
   const FoodIcon = getFoodTypeIcon(foodType);
   const startingPrice = getVenueStartingPrice(venue);
   const currentPrice = startingPrice.amount;
   const verified = isVenueVerified(venue);
+  const { primary: primaryVenueType, extraCount: extraVenueTypesCount, list: allVenueTypes } = parseVenueTypes(venue, selectedType);
 
   const venueLink = `/venues/${venue.sku || venue._id}`;
-  const displayRating = venue.rating && venue.rating > 0 ? Number(venue.rating).toFixed(1) : '4.5';
-  const reviewsCount = venue.reviewCount || 80;
+  const numericRating = Number(venue.rating || 0);
+  const reviewsCount = Number(venue.reviewCount || 0);
+  const hasRealRating = numericRating > 0;
+  const ratingLabel = numericRating >= 4.5
+    ? 'Excellent'
+    : numericRating >= 4.0
+    ? 'Very Good'
+    : numericRating >= 3.0
+    ? 'Good'
+    : 'Rated';
 
   // Strikethrough pricing estimate
   const crossedPrice = currentPrice > 0 ? Math.round(currentPrice * 1.25) : 0;
@@ -110,22 +124,9 @@ function VenueCard({ venue, isFavorite, onToggleFavorite }) {
           />
         </Link>
 
-        {/* Top-Left Badges */}
-        <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1.5 z-10">
-          <span className="bg-white/95 dark:bg-slate-900/95 text-[10px] font-bold text-slate-800 dark:text-slate-100 px-2 py-0.5 rounded-md shadow-xs backdrop-blur-xs">
-            {venue.venueType?.[0] || 'Company-Serviced'}
-          </span>
-          {verified ? (
-            <span className="flex items-center gap-1 border-none bg-emerald-600 px-2 py-0.5 rounded-md text-[10px] font-bold text-white shadow-xs">
-              <ShieldCheck className="h-3 w-3" />
-              Verified
-            </span>
-          ) : (
-            <span className="flex items-center gap-1 border-none bg-blue-600/90 px-2 py-0.5 rounded-md text-[10px] font-bold text-white shadow-xs backdrop-blur-xs">
-              <Info className="h-3 w-3" />
-              Info
-            </span>
-          )}
+        {/* Top-Left Badges (Justdial-style Trusted & Verified) */}
+        <div className="absolute left-3 top-3 z-10">
+          <VenueTrustBadges venue={venue} verified={verified} showInfoFallback size="sm" />
         </div>
 
         {/* Top-Right Action Buttons: Share & Favorite */}
@@ -169,63 +170,64 @@ function VenueCard({ venue, isFavorite, onToggleFavorite }) {
         </div>
       </div>
 
-      {/* 4-Thumbnail Strip */}
-      {subImages.length > 0 && (
-        <div className="grid grid-cols-4 gap-1 bg-slate-50 dark:bg-slate-800/40 p-1 border-b border-slate-100 dark:border-slate-800">
-          {subImages.map((thumbUrl, idx) => (
-            <div key={idx} className="relative h-10 overflow-hidden rounded bg-slate-200 dark:bg-slate-700">
-              <OptimizedImage
-                src={thumbUrl}
-                alt=""
-                fill
-                quality={45}
-                sizes="96px"
-                className="h-full w-full cursor-pointer object-cover opacity-85 transition-opacity hover:opacity-100"
-              />
-            </div>
-          ))}
-          {/* Fill empty spots if less than 4 */}
-          {[...Array(Math.max(0, 4 - subImages.length))].map((_, idx) => (
-            <div key={`empty-${idx}`} className="h-10 rounded bg-slate-100 dark:bg-slate-800/60" />
-          ))}
-        </div>
-      )}
-
       {/* Card Body */}
       <div className="flex flex-1 flex-col p-4 sm:p-5">
-        {/* Title */}
-        <div className="mb-1 flex items-start justify-between gap-2">
+        {/* 1. Venue Name First */}
+        <div className="mb-1.5 flex items-start justify-between gap-2">
           <Link href={venueLink}>
-            <h3 className="line-clamp-2 font-serif text-base sm:text-lg font-bold leading-snug text-slate-900 dark:text-white transition-colors hover:text-primary-600">
+            <h3 className="line-clamp-1 font-serif text-base sm:text-lg font-bold leading-snug text-slate-900 dark:text-white transition-colors hover:text-primary-600">
               {venue.businessName}
             </h3>
           </Link>
+        </div>
+
+        {/* 2. Venue Type (+N more badge if multiple) */}
+        <div className="mb-2 flex flex-wrap items-center gap-1.5" title={allVenueTypes.join(', ')}>
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50 text-[11px] font-semibold">
+            {primaryVenueType}
+          </span>
+          {extraVenueTypesCount > 0 && (
+            <span
+              title={allVenueTypes.join(', ')}
+              className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-bold"
+            >
+              +{extraVenueTypesCount} more
+            </span>
+          )}
         </div>
 
         {/* Location */}
         <div className="mb-2.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
           <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-primary-500" />
           <span className="line-clamp-1">
-            {[venue.location?.area, venue.location?.city].filter(Boolean).join(', ') || 'Bhopal, Madhya Pradesh'}
+            {[venue.location?.area, venue.location?.city].filter(Boolean).join(', ') || 'Location unavailable'}
           </span>
         </div>
 
         {/* Rating Row */}
-        <div className="mb-3.5 flex items-center gap-2">
-          <span className="flex h-5 items-center gap-1 rounded-sm border-none bg-green-600 px-1.5 text-white text-[11px] font-bold">
-            <span>{displayRating}</span>
-            <Star className="h-2.5 w-2.5 fill-current" />
-          </span>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            ({reviewsCount} Ratings) • Very Good
-          </span>
+        <div className="mb-3.5 flex items-center gap-2 min-h-[20px]">
+          {hasRealRating ? (
+            <>
+              <span className="flex h-5 items-center gap-1 rounded-sm border-none bg-green-600 px-1.5 text-white text-[11px] font-bold">
+                <span>{numericRating.toFixed(1)}</span>
+                <Star className="h-2.5 w-2.5 fill-current" />
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {reviewsCount > 0 ? `(${reviewsCount} ${reviewsCount === 1 ? 'Rating' : 'Ratings'}) • ` : ''}{ratingLabel}
+              </span>
+            </>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-sm bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              <Star className="h-3 w-3 text-amber-500" /> No reviews yet
+            </span>
+          )}
         </div>
 
-        {/* Key Features / Amenities (2x2 Grid) */}
-        <div className="mb-5 grid grid-cols-2 gap-x-3 gap-y-2 text-xs text-slate-600 dark:text-slate-300">
+        {/* Key Features (2x2 Grid) + Homepage-Style Amenities Icons & "+N more" */}
+        <div className="mb-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs text-slate-600 dark:text-slate-300">
           <div className="flex items-center gap-1.5 truncate">
             <Users className="h-3.5 w-3.5 text-primary-500 flex-shrink-0" />
-            <span className="truncate">{venue.capacity || 'Up to 100'} Pax</span>
+            <span className="truncate">{venue.capacity ? `${venue.capacity} Pax` : 'Flexible Capacity'}</span>
           </div>
           <div className="flex items-center gap-1.5 truncate">
             <FoodIcon className="h-3.5 w-3.5 text-primary-500 flex-shrink-0" />
@@ -248,6 +250,9 @@ function VenueCard({ venue, isFavorite, onToggleFavorite }) {
               </>
             )}
           </div>
+        </div>
+        <div className="mb-4">
+          <VenueCardAmenitiesRow venue={venue} />
         </div>
 
         {/* Bottom Price & Action Row */}
@@ -272,7 +277,7 @@ function VenueCard({ venue, isFavorite, onToggleFavorite }) {
                   </span>
                 </div>
                 <div className="text-[10px] text-slate-400 mt-0.5">
-                  + ₹122 taxes &amp; fees • Free cancellation
+                  + Applicable taxes &amp; fees 
                 </div>
               </>
             ) : (
@@ -330,7 +335,7 @@ function BrowseVenuesContent() {
       .catch(e => console.error('Error fetching venue types:', e));
   }, []);
 
-  const categoryItems = venueTypes.length > 0 ? formatVenueCategoryItems(venueTypes) : DEFAULT_CATEGORY_ITEMS;
+  const categoryItems = venueTypes.length > 0 ? formatVenueCategoryItems(venueTypes) : [];
   const isInitialLoading = !initialLoaded || (loading && venues.length === 0);
 
   // Search & Filter State
@@ -362,20 +367,27 @@ function BrowseVenuesContent() {
   const [capacityRange, setCapacityRange] = useState([10, 1000]);
   const [priceRange, setPriceRange] = useState(25000);
   const [sortBy, setSortBy] = useState('recommended');
-  const [userCoords, setUserCoords] = useState(() => {
-    if (typeof window === 'undefined') return null;
+  const [mapModalOpen, setMapModalOpen] = useState(false);
+  const [userCoords, setUserCoords] = useState(null);
+
+  useEffect(() => {
+    const viewParam = searchParams.get('view');
+    if (viewParam === 'map' || viewParam === 'split') {
+      setMapModalOpen(true);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
     try {
       const saved = sessionStorage.getItem('rm_user_location');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed?.lat && parsed?.lng) return { lat: parsed.lat, lng: parsed.lng };
+        if (parsed?.lat && parsed?.lng) {
+          setUserCoords({ lat: parsed.lat, lng: parsed.lng });
+          return;
+        }
       }
     } catch {}
-    return null;
-  });
-
-  useEffect(() => {
-    if (userCoords) return;
     if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
       navigator.permissions.query({ name: 'geolocation' }).then((perm) => {
         if (perm.state === 'granted') {
@@ -449,6 +461,10 @@ function BrowseVenuesContent() {
   const abortRef = useRef(null);
   const isFetchingRef = useRef(false);
 
+  const openMapModal = useCallback(() => {
+    setMapModalOpen(true);
+  }, []);
+
   const fetchVenues = useCallback(async (pageNum, reset) => {
     if (!reset && isFetchingRef.current) return;
     if (abortRef.current) abortRef.current.abort();
@@ -465,13 +481,15 @@ function BrowseVenuesContent() {
     }
 
     try {
-      const params = new URLSearchParams({ page: pageNum, limit: LIMIT });
+      const params = new URLSearchParams({ page: String(pageNum), limit: String(LIMIT) });
       if (searchTerm) params.set('search', searchTerm);
       if (cityFilter) params.set('city', cityFilter);
       if (selectedCategory) params.set('venueType', selectedCategory);
       if (foodTypeFilter) params.set('foodType', foodTypeFilter);
       if (priceRange && priceRange < 25000) params.set('maxPrice', priceRange);
       if (personsFilter) params.set('capacity', personsFilter);
+      else if (capacityRange[1] < 1000) params.set('maxCapacity', String(capacityRange[1]));
+      if (dateFilter) params.set('date', dateFilter);
       if (sortBy) params.set('sort', sortBy);
       if (userCoords?.lat && userCoords?.lng) {
         params.set('lat', String(userCoords.lat));
@@ -507,7 +525,7 @@ function BrowseVenuesContent() {
         setLoadingMore(false);
       }
     }
-  }, [searchTerm, cityFilter, selectedCategory, foodTypeFilter, priceRange, personsFilter, sortBy, userCoords]);
+  }, [searchTerm, cityFilter, selectedCategory, foodTypeFilter, priceRange, personsFilter, capacityRange, dateFilter, sortBy, userCoords]);
 
   useEffect(() => {
     pageRef.current = 1;
@@ -549,7 +567,7 @@ function BrowseVenuesContent() {
     <div className="min-h-screen bg-[#F8F9FA] dark:bg-slate-950">
       <Navbar />
 
-      <main className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-24 sm:pt-28 pb-20">
+      <main className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-24 sm:pt-28 pb-20 transition-all">
         
         {/* ── 1. VENUE CATEGORIES HORIZONTAL CAROUSEL / PILLS ───────────────── */}
         <section className="mb-7">
@@ -582,7 +600,11 @@ function BrowseVenuesContent() {
                     : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-primary-400 hover:bg-primary-50/50'
                 }`}
               >
-                <Building2 className="h-6 w-6" />
+                {loading && selectedCategory === '' ? (
+                  <Loader2 className="h-6 w-6 animate-spin" />
+                ) : (
+                  <Building2 className="h-6 w-6" />
+                )}
                 <span className="px-1 text-center text-[11px] font-bold leading-tight">
                   All Venues
                 </span>
@@ -606,7 +628,11 @@ function BrowseVenuesContent() {
                       color: isSelected ? '#ffffff' : cat.iconColor
                     }}
                   >
-                    <IconComponent className="h-6 w-6" />
+                    {loading && isSelected ? (
+                      <Loader2 className="h-6 w-6 animate-spin" />
+                    ) : (
+                      <IconComponent className="h-6 w-6" />
+                    )}
                     <span className="px-1 text-center text-[11px] font-bold leading-tight">
                       {cat.label}
                     </span>
@@ -720,17 +746,27 @@ function BrowseVenuesContent() {
         {/* ── 3. LISTING HEADER & MORE FILTERS TRIGGER ───────────────────────── */}
         <section className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <p className="text-sm font-medium text-slate-600 dark:text-slate-400" data-testid="text-room-count">
-            {isInitialLoading ? (
-              <span className="flex items-center gap-2 text-slate-500">
+            {isInitialLoading || loading ? (
+              <span className="flex items-center gap-2 text-primary-600 font-semibold">
                 <Loader2 className="h-4 w-4 animate-spin text-primary-500" />
-                Loading venues...
+                {selectedCategory ? `Loading ${selectedCategory} venues...` : 'Loading venues...'}
               </span>
             ) : (
-              <>Showing curated venues</>
+              <>Showing {selectedCategory ? `${selectedCategory} ` : 'curated '}venues</>
             )}
           </p>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {/* Explore on Map Popup Trigger */}
+            <button
+              type="button"
+              onClick={openMapModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-xs font-bold shadow-xs transition-colors cursor-pointer"
+            >
+              <MapIcon className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              Explore on Map
+            </button>
+
             <button
               type="button"
               onClick={handleEnableNearMe}
@@ -804,8 +840,8 @@ function BrowseVenuesContent() {
           </div>
         )}
 
-        {/* ── 5. VENUES GRID (4 COLUMNS) ─────────────────────────────────────── */}
-        {isInitialLoading ? (
+        {/* ── 5. VENUES GRID VIEW ────────────────────────────────────────────── */}
+        {isInitialLoading || loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
             {[...Array(8)].map((_, i) => (
               <VenueCardSkeleton key={i} />
@@ -834,6 +870,7 @@ function BrowseVenuesContent() {
               <VenueCard
                 key={venue._id}
                 venue={venue}
+                selectedType={selectedCategory}
                 isFavorite={isVenueFav(venue._id) || isVenueFav(venue.sku)}
                 onToggleFavorite={() => toggleVenue(venue)}
               />
@@ -992,6 +1029,35 @@ function BrowseVenuesContent() {
       )}
 
       <Footer />
+
+      {/* Explore Venues Map Popup Modal (Completely Isolated Filters + Chunked Viewport API) */}
+      <VenueMapModal
+        open={mapModalOpen}
+        onClose={() => setMapModalOpen(false)}
+        categories={categoryItems}
+        initialCategory={selectedCategory}
+        initialCity={cityFilter}
+        initialSearch={searchTerm}
+        initialFoodType={foodTypeFilter}
+        initialCapacity={personsFilter}
+        initialDate={dateFilter}
+        initialSort={sortBy}
+        initialCoords={userCoords}
+      />
+
+      {/* Goibibo / MakeMyTrip Style Mobile Floating Explore Map Button */}
+      {!mapModalOpen && (
+        <div className="md:hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50">
+          <button
+            type="button"
+            onClick={openMapModal}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-slate-900 dark:bg-primary-600 text-white text-xs font-bold shadow-2xl border border-white/15 active:scale-95 transition-transform cursor-pointer"
+          >
+            <MapIcon className="w-4 h-4 text-amber-400" />
+            <span>Explore on Map</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

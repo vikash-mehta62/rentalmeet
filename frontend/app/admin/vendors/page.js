@@ -6,6 +6,7 @@ import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import toast from 'react-hot-toast';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
+import StateCityFilter from '@/components/common/StateCityFilter';
 import {
   Search, User, Building2, CheckCircle, XCircle, Clock,
   Package, Eye, X, ChevronDown, AlertCircle, Loader2
@@ -33,6 +34,9 @@ export default function AdminVendors() {
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selected, setSelected] = useState(null); // vendor detail modal
@@ -50,6 +54,9 @@ export default function AdminVendors() {
       const params = new URLSearchParams({ page, limit: LIMIT });
       if (search) params.set('search', search);
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (stateFilter !== 'all') params.set('state', stateFilter);
+      if (cityFilter !== 'all') params.set('city', cityFilter);
+      if (categoryFilter !== 'all') params.set('category', categoryFilter);
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/vendors?${params}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -64,7 +71,7 @@ export default function AdminVendors() {
     finally { setLoading(false); }
   };
 
-  useEffect(() => { if (token) { setCurrentPage(1); fetchVendors(1); } }, [token, statusFilter, search]);
+  useEffect(() => { if (token) { setCurrentPage(1); fetchVendors(1); } }, [token, statusFilter, stateFilter, cityFilter, categoryFilter, search]);
 
   // Debounced search
   useEffect(() => {
@@ -151,13 +158,28 @@ export default function AdminVendors() {
         </div>
 
         {/* Filters */}
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-5 flex flex-col md:flex-row gap-3">
-          <div className="flex-1 relative">
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-5 flex flex-wrap gap-3 items-center">
+          <div className="flex-1 min-w-[200px] relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             <input type="text" placeholder="Search by name, email, company..." value={searchInput}
               onChange={e => setSearchInput(e.target.value)}
               className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500" />
           </div>
+          <StateCityFilter
+            stateValue={stateFilter}
+            cityValue={cityFilter}
+            onStateChange={setStateFilter}
+            onCityChange={setCityFilter}
+            extraStates={vendors.map(v => v.profile?.address?.state || v.state).filter(Boolean)}
+            extraCities={vendors.map(v => ({ state: v.profile?.address?.state || v.state, city: v.profile?.address?.city || v.city })).filter(x => x.city)}
+          />
+          <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}
+            className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500">
+            <option value="all">All Categories</option>
+            {['Catering', 'Photography', 'Videography', 'Decoration', 'DJ & Sound', 'Makeup & Styling', 'Event Planner', 'Security', 'Valet Parking', 'Anchor & Host', 'Other'].map(c => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
           <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
             className="px-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 bg-white">
             <option value="all">All Status</option>

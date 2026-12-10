@@ -213,8 +213,8 @@ const venueTypeData = [
     ],
   },
   {
-    slug: 'collage-auditorium-hall',
-    dbName: 'Collage Auditorium Hall',
+    slug: 'college-auditorium-hall',
+    dbName: 'College Auditorium Hall',
     label: 'College Auditorium Halls',
     title: 'College Auditorium Hall Booking for Events | RentalMeet',
     description:

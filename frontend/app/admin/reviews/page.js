@@ -5,14 +5,32 @@ import { useAuthStore } from '@/lib/store';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import {
-  Plus, Edit2, Trash2, Save, X, Star, MessageSquare
+  Plus, Edit2, Trash2, Save, X, Star, MessageSquare, Search, Download, Building2
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 
 export default function AdminReviews() {
   const { token } = useAuthStore();
+  const [activeTab, setActiveTab] = useState('testimonials'); // 'testimonials' | 'venueReviews'
   const [loading, setLoading] = useState(false);
   const [reviews, setReviews] = useState([]);
+  const [venueReviews, setVenueReviews] = useState([]);
+  const [loadingVenueReviews, setLoadingVenueReviews] = useState(false);
+
+  // Filters for Homepage Testimonials
+  const [search, setSearch] = useState('');
+  const [ratingFilter, setRatingFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  // Filters for Venue Customer Reviews
+  const [vrSearch, setVrSearch] = useState('');
+  const [vrRatingFilter, setVrRatingFilter] = useState('all');
+  const [vrStatusFilter, setVrStatusFilter] = useState('all');
+  const [vrVenueFilter, setVrVenueFilter] = useState('all');
+  const [vrStartDate, setVrStartDate] = useState('');
+  const [vrEndDate, setVrEndDate] = useState('');
+
   const [showModal, setShowModal] = useState(false);
   const [editingReview, setEditingReview] = useState(null);
   const [formData, setFormData] = useState({
@@ -28,8 +46,56 @@ export default function AdminReviews() {
   useEffect(() => {
     if (token) {
       fetchReviews();
+      fetchVenueReviews();
     }
   }, [token]);
+
+  const fetchVenueReviews = async () => {
+    setLoadingVenueReviews(true);
+    try {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/venue-reviews`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await response.json();
+      if (data.success) {
+        setVenueReviews(data.reviews || []);
+      }
+    } catch {
+      toast.error('Failed to load venue reviews');
+    } finally {
+      setLoadingVenueReviews(false);
+    }
+  };
+
+  const handleVenueReviewStatus = async (id, nextStatus) => {
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/venue-reviews/${id}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ status: nextStatus })
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(`Review marked ${nextStatus}`);
+        fetchVenueReviews();
+      } else toast.error(data.message || 'Update failed');
+    } catch { toast.error('Failed to update'); }
+  };
+
+  const handleDeleteVenueReview = async (id) => {
+    if (!confirm('Delete this venue review permanently?')) return;
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/venue-reviews/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success('Venue review deleted');
+        fetchVenueReviews();
+      } else toast.error(data.message || 'Delete failed');
+    } catch { toast.error('Failed to delete'); }
+  };
 
   const fetchReviews = async () => {
     try {
@@ -204,39 +270,130 @@ export default function AdminReviews() {
     }
   };
 
+  const filteredReviews = reviews.filter((r) => {
+    if (ratingFilter !== 'all' && Number(r.rating) !== Number(ratingFilter)) return false;
+    if (statusFilter === 'active' && !r.isActive) return false;
+    if (statusFilter === 'inactive' && r.isActive) return false;
+    if (search) {
+      const q = search.toLowerCase();
+      if (!`${r.name || ''} ${r.role || ''} ${r.description || ''}`.toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
+
+  const vrVenueOptions = Array.from(
+    new Set(venueReviews.map((r) => r.venue?.businessName).filter(Boolean))
+  ).sort();
+
+  const filteredVenueReviews = venueReviews.filter((r) => {
+    if (vrRatingFilter !== 'all' && Number(r.rating) !== Number(vrRatingFilter)) return false;
+    if (vrStatusFilter !== 'all' && (r.status || 'approved') !== vrStatusFilter) return false;
+    if (vrVenueFilter !== 'all' && (r.venue?.businessName || '') !== vrVenueFilter) return false;
+    if (vrSearch) {
+      const q = vrSearch.toLowerCase();
+      const hay = `${r.title || ''} ${r.comment || ''} ${r.venue?.businessName || ''} ${r.user?.name || ''} ${r.user?.email || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return matchesDateRange(r.createdAt, vrStartDate, vrEndDate);
+  });
+
   return (
-    <AdminLayout title="Reviews" subtitle="Manage customer testimonials">
+    <AdminLayout title="Reviews" subtitle="Manage homepage testimonials & customer venue reviews">
       <PermissionGuard permission="reviews">
-        <div className="w-full">
-        {/* Header Actions */}
-        <div className="flex justify-between items-center mb-6">
-          <div>
-            <p className="text-gray-600">Total: {reviews.length} reviews</p>
-          </div>
-          <div className="flex gap-3">
-            {reviews.length === 0 && (
-              <button
-                onClick={handleSeedReviews}
-                disabled={loading}
-                className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg font-semibold transition-colors flex items-center gap-2"
-              >
-                <MessageSquare className="w-4 h-4" />
-                Seed Default Reviews
-              </button>
-            )}
+        <div className="w-full space-y-5">
+        {/* Tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
+          <div className="flex gap-2 bg-gray-100 p-1 rounded-xl">
             <button
-              onClick={() => setShowModal(true)}
-              className="px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white rounded-lg font-semibold transition-colors flex items-center gap-2"
+              type="button"
+              onClick={() => setActiveTab('testimonials')}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+                activeTab === 'testimonials' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
+              }`}
             >
-              <Plus className="w-4 h-4" />
-              Add Review
+              Homepage Testimonials ({reviews.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('venueReviews')}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+                activeTab === 'venueReviews' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Venue Customer Reviews ({venueReviews.length})
             </button>
           </div>
+
+          {activeTab === 'testimonials' && (
+            <div className="flex gap-2">
+              {reviews.length === 0 && (
+                <button
+                  onClick={handleSeedReviews}
+                  disabled={loading}
+                  className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-xs font-semibold transition-colors flex items-center gap-2"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  Seed Default Reviews
+                </button>
+              )}
+              <button
+                onClick={() => setShowModal(true)}
+                className="px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white rounded-lg text-xs font-semibold transition-colors flex items-center gap-2"
+              >
+                <Plus className="w-4 h-4" />
+                Add Review
+              </button>
+            </div>
+          )}
         </div>
+
+        {/* TAB 1: HOMEPAGE TESTIMONIALS */}
+        {activeTab === 'testimonials' && (
+          <>
+            <div className="bg-white p-3.5 rounded-xl border border-gray-200 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <div className="relative min-w-[200px] flex-1 max-w-xs">
+                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search name, role, review..."
+                    className="w-full pl-8 pr-3 py-1.5 border border-gray-200 rounded-lg text-xs outline-none focus:border-primary-500"
+                  />
+                </div>
+                <select value={ratingFilter} onChange={(e) => setRatingFilter(e.target.value)} className="px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-semibold bg-white">
+                  <option value="all">All Ratings</option>
+                  {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} Stars</option>)}
+                </select>
+                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-semibold bg-white">
+                  <option value="all">All Status</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+                {(search || ratingFilter !== 'all' || statusFilter !== 'all') && (
+                  <button type="button" onClick={() => { setSearch(''); setRatingFilter('all'); setStatusFilter('all'); }} className="px-2.5 py-1.5 text-xs font-semibold text-red-600 bg-red-50 rounded-lg">
+                    Reset
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={filteredReviews.length === 0}
+                onClick={() => downloadCsv(
+                  'homepage-testimonials',
+                  ['Sr. No.', 'Name', 'Role', 'Rating', 'Status', 'Order', 'Description'],
+                  filteredReviews.map((r, i) => [i + 1, r.name || '', r.role || '', r.rating || 5, r.isActive ? 'Active' : 'Inactive', r.order || 0, r.description || ''])
+                )}
+                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" /> Export CSV
+              </button>
+            </div>
 
         {/* Reviews Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {reviews.map((review) => (
+          {filteredReviews.map((review) => (
             <div
               key={review._id}
               className={`bg-white rounded-xl shadow-soft border p-6 transition-all ${
@@ -314,19 +471,154 @@ export default function AdminReviews() {
           ))}
         </div>
 
-        {reviews.length === 0 && (
+        {filteredReviews.length === 0 && (
           <div className="text-center py-12 bg-white rounded-xl border border-gray-200">
             <MessageSquare className="w-16 h-16 text-gray-300 mx-auto mb-4" />
-            <p className="text-gray-600 mb-4">No reviews found</p>
+            <p className="text-gray-600 mb-4">{reviews.length === 0 ? 'No reviews found' : 'No reviews match your filters'}</p>
             <button
               onClick={() => setShowModal(true)}
               className="px-6 py-2 bg-primary-500 hover:bg-primary-600 text-white rounded-lg font-semibold"
             >
-              Add First Review
+              Add Review
             </button>
           </div>
         )}
-      </div>
+          </>
+        )}
+
+        {/* TAB 2: VENUE CUSTOMER REVIEWS */}
+        {activeTab === 'venueReviews' && (
+          <div className="space-y-4">
+            <div className="bg-white p-3.5 rounded-xl border border-gray-200 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <div className="relative min-w-[200px] flex-1 max-w-xs">
+                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={vrSearch}
+                    onChange={(e) => setVrSearch(e.target.value)}
+                    placeholder="Search venue, customer, title, comment..."
+                    className="w-full pl-8 pr-3 py-1.5 border border-gray-200 rounded-lg text-xs outline-none focus:border-primary-500"
+                  />
+                </div>
+                <select value={vrVenueFilter} onChange={(e) => setVrVenueFilter(e.target.value)} className="px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-semibold bg-white max-w-[180px]">
+                  <option value="all">All Venues</option>
+                  {vrVenueOptions.map((v) => <option key={v} value={v}>{v}</option>)}
+                </select>
+                <select value={vrRatingFilter} onChange={(e) => setVrRatingFilter(e.target.value)} className="px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-semibold bg-white">
+                  <option value="all">All Ratings</option>
+                  {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} Stars</option>)}
+                </select>
+                <select value={vrStatusFilter} onChange={(e) => setVrStatusFilter(e.target.value)} className="px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-semibold bg-white">
+                  <option value="all">All Status</option>
+                  <option value="approved">Approved</option>
+                  <option value="pending">Pending</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+                <input type="date" value={vrStartDate} onChange={(e) => setVrStartDate(e.target.value)} className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white" />
+                <input type="date" value={vrEndDate} onChange={(e) => setVrEndDate(e.target.value)} className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white" />
+                {(vrSearch || vrVenueFilter !== 'all' || vrRatingFilter !== 'all' || vrStatusFilter !== 'all' || vrStartDate || vrEndDate) && (
+                  <button type="button" onClick={() => { setVrSearch(''); setVrVenueFilter('all'); setVrRatingFilter('all'); setVrStatusFilter('all'); setVrStartDate(''); setVrEndDate(''); }} className="px-2.5 py-1.5 text-xs font-semibold text-red-600 bg-red-50 rounded-lg">
+                    Reset
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={filteredVenueReviews.length === 0}
+                onClick={() => downloadCsv(
+                  'venue-customer-reviews',
+                  ['Sr. No.', 'Venue', 'City', 'Customer', 'Email', 'Rating', 'Title', 'Comment', 'Status', 'Date'],
+                  filteredVenueReviews.map((r, i) => [
+                    i + 1,
+                    r.venue?.businessName || '',
+                    r.venue?.location?.city || '',
+                    r.user?.name || '',
+                    r.user?.email || '',
+                    r.rating || 0,
+                    r.title || '',
+                    r.comment || '',
+                    r.status || 'approved',
+                    r.createdAt ? new Date(r.createdAt).toLocaleDateString('en-IN') : '',
+                  ])
+                )}
+                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" /> Export CSV
+              </button>
+            </div>
+
+            <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 text-xs uppercase text-gray-500 border-b">
+                  <tr>
+                    <th className="px-4 py-3 text-left">#</th>
+                    <th className="px-4 py-3 text-left">Venue</th>
+                    <th className="px-4 py-3 text-left">Customer</th>
+                    <th className="px-4 py-3 text-left">Rating &amp; Review</th>
+                    <th className="px-4 py-3 text-left">Status</th>
+                    <th className="px-4 py-3 text-left">Date</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {loadingVenueReviews ? (
+                    <tr><td colSpan={7} className="px-4 py-10 text-center text-gray-400">Loading venue reviews...</td></tr>
+                  ) : filteredVenueReviews.length === 0 ? (
+                    <tr><td colSpan={7} className="px-4 py-10 text-center text-gray-400">No venue reviews match your filters</td></tr>
+                  ) : (
+                    filteredVenueReviews.map((r, idx) => (
+                      <tr key={r._id} className="hover:bg-gray-50">
+                        <td className="px-4 py-3 text-xs text-gray-500">{idx + 1}</td>
+                        <td className="px-4 py-3 text-xs">
+                          <div className="font-bold text-gray-900 flex items-center gap-1"><Building2 className="w-3.5 h-3.5 text-primary-500" />{r.venue?.businessName || '—'}</div>
+                          <div className="text-gray-400">{r.venue?.location?.city || ''}</div>
+                        </td>
+                        <td className="px-4 py-3 text-xs">
+                          <div className="font-semibold text-gray-800">{r.user?.name || 'Customer'}</div>
+                          <div className="text-gray-400">{r.user?.email || ''}</div>
+                        </td>
+                        <td className="px-4 py-3 text-xs max-w-md">
+                          <div className="flex items-center gap-1 mb-0.5">
+                            {[...Array(5)].map((_, i) => (
+                              <Star key={i} className={`w-3.5 h-3.5 ${i < r.rating ? 'fill-yellow-400 text-yellow-400' : 'text-gray-300'}`} />
+                            ))}
+                            <span className="font-bold text-gray-900 ml-1">{r.title}</span>
+                          </div>
+                          <p className="text-gray-600 line-clamp-2">{r.comment}</p>
+                        </td>
+                        <td className="px-4 py-3 text-xs">
+                          <select
+                            value={r.status || 'approved'}
+                            onChange={(e) => handleVenueReviewStatus(r._id, e.target.value)}
+                            className={`px-2 py-1 rounded-full text-[11px] font-bold border ${
+                              r.status === 'rejected' ? 'bg-red-50 text-red-700 border-red-200' :
+                              r.status === 'pending' ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                              'bg-green-50 text-green-700 border-green-200'
+                            }`}
+                          >
+                            <option value="approved">Approved</option>
+                            <option value="pending">Pending</option>
+                            <option value="rejected">Rejected</option>
+                          </select>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">
+                          {r.createdAt ? new Date(r.createdAt).toLocaleDateString('en-IN') : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <button onClick={() => handleDeleteVenueReview(r._id)} className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg" title="Delete Review">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+        </div>
 
       {/* Add/Edit Modal */}
       {showModal && (

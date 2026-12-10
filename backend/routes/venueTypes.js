@@ -6,7 +6,8 @@ const {
   createVenueType,
   updateVenueType,
   deleteVenueType,
-  seedVenueTypes
+  seedVenueTypes,
+  syncVenueNames
 } = require('../controllers/venueTypeController');
 const { protect, authorize, checkPermission } = require('../middleware/auth');
 
@@ -17,6 +18,7 @@ router.get('/', getVenueTypes);
 router.get('/admin', protect, authorize('admin'), checkPermission('venueTypes'), getAllVenueTypes);
 router.post('/admin', protect, authorize('admin'), checkPermission('venueTypes'), createVenueType);
 router.post('/admin/seed', protect, authorize('admin'), checkPermission('venueTypes'), seedVenueTypes);
+router.post('/admin/sync-venues', protect, authorize('admin'), checkPermission('venueTypes'), syncVenueNames);
 router.put('/admin/:id', protect, authorize('admin'), checkPermission('venueTypes'), updateVenueType);
 router.delete('/admin/:id', protect, authorize('admin'), checkPermission('venueTypes'), deleteVenueType);
 

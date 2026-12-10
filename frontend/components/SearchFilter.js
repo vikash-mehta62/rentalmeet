@@ -15,14 +15,16 @@ import 'react-datepicker/dist/react-datepicker.css';
 import { DEFAULT_CATEGORY_ITEMS, formatVenueCategoryItems } from '@/lib/venueCategories';
 
 
-const POPULAR_CITIES = [
-  'Bhopal',
-  'Indore',
-  'Jabalpur',
-  'Gwalior',
-  'Ujjain',
-  'Khajuraho',
-  'Chhindwara'
+const DEFAULT_POPULAR_CITIES = [
+  { city: 'Bangalore', venueCount: 0, localities: [] },
+  { city: 'Chennai', venueCount: 0, localities: [] },
+  { city: 'Delhi', venueCount: 0, localities: [] },
+  { city: 'Gurgaon', venueCount: 0, localities: [] },
+  { city: 'Hyderabad', venueCount: 0, localities: [] },
+  { city: 'Kolkata', venueCount: 0, localities: [] },
+  { city: 'Mumbai', venueCount: 0, localities: [] },
+  { city: 'Noida', venueCount: 0, localities: [] },
+  { city: 'Pune', venueCount: 0, localities: [] },
 ];
 
 export default function SearchFilter() {
@@ -38,6 +40,11 @@ export default function SearchFilter() {
   const [selectedFoodType, setSelectedFoodType] = useState('');
   const [detectingLocation, setDetectingLocation] = useState(false);
   const [detectedCoords, setDetectedCoords] = useState(null);
+  const [popularCities, setPopularCities] = useState(DEFAULT_POPULAR_CITIES);
+  const [oyoDefaults, setOyoDefaults] = useState(DEFAULT_POPULAR_CITIES);
+  const [cityMode, setCityMode] = useState('default');
+  const [showOyoFallback, setShowOyoFallback] = useState(false);
+  const [openCityMenu, setOpenCityMenu] = useState(null);
 
   const notifyHomeLocation = (payload) => {
     try {
@@ -48,8 +55,61 @@ export default function SearchFilter() {
     } catch {}
   };
 
+  const fetchPopularCities = async (loc = null) => {
+    try {
+      const params = new URLSearchParams({ limit: '9' });
+      if (loc?.lat && loc?.lng) {
+        params.set('lat', String(loc.lat));
+        params.set('lng', String(loc.lng));
+      }
+      if (loc?.city) params.set('city', String(loc.city));
+
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues/popular-cities?${params.toString()}`);
+      const data = await res.json();
+      if (data.success && Array.isArray(data.cities) && data.cities.length > 0) {
+        setPopularCities(data.cities);
+        setCityMode(data.mode || 'default');
+        if (Array.isArray(data.oyoDefaults) && data.oyoDefaults.length > 0) {
+          setOyoDefaults(data.oyoDefaults);
+        }
+      }
+    } catch {}
+  };
+
   useEffect(() => {
     fetchVenueTypes();
+    let initialLoc = null;
+    try {
+      const saved = sessionStorage.getItem('rm_user_location');
+      if (saved) initialLoc = JSON.parse(saved);
+    } catch {}
+
+    fetchPopularCities(initialLoc);
+
+    if (!initialLoc?.lat && typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      navigator.permissions.query({ name: 'geolocation' }).then((perm) => {
+        if (perm.state === 'granted') {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              const gpsLoc = { lat: pos.coords.latitude, lng: pos.coords.longitude, city: initialLoc?.city || '' };
+              setDetectedCoords({ lat: gpsLoc.lat, lng: gpsLoc.lng });
+              fetchPopularCities(gpsLoc);
+            },
+            () => {},
+            { maximumAge: 300000, timeout: 4000 }
+          );
+        }
+      }).catch(() => {});
+    }
+
+    const onLocChange = (e) => {
+      const detail = e?.detail || null;
+      fetchPopularCities(detail);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('rm-location-change', onLocChange);
+      return () => window.removeEventListener('rm-location-change', onLocChange);
+    }
   }, []);
 
   const fetchVenueTypes = async () => {
@@ -64,27 +124,31 @@ export default function SearchFilter() {
     }
   };
 
-  // Get city name from coordinates using reverse geocoding
+  // Get city name from coordinates using Google Maps (if configured) with free OSM Nominatim fallback
   const getCityFromCoordinates = async (latitude, longitude) => {
     try {
-      const response = await fetch(
-        `https://maps.googleapis.com/maps/api/geocode/json?latlng=${latitude},${longitude}&key=${process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}`
-      );
-      const data = await response.json();
-      
-      if (data.status === 'OK' && data.results.length > 0) {
-        // Find city from address components
-        for (const result of data.results) {
-          for (const component of result.address_components) {
-            if (component.types.includes('locality')) {
-              return component.long_name;
+      if (process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY) {
+        const response = await fetch(
+          `https://maps.googleapis.com/maps/api/geocode/json?latlng=${latitude},${longitude}&key=${process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY}`
+        );
+        const data = await response.json();
+        if (data.status === 'OK' && data.results.length > 0) {
+          for (const result of data.results) {
+            for (const component of result.address_components) {
+              if (component.types.includes('locality')) {
+                return component.long_name;
+              }
             }
           }
+          return data.results[0].formatted_address.split(',')[0];
         }
-        // Fallback to first result's formatted address
-        return data.results[0].formatted_address.split(',')[0];
       }
-      return null;
+      const nomRes = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=10`
+      );
+      const nomData = await nomRes.json();
+      const addr = nomData?.address || {};
+      return addr.city || addr.town || addr.state_district || addr.county || null;
     } catch (error) {
       console.error('Error in reverse geocoding:', error);
       return null;
@@ -202,14 +266,15 @@ export default function SearchFilter() {
     router.push(`/venues?${params.toString()}`);
   };
 
-  const handleCityClick = (city) => {
+  const handleCityClick = (city, area = '') => {
     setCityInput(city);
+    setOpenCityMenu(null);
     notifyHomeLocation({ city, lat: null, lng: null });
     const params = new URLSearchParams();
-    params.append('location', city);
     params.append('city', city);
+    params.append('location', area || city);
     if (searchQuery.trim()) params.append('search', searchQuery.trim());
-    if (detectedCoords?.lat && detectedCoords?.lng) {
+    if (detectedCoords?.lat && detectedCoords?.lng && !area) {
       params.append('lat', String(detectedCoords.lat));
       params.append('lng', String(detectedCoords.lng));
       params.append('sort', 'nearest');
@@ -223,7 +288,7 @@ export default function SearchFilter() {
 
   const categoryItems = venueTypes && venueTypes.length > 0
     ? formatVenueCategoryItems(venueTypes)
-    : DEFAULT_CATEGORY_ITEMS;
+    : [];
 
   return (
     <div className="w-full bg-white dark:bg-slate-900 rounded-2xl md:rounded-3xl shadow-xl p-4 sm:p-5 md:p-6 border border-slate-100 dark:border-slate-800 transition-all">
@@ -403,23 +468,111 @@ export default function SearchFilter() {
         </div>
       </div>
 
-      {/* ── 3. POPULAR CITIES ROW ───────────────────────────────────────── */}
+      {/* ── 3. DYNAMIC POPULAR CITIES (OYO STYLE + LOCALITIES + LOCATION-AWARE) ── */}
       <div className="mt-4 flex flex-col items-center justify-center gap-2">
-        <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-          POPULAR CITIES
-        </span>
-        <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
-          {POPULAR_CITIES.map((city) => (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1">
+            {cityMode === 'nearby' && !showOyoFallback ? (
+              <>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                POPULAR CITIES NEAR YOU
+              </>
+            ) : cityMode === 'state' && !showOyoFallback ? (
+              'TOP CITIES IN YOUR REGION'
+            ) : (
+              'POPULAR CITIES'
+            )}
+          </span>
+          {cityMode !== 'default' && (
             <button
-              key={city}
               type="button"
-              onClick={() => handleCityClick(city)}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-[#F59F0A] hover:text-[#F59F0A] transition-all cursor-pointer shadow-2xs"
+              onClick={() => {
+                setShowOyoFallback((prev) => !prev);
+                setOpenCityMenu(null);
+              }}
+              className="text-[10px] sm:text-[11px] font-semibold text-primary-600 hover:underline cursor-pointer"
             >
-              <MapPin className="h-3 w-3 text-slate-400" />
-              <span>{city}</span>
+              {showOyoFallback ? '← Show Near Me' : 'Show Top Metro Cities'}
             </button>
-          ))}
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
+          {(showOyoFallback ? oyoDefaults : popularCities).map((item) => {
+            const cityName = typeof item === 'string' ? item : item.city;
+            const localities = Array.isArray(item?.localities) ? item.localities : [];
+            const isOpen = openCityMenu === cityName;
+            const isCurrent = Boolean(item?.isCurrent) && !showOyoFallback;
+
+            return (
+              <div
+                key={cityName}
+                className="relative"
+                onMouseEnter={() => localities.length > 0 && setOpenCityMenu(cityName)}
+                onMouseLeave={() => isOpen && setOpenCityMenu(null)}
+              >
+                <div
+                  className={`inline-flex items-center rounded-full border transition-all shadow-2xs ${
+                    isCurrent
+                      ? 'border-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-[#F59F0A]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleCityClick(cityName)}
+                    className="inline-flex items-center gap-1.5 pl-3 pr-2 py-1 text-xs font-medium hover:text-[#F59F0A] transition-colors cursor-pointer"
+                  >
+                    <MapPin className={`h-3 w-3 ${isCurrent ? 'text-emerald-600' : 'text-slate-400'}`} />
+                    <span>{cityName}</span>
+                  </button>
+                  {localities.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenCityMenu(isOpen ? null : cityName);
+                      }}
+                      className="pr-2.5 pl-1 py-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                      aria-label={`View localities in ${cityName}`}
+                    >
+                      <ChevronDown className={`h-3 w-3 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                  )}
+                </div>
+
+                {/* OYO-Style Locality Popover Dropdown */}
+                {isOpen && localities.length > 0 && (
+                  <div className="absolute left-0 sm:left-1/2 sm:-translate-x-1/2 top-full pt-1 z-50 w-56">
+                    <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden py-1 text-left">
+                      <button
+                        type="button"
+                        onClick={() => handleCityClick(cityName)}
+                        className="w-full px-3.5 py-2 text-xs font-bold text-slate-900 dark:text-white hover:bg-amber-50 dark:hover:bg-slate-800 flex items-center justify-between border-b border-slate-100 dark:border-slate-800 cursor-pointer"
+                      >
+                        <span>All of {cityName}</span>
+                        {item.venueCount > 0 && (
+                          <span className="text-[10px] font-semibold text-slate-400">{item.venueCount} venues</span>
+                        )}
+                      </button>
+                      <div className="max-h-52 overflow-y-auto">
+                        {localities.map((area) => (
+                          <button
+                            key={area}
+                            type="button"
+                            onClick={() => handleCityClick(cityName, area)}
+                            className="w-full px-3.5 py-2 text-xs text-slate-600 dark:text-slate-300 hover:bg-amber-50 dark:hover:bg-slate-800 hover:text-primary-600 text-left truncate cursor-pointer transition-colors"
+                          >
+                            {area}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 

@@ -1,0 +1,114 @@
+{
+  "database": "Rentalmeet-testing-db",
+  "journey": "Browser venue enquiry draft",
+  "request": {
+    "method": "POST",
+    "route": "/venues/sku/grandeur-events-67-nagpur/enquiry",
+    "payload": {
+      "customerId": "[test customer id redacted]",
+      "pricingModel": "Rent with Amenities",
+      "perPaxPackage": "withoutFood",
+      "customerDetails": {
+        "name": "[test name redacted]",
+        "email": "[test email redacted]",
+        "phone": "[test phone redacted]",
+        "company": "",
+        "gstin": "",
+        "eventType": "Banquet Hall",
+        "guestCount": 50,
+        "specialRequirements": ""
+      },
+      "bookingDetails": {
+        "date": "2027-01-20",
+        "bookingDate": "2027-01-20",
+        "endDate": "2027-01-20",
+        "daysCount": 1,
+        "startTime": "12:00",
+        "endTime": "1:00 PM",
+        "duration": "1",
+        "bookingType": "hourly",
+        "pricingModel": "Rent with Amenities",
+        "perPaxPackage": "withoutFood",
+        "guests": 50,
+        "purpose": "Banquet Hall",
+        "specialRequests": ""
+      },
+      "selectedAmenities": {
+        "basic": [
+          { "name": "AC", "type": "Included", "rate": 0, "rateType": "Fixed", "quantity": 1, "total": 0 },
+          { "name": "WiFi", "type": "Included", "rate": 0, "rateType": "Fixed", "quantity": 1, "total": 0 }
+        ],
+        "beverages": [],
+        "refreshmentFood": [],
+        "lunchThalis": [],
+        "additional": [],
+        "parking": { "cars": 0, "twoWheelers": 0, "charges": 0 }
+      },
+      "estimatedAmount": 1270.8,
+      "priceBreakdown": {
+        "basePrice": 1200,
+        "amenitiesTotal": 0,
+        "parkingCharges": 0,
+        "subtotal": 1200,
+        "durationHours": 1,
+        "netSubtotal": 1016.95,
+        "taxType": "GST Included",
+        "isTaxIncluded": true,
+        "isTaxNotApplicable": false,
+        "venuePayable": 1200,
+        "venueCGST": 91.53,
+        "venueCGSTRate": 9,
+        "venueSGST": 91.52,
+        "venueSGSTRate": 9,
+        "venueHSN": "9973",
+        "gst": 183.05,
+        "gstRate": 18,
+        "platformFee": 60,
+        "platformFeeSource": "slab",
+        "platformFeeType": "percentage",
+        "platformFeeValue": 5,
+        "platformFeeRate": 5,
+        "platformFeePercentage": 5,
+        "platformFeeCGST": 5.4,
+        "platformFeeCGSTRate": 9,
+        "platformFeeSGST": 5.4,
+        "platformFeeGST": 10.8,
+        "platformFeeTotal": 70.8,
+        "platformCGSTRate": 9,
+        "platformSGSTRate": 9,
+        "pricingModel": "Rent with Amenities",
+        "perPaxPackage": "withoutFood",
+        "guestCount": 50,
+        "discount": 0,
+        "couponCode": null,
+        "total": 1270.8
+      },
+      "notes": ""
+    }
+  },
+  "response": {
+    "httpStatus": 201,
+    "success": true,
+    "message": "Enquiry submitted successfully! Venue team will review and you can convert this to booking during active hours.",
+    "enquiryNumber": "ENQ-1301662206",
+    "recordId": "6b146e8a0fd528462216032e",
+    "status": "pending",
+    "estimatedAmount": 1270.8,
+    "savedGuestCount": 50,
+    "paymentTaken": false
+  },
+  "readback": {
+    "method": "GET",
+    "route": "/bookings/venue-enquiries/my",
+    "statuses": [200, 304],
+    "uiRoute": "/customer/enquiries",
+    "visibleReference": "ENQ-1301662206",
+    "visibleGuestCount": 50,
+    "visibleEstimatedTotal": 1270.8
+  },
+  "notes": [
+    "The user accepted the test booking terms in the browser.",
+    "The terms checkbox value was not included in the request payload or persisted by the VenueEnquiry schema.",
+    "A real payment was not attempted; this venue had online booking closed."
+  ]
+}

@@ -4,8 +4,8 @@ const TermsConditions = require('../models/TermsConditions');
 const router = express.Router();
 
 // @desc    Get current terms and conditions (public)
-// @route   GET /api/terms
-router.get('/', async (req, res) => {
+// @route   GET /api/terms  |  GET /api/terms-conditions/active
+router.get(['/', '/active'], async (req, res) => {
   try {
     let terms = await TermsConditions.findOne().sort('-createdAt');
     

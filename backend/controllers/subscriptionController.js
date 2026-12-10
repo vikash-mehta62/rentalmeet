@@ -8,6 +8,10 @@ const Booking = require('../models/Booking');
 const OfflineBooking = require('../models/OfflineBooking');
 const MediaPost = require('../models/MediaPost');
 const { SUBSCRIPTION_PLANS } = require('../config/subscriptionPlans');
+const {
+  sendSubscriptionActivationEmail,
+  sendSubscriptionAutopayCancelledEmail
+} = require('../utils/emailService');
 
 // Helper to get active subscription or default to starter
 const getActiveOwnerSubscription = async (ownerId) => {
@@ -115,7 +119,7 @@ exports.getOwnerSubscriptionStatus = async (req, res) => {
     const planLimits = activeSub.details.limits || {};
 
     // Calculate usage
-    const venues = await Venue.find({ owner: ownerId }).select('_id images');
+    const venues = await Venue.find({ owner: ownerId }).select('_id images businessName location sku');
     const venueIds = venues.map(v => v._id);
     const venuesCount = venues.length;
 
@@ -184,7 +188,14 @@ exports.getOwnerSubscriptionStatus = async (req, res) => {
       limitReached,
       subscription: activeSub,
       usage,
-      limits: planLimits
+      limits: planLimits,
+      venues: venues.map(v => ({
+        _id: v._id,
+        businessName: v.businessName,
+        city: v.location?.city || '',
+        state: v.location?.state || '',
+        sku: v.sku || ''
+      }))
     });
   } catch (error) {
     console.error('Subscription status error:', error);
@@ -392,6 +403,19 @@ exports.verifySubscriptionPayment = async (req, res) => {
       { razorpayOrderId: razorpay_order_id },
       { $set: { status: 'paid', razorpayPaymentId: razorpay_payment_id, createdRecordId: String(newSub._id) } }
     ).catch(() => {});
+
+    try { require('../utils/cache').delByPrefix('venues:'); } catch (_) {}
+
+    // Fire non-blocking subscription activation email + certificate link
+    Venue.find({ owner: req.user._id }).select('businessName').lean()
+      .then((ownerVenues) => sendSubscriptionActivationEmail({
+        ownerEmail: req.user.email,
+        ownerName: req.user.name,
+        subscription: newSub,
+        planName: planConfig.name,
+        venueNames: (ownerVenues || []).map(v => v.businessName).filter(Boolean)
+      }))
+      .catch(() => {});
 
     res.json({
       success: true,
@@ -631,6 +655,7 @@ exports.verifyAutopaySubscription = async (req, res) => {
       startDate: now,
       expiryDate,
       paymentDetails: {
+        razorpay_order_id: razorpay_subscription_id,
         razorpay_payment_id,
         razorpay_signature,
         paidAt: now
@@ -647,6 +672,18 @@ exports.verifyAutopaySubscription = async (req, res) => {
       { razorpaySubscriptionId: razorpay_subscription_id },
       { $set: { status: 'paid', razorpayPaymentId: razorpay_payment_id, createdRecordId: String(newSub._id) } }
     ).catch(() => {});
+
+    try { require('../utils/cache').delByPrefix('venues:'); } catch (_) {}
+
+    Venue.find({ owner: req.user._id }).select('businessName').lean()
+      .then((ownerVenues) => sendSubscriptionActivationEmail({
+        ownerEmail: req.user.email,
+        ownerName: req.user.name,
+        subscription: newSub,
+        planName: planConfig.name,
+        venueNames: (ownerVenues || []).map(v => v.businessName).filter(Boolean)
+      }))
+      .catch(() => {});
 
     res.json({
       success: true,
@@ -689,6 +726,12 @@ exports.cancelAutopaySubscription = async (req, res) => {
     activeSub.autoRenew = false;
     activeSub.autopayStatus = 'cancelled';
     await activeSub.save();
+
+    sendSubscriptionAutopayCancelledEmail({
+      ownerEmail: req.user.email,
+      ownerName: req.user.name,
+      subscription: activeSub
+    }).catch(() => {});
 
     res.json({
       success: true,

@@ -242,6 +242,10 @@ vendorServiceSchema.statics.calculateProfileCompletion = calculateVendorServiceC
 
 // ── Auto-generate slug on create / title/city change (via .save()) ──────────
 vendorServiceSchema.pre('save', async function (next) {
+  try {
+    const { normalizeServiceCategory } = require('../utils/venueSyncHelper');
+    if (this.category) this.category = normalizeServiceCategory(this.category);
+  } catch {}
   if (this.isNew || this.isModified('title') || this.isModified('city') || !this.slug) {
     this.slug = await generateUniqueSlug(this.title, this.city, this._id);
   }
@@ -257,6 +261,14 @@ vendorServiceSchema.pre('findOneAndUpdate', async function (next) {
   try {
     const update = this.getUpdate();
     if (!update) return next();
+
+    const target = update.$set || update;
+    if (target.category) {
+      try {
+        const { normalizeServiceCategory } = require('../utils/venueSyncHelper');
+        target.category = normalizeServiceCategory(target.category);
+      } catch {}
+    }
 
     const docToUpdate = update.$set ? { ...update.$set } : { ...update };
     const doc = await this.model.findOne(this.getQuery()).lean();

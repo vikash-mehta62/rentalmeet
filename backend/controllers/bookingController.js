@@ -7,9 +7,11 @@ const PlatformSettings = require('../models/PlatformSettings');
 const { getCityCode, getStateCode } = require('../utils/cityCodes');
 const { calculateVenueConfirmationDeadline } = require('../utils/confirmationDeadline');
 const { calculateVenueBookingPrice, calculateVenueOwnerPayout, numberOr, isOnlineBookingOpen, formatTime12Hour, buildBookingDateSequence, toDateKey } = require('../utils/venuePricing');
+const { checkVenueSlotAvailability, settleVenueBookingHold } = require('../utils/bookingAvailabilityHelper');
 const { normalizeRefundAttempt } = require('../utils/refundHelper');
 const { sendBookingNotifications } = require('../utils/bookingNotificationHelper');
 const { logAudit, logStatusChange, extractClientIp } = require('../utils/auditLogger');
+const { buildVenueTypeQueryRegex } = require('../utils/venueTypeHelper');
 
 // Helper function to generate booking number
 // Format: STATE(2) + CITY(3) + YEAR(2) + VENUETYPE(2) + SERIAL(6)
@@ -149,25 +151,53 @@ exports.createBooking = async (req, res) => {
       });
     }
 
-    // Explicitly capture the payment so it can be refunded later if needed
+    // Idempotency guard: if webhook or retry already created booking for this payment/order, return it cleanly
+    const existingForPayment = await Booking.findOne({
+      $or: [
+        { 'paymentDetails.razorpay_payment_id': paymentDetails.razorpay_payment_id },
+        { 'paymentDetails.razorpay_order_id': paymentDetails.razorpay_order_id }
+      ]
+    }).populate([
+      { path: 'venue', select: 'businessName location sku images owner', populate: { path: 'owner', select: 'name email phone' } },
+      { path: 'customer', select: 'name email phone' }
+    ]);
+    if (existingForPayment) {
+      await settleVenueBookingHold(paymentDetails.razorpay_order_id, 'converted');
+      return res.status(200).json({
+        success: true,
+        recovered: true,
+        message: 'Booking already confirmed for this payment.',
+        booking: existingForPayment
+      });
+    }
+
+    // Explicitly fetch & capture payment so amount can be verified and refunded later if needed
+    let fetchedPayment = null;
     try {
       const Razorpay = require('razorpay');
       const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
-      const payment = await razorpay.payments.fetch(paymentDetails.razorpay_payment_id);
-      console.log(`[PAYMENT] Payment status: ${payment.status} | captured: ${payment.captured}`);
-      if (payment.status === 'authorized' && !payment.captured) {
-        await razorpay.payments.capture(paymentDetails.razorpay_payment_id, payment.amount, 'INR');
-        console.log(`[PAYMENT] ✅ Payment captured: ${paymentDetails.razorpay_payment_id}`);
+      fetchedPayment = await razorpay.payments.fetch(paymentDetails.razorpay_payment_id);
+      if (process.env.NODE_ENV !== 'production') {
+        console.log(`[PAYMENT] Payment status: ${fetchedPayment.status} | captured: ${fetchedPayment.captured}`);
+      }
+      if (fetchedPayment.status === 'authorized' && !fetchedPayment.captured) {
+        await razorpay.payments.capture(paymentDetails.razorpay_payment_id, fetchedPayment.amount, 'INR');
+        fetchedPayment.captured = true;
+      }
+      if (fetchedPayment.status === 'failed' || fetchedPayment.status === 'refunded') {
+        return res.status(400).json({ success: false, message: 'Payment is not valid for booking confirmation.' });
       }
     } catch (captureErr) {
       console.warn(`[PAYMENT] ⚠️  Capture attempt: ${captureErr.error?.description || captureErr.message}`);
     }
-    
-    console.log('=== BOOKING REQUEST DEBUG ===');
-    console.log('Client Amount (Total):', clientAmount);
-    console.log('Selected Amenities:', JSON.stringify(selectedAmenities, null, 2));
-    console.log('Price Breakdown:', JSON.stringify(priceBreakdown, null, 2));
-    console.log('============================');
+
+    if (process.env.NODE_ENV !== 'production') {
+      console.log('=== BOOKING REQUEST DEBUG ===');
+      console.log('Client Amount (Total):', clientAmount);
+      console.log('Selected Amenities:', JSON.stringify(selectedAmenities, null, 2));
+      console.log('Price Breakdown:', JSON.stringify(priceBreakdown, null, 2));
+      console.log('============================');
+    }
     
     // Get venue details first (needed for booking number and commission)
     const venueDetails = await Venue.findById(venue).populate('owner');
@@ -228,6 +258,7 @@ exports.createBooking = async (req, res) => {
     console.log('Generated Booking Number:', bookingNumber);
 
     const settings = await PlatformSettings.getSettings();
+    const incomingSelectedSpace = priceBreakdown?.selectedSpace || req.body.selectedSpace || null;
     const serverPrice = calculateVenueBookingPrice({
       venue: venueDetails,
       settings,
@@ -240,10 +271,13 @@ exports.createBooking = async (req, res) => {
       durationHours: priceBreakdown?.durationHours,
       pricingModel: priceBreakdown?.pricingModel || req.body.pricingModel || req.body.selectedPricingModel,
       perPaxPackage: priceBreakdown?.perPaxPackage || req.body.perPaxPackage,
-      guestCount: guestCount || req.body.guestCount || req.body.guests
+      guestCount: guestCount || req.body.guestCount || req.body.guests,
+      selectedSpace: incomingSelectedSpace
     });
     const preCouponAmount = serverPrice.total;
-    console.log('Server Price Breakdown:', JSON.stringify(serverPrice, null, 2));
+    if (process.env.NODE_ENV !== 'production') {
+      console.log('Server Price Breakdown:', JSON.stringify(serverPrice, null, 2));
+    }
     
     // ── Coupon validation & application ──────────────────────────────────────
     let appliedCoupon = null;
@@ -294,56 +328,53 @@ exports.createBooking = async (req, res) => {
 
     const discountAppliesTo = appliedCoupon ? (appliedCoupon.appliesTo || 'total') : null;
 
+    // Verify paid Razorpay amount matches server-computed finalAmount (allowing ₹1 rounding tolerance)
+    if (fetchedPayment && Number.isFinite(Number(fetchedPayment.amount))) {
+      const paidPaise = Math.round(Number(fetchedPayment.amount));
+      const expectedPaise = Math.round(Number(finalAmount) * 100);
+      if (paidPaise + 100 < expectedPaise) {
+        try {
+          if (fetchedPayment.captured) {
+            const Razorpay = require('razorpay');
+            const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
+            await razorpay.payments.refund(paymentDetails.razorpay_payment_id, {
+              amount: paidPaise,
+              speed: 'normal',
+              notes: { reason: 'Payment amount mismatch on booking creation' }
+            });
+          }
+        } catch (refundErr) {
+          console.error('[PAYMENT] Refund failed after amount mismatch:', refundErr.message);
+        }
+        await settleVenueBookingHold(paymentDetails.razorpay_order_id, 'released');
+        return res.status(400).json({
+          success: false,
+          message: 'Payment amount verification failed: paid amount does not match booking total.'
+        });
+      }
+    }
+
     const ownerEarnings = calculateVenueOwnerPayout({
       amount: finalAmount,
       priceBreakdown: { ...serverPrice, discount: discountAmount, discountAppliesTo }
     });
 
-    // Check if venue is already booked across any day in the selected date/range
+    // Check if venue/slot is already booked, blocked, or held by another checkout session
     if (bookingDate) {
-      const dateSeq = buildBookingDateSequence(bookingDate, bookingType === 'fullday' ? endDate : undefined, bookingType);
-      const requestedKeys = new Set(dateSeq.dateKeys);
-      const targetStart = new Date(bookingDate);
-      const targetEnd = bookingType === 'fullday' && endDate ? new Date(endDate) : new Date(bookingDate);
-
-      const startRange = new Date(targetStart);
-      startRange.setDate(startRange.getDate() - 62);
-      const endRange = new Date(targetEnd);
-      endRange.setDate(endRange.getDate() + 2);
-
-      const OfflineBooking = require('../models/OfflineBooking');
-      const [existingBookings, existingOfflineBookings] = await Promise.all([
-        Booking.find({
-          venue,
-          bookingDate: { $gte: startRange, $lte: endRange },
-          status: { $in: ['confirmed', 'pending'] }
-        }).select('bookingDate endDate bookingType bookedDateKeys'),
-        OfflineBooking.find({
-          venue,
-          eventDate: { $gte: new Date(targetStart.getTime() - 2 * 86400000), $lte: endRange },
-          bookingStatus: { $in: ['Confirmed', 'Tentative'] }
-        }).select('eventDate')
-      ]);
-
-      const isAlreadyBooked = existingBookings.some((b) => {
-        if (Array.isArray(b.bookedDateKeys) && b.bookedDateKeys.length > 0) {
-          return b.bookedDateKeys.some(k => requestedKeys.has(k));
-        }
-        const bSeq = buildBookingDateSequence(b.bookingDate, b.endDate, b.bookingType || 'fullday');
-        return bSeq.dateKeys.some(k => requestedKeys.has(k));
+      const slotCheck = await checkVenueSlotAvailability({
+        venueId: venue,
+        bookingDate,
+        endDate: bookingType === 'fullday' ? endDate : undefined,
+        bookingType,
+        startTime,
+        endTime,
+        selectedSpace: incomingSelectedSpace,
+        excludeOrderId: paymentDetails.razorpay_order_id,
+        excludeUserIdForHold: req.user.id,
+        venueDoc: venueDetails
       });
 
-      const isOfflineBooked = existingOfflineBookings.some((b) => {
-        const key = toDateKey(b.eventDate);
-        return key && requestedKeys.has(key);
-      });
-
-      const isBlockedDate = (venueDetails.blockedDates || []).some((b) => {
-        const key = toDateKey(b.date);
-        return key && requestedKeys.has(key);
-      });
-
-      if (isAlreadyBooked || isOfflineBooked || isBlockedDate) {
+      if (!slotCheck.available) {
         // Auto-refund
         try {
           const Razorpay = require('razorpay');
@@ -352,17 +383,19 @@ exports.createBooking = async (req, res) => {
             amount: Math.round(finalAmount * 100),
             speed: 'normal',
             notes: {
-              reason: 'Auto-refund: venue already booked for selected date(s).'
+              reason: slotCheck.reason || 'Auto-refund: venue already booked for selected date(s).'
             }
           });
-          console.log(`[AUTO-REFUND] ✅ Refunded ₹${finalAmount} for payment ${paymentDetails.razorpay_payment_id} due to double booking.`);
+          console.log(`[AUTO-REFUND] ✅ Refunded ₹${finalAmount} for payment ${paymentDetails.razorpay_payment_id} (${slotCheck.code}).`);
         } catch (refundErr) {
           console.error('[AUTO-REFUND] ❌ Failed to auto-refund double booking payment:', refundErr.message);
         }
 
-        return res.status(400).json({
+        await settleVenueBookingHold(paymentDetails.razorpay_order_id, 'released');
+        return res.status(409).json({
           success: false,
-          message: 'This venue is already booked or blocked for one or more of the selected dates. Your payment has been automatically refunded.'
+          code: slotCheck.code || 'SLOT_UNAVAILABLE',
+          message: `${slotCheck.reason || 'This venue is already booked or blocked for the selected date/slot.'} Your payment has been automatically refunded.`
         });
       }
     }
@@ -437,8 +470,9 @@ exports.createBooking = async (req, res) => {
       });
     }
 
-    // Mark PaymentAttempt as paid
+    // Mark PaymentAttempt as paid & convert active BookingHold
     if (paymentDetails?.razorpay_order_id) {
+      await settleVenueBookingHold(paymentDetails.razorpay_order_id, 'converted');
       const PaymentAttempt = require('../models/PaymentAttempt');
       await PaymentAttempt.updateMany(
         { razorpayOrderId: paymentDetails.razorpay_order_id },
@@ -518,18 +552,50 @@ exports.createBooking = async (req, res) => {
 exports.getBookings = async (req, res) => {
   try {
     let query = {};
-    const { status, search, page = 1, limit = 12 } = req.query;
+    const { status, search, venueId, venueType, state, city, startDate, endDate, page = 1, limit = 12 } = req.query;
 
     // Filter by role
     if (req.user.role === 'customer') {
       query.customer = req.user.id;
     } else if (req.user.role === 'owner') {
-      const venues = await Venue.find({ owner: req.user.id });
-      const venueIds = venues.map(v => v._id);
+      const vQuery = { owner: req.user.id };
+      if (venueType && venueType !== 'all') vQuery.venueType = buildVenueTypeQueryRegex(venueType);
+      if (state && state !== 'all') vQuery['location.state'] = { $regex: String(state).trim(), $options: 'i' };
+      if (city && city !== 'all') vQuery['location.city'] = { $regex: String(city).trim(), $options: 'i' };
+      const venues = await Venue.find(vQuery).select('_id');
+      let venueIds = venues.map(v => v._id);
+      if (venueId && venueId !== 'all') {
+        venueIds = venueIds.filter(id => String(id) === String(venueId));
+      }
+      query.venue = { $in: venueIds };
+    } else if ((venueId && venueId !== 'all') || (venueType && venueType !== 'all') || (state && state !== 'all') || (city && city !== 'all')) {
+      const vQuery = {};
+      if (venueType && venueType !== 'all') vQuery.venueType = buildVenueTypeQueryRegex(venueType);
+      if (state && state !== 'all') vQuery['location.state'] = { $regex: String(state).trim(), $options: 'i' };
+      if (city && city !== 'all') vQuery['location.city'] = { $regex: String(city).trim(), $options: 'i' };
+      const venues = await Venue.find(vQuery).select('_id');
+      let venueIds = venues.map(v => v._id);
+      if (venueId && venueId !== 'all') {
+        venueIds = venueIds.filter(id => String(id) === String(venueId));
+      }
       query.venue = { $in: venueIds };
     }
 
     if (status && status !== 'all') query.status = status;
+
+    if (startDate || endDate) {
+      query.createdAt = {};
+      if (startDate) {
+        const s = new Date(startDate);
+        s.setHours(0, 0, 0, 0);
+        query.createdAt.$gte = s;
+      }
+      if (endDate) {
+        const e = new Date(endDate);
+        e.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = e;
+      }
+    }
 
     if (search) {
       const User = require('../models/User');
@@ -557,7 +623,7 @@ exports.getBookings = async (req, res) => {
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [bookings, total] = await Promise.all([
       Booking.find(query)
-        .populate('venue', 'businessName location sku images ownerInfo documents')
+        .populate('venue', 'businessName location sku images ownerInfo documents venueType')
         .populate('customer', 'name email phone gstNumber companyName')
         .sort('-createdAt')
         .skip(skip)
@@ -789,7 +855,7 @@ exports.updateBookingStatus = async (req, res) => {
 
     // Send push notification
     try {
-      await pushService.sendBookingPushNotification(booking, status);
+      await pushService.sendBookingPushNotification(booking, status, req.user);
     } catch (pushErr) {
       console.error('Failed to send booking status push notification:', pushErr.message);
     }
@@ -1015,7 +1081,8 @@ exports.modifyBooking = async (req, res) => {
       venueGSTConfig: getSnapshotVenueGSTConfig(existingPriceBreakdown),
       pricingModel: existingPriceBreakdown.pricingModel || req.body.pricingModel,
       perPaxPackage: existingPriceBreakdown.perPaxPackage || req.body.perPaxPackage,
-      guestCount: req.body.guestCount || booking.guestCount
+      guestCount: req.body.guestCount || booking.guestCount,
+      selectedSpace: existingPriceBreakdown.selectedSpace || req.body.selectedSpace || null
     });
     const discountAmount = numberOr(existingPriceBreakdown.discount ?? booking.coupon?.discountAmount, 0);
     const discountAppliesTo = existingPriceBreakdown.discountAppliesTo || booking.coupon?.appliesTo || null;
@@ -1276,7 +1343,7 @@ exports.cancelBooking = async (req, res) => {
 
     // Send push notification
     try {
-      await pushService.sendBookingPushNotification(booking, 'cancelled');
+      await pushService.sendBookingPushNotification(booking, 'cancelled', req.user);
     } catch (pushErr) {
       console.error('Failed to send booking cancellation push notification:', pushErr.message);
     }

@@ -3,13 +3,15 @@ const {
   applyAmbassador,
   getAmbassadorDashboard,
   getAmbassadorVenues,
+  getAmbassadorVenueById,
   getAmbassadorEarnings,
   requestPayout,
   getPayoutHistory,
   getAmbassadorLeaderboard,
   getAmbassadorProfile,
   updateAmbassadorProfile,
-  getAmbassadorBookings
+  getAmbassadorBookings,
+  updateAmbassadorVenueRemark
 } = require('../controllers/ambassadorController');
 const { protect, authorize } = require('../middleware/auth');
 
@@ -24,6 +26,8 @@ router.use(protect);
 
 router.get('/dashboard', authorize('ambassador', 'admin'), getAmbassadorDashboard);
 router.get('/venues', authorize('ambassador', 'admin'), getAmbassadorVenues);
+router.get('/venues/:id', authorize('ambassador', 'admin'), getAmbassadorVenueById);
+router.put('/venues/:id/remark', authorize('ambassador'), updateAmbassadorVenueRemark);
 router.get('/bookings', authorize('ambassador', 'admin'), getAmbassadorBookings);
 router.get('/earnings', authorize('ambassador', 'admin'), getAmbassadorEarnings);
 router.post('/payouts', authorize('ambassador'), requestPayout);

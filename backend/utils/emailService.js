@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { formatDateIST } = require('./istDate');
 
 const smtpPort = Number(process.env.SMTP_PORT) || 465;
 const smtpSecure = process.env.SMTP_SECURE !== undefined
@@ -24,12 +25,19 @@ const transporter = nodemailer.createTransport({
 });
 
 exports.sendEmail = async (options) => {
+  if (process.env.NODE_ENV === 'test') {
+    return { accepted: [], response: 'Email suppressed in test mode' };
+  }
+
   const senderEmail = cleanUser || cleanFrom;
   const mailOptions = {
     from: `"RentalMeet" <${senderEmail}>`,
     to: options.email,
     subject: options.subject,
     html: options.html,
+    ...(Array.isArray(options.attachments) && options.attachments.length > 0
+      ? { attachments: options.attachments }
+      : {}),
     envelope: {
       from: senderEmail,
       to: options.email
@@ -265,7 +273,7 @@ exports.sendBookingEmail = async (booking, eventType) => {
       : (booking.venue?.businessName || 'Venue');
     const bookingNo = booking.bookingNumber || booking.quotationNumber || booking._id?.toString()?.slice(-8)?.toUpperCase() || 'N/A';
     const bookingDate = booking.bookingDate || booking.eventDate;
-    const bookingDateStr = bookingDate ? new Date(bookingDate).toLocaleDateString('en-IN') : 'N/A';
+    const bookingDateStr = bookingDate ? formatDateIST(bookingDate) : 'N/A';
     const serviceTime = String(booking.customerInfo?.notes || '').match(/Preferred Time:\s*([^|]+)/i)?.[1]?.trim();
     const timeSlot = isServiceBooking ? (serviceTime || 'N/A') : `${booking.startTime || 'N/A'} - ${booking.endTime || 'N/A'}`;
     const amount = Number(booking.amount ?? booking.pricing?.total ?? 0);
@@ -1098,5 +1106,442 @@ exports.sendVendorWelcomeCredentialsEmail = async ({
   } catch (err) {
     console.error(`[EMAIL] Failed to send vendor credentials email to ${vendorEmail}:`, err.message);
     throw err;
+  }
+};
+
+// ============================================================================
+// SUBSCRIPTION, SETTLEMENT, WITHDRAWAL, AMBASSADOR & REMINDER EMAILS
+// ============================================================================
+
+const safeFrontendBaseUrl = () => (process.env.FRONTEND_URL || 'https://rentalmeet.com').replace(/\/+$/, '');
+
+exports.sendSubscriptionActivationEmail = async ({
+  ownerEmail,
+  ownerName,
+  subscription,
+  planName,
+  venueNames = []
+}) => {
+  if (!ownerEmail || !subscription) return;
+  try {
+    const baseUrl = safeFrontendBaseUrl();
+    const rawRef = subscription.subscriptionId || `SUB-${String(subscription._id || '').slice(-8).toUpperCase()}`;
+    const invoiceNo = /^SUB-INV-/i.test(rawRef)
+      ? rawRef
+      : (/^SUB-/i.test(rawRef) ? rawRef.replace(/^SUB-/i, 'SUB-INV-') : `SUB-INV-${rawRef}`);
+    const resolvedPlan = planName || String(subscription.plan || 'Pro').toUpperCase();
+    const startStr = subscription.startDate ? formatDateIST(subscription.startDate) : 'Today';
+    const expStr = subscription.expiryDate ? formatDateIST(subscription.expiryDate) : 'Lifetime';
+    const baseAmt = Number(subscription.amount || 0);
+    const gstAmt = Number(subscription.taxAmount ?? Math.round(baseAmt * 0.18));
+    const totalAmt = Number(subscription.totalAmount ?? baseAmt + gstAmt);
+    const venuesLine = venueNames.length > 0 ? venueNames.slice(0, 3).join(', ') : 'Your Listed Venues';
+
+    const ctaHtml = `
+      <div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:12px;padding:16px;margin:18px 0;text-align:center;">
+        <div style="font-size:12px;font-weight:800;color:#92400E;text-transform:uppercase;letter-spacing:0.6px;">Trusted by RentalMeet Badge Unlocked</div>
+        <div style="font-size:13px;color:#78350F;margin-top:6px;">Your Official A4 <strong>Trusted Partner Certificate</strong> (for display &amp; framing) and Tax Invoice are ready to download anytime.</div>
+      </div>
+      <div style="text-align:center;margin:24px 0;">
+        <a href="${baseUrl}/owner/subscription?download=certificate" style="display:inline-block;background:linear-gradient(135deg,#D97706,#F59E0B);color:#FFFFFF;padding:12px 24px;border-radius:10px;text-decoration:none;font-weight:800;font-size:14px;margin:4px;">🏆 Download Trusted Certificate</a>
+        <a href="${baseUrl}/owner/subscription" style="display:inline-block;background:#0F172A;color:#FFFFFF;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:700;font-size:14px;margin:4px;">View Tax Invoice</a>
+      </div>`;
+
+    const details = [
+      { label: 'Subscription Invoice No.', value: invoiceNo },
+      { label: 'Plan & Billing Cycle', value: `${resolvedPlan} (${subscription.billingCycle || 'monthly'})` },
+      { label: 'Covered Venues', value: venuesLine },
+      { label: 'Taxable Base (SAC 998314)', value: `₹${baseAmt.toLocaleString('en-IN')}` },
+      { label: 'GST (18%)', value: `₹${gstAmt.toLocaleString('en-IN')}` },
+      { label: 'Total Paid', value: `₹${totalAmt.toLocaleString('en-IN')}`, style: 'color:#15803D;font-weight:800;' },
+      { label: 'Validity Period', value: `${startStr} – ${expStr}` }
+    ];
+
+    const html = getHtmlTemplate(
+      'Subscription Activated — Trusted Partner',
+      ownerName || 'Venue Owner',
+      `Your <strong>${resolvedPlan}</strong> subscription on RentalMeet is now active! Your venues now carry the priority <strong>Trusted</strong> badge along with unlimited booking benefits.`,
+      details,
+      ctaHtml
+    );
+
+    await exports.sendEmail({
+      email: ownerEmail,
+      subject: `Subscription Activated (${resolvedPlan}) — Invoice ${invoiceNo} - RentalMeet`,
+      html
+    });
+  } catch (err) {
+    console.error('[EMAIL] Subscription activation email failed:', err.message);
+  }
+};
+
+exports.sendSubscriptionExpiryReminderEmail = async ({
+  ownerEmail,
+  ownerName,
+  subscription,
+  daysLeft
+}) => {
+  if (!ownerEmail || !subscription) return;
+  try {
+    const baseUrl = safeFrontendBaseUrl();
+    const expStr = subscription.expiryDate ? formatDateIST(subscription.expiryDate) : 'Soon';
+    const isExpired = Number(daysLeft) <= 0;
+    const planLabel = String(subscription.plan || 'Pro').toUpperCase();
+    const urgencyText = isExpired
+      ? `Your <strong>${planLabel}</strong> plan expired on <strong>${expStr}</strong>. Your account has reverted to the Free Starter tier (3 bookings/month) and the <strong>Trusted</strong> badge is paused until renewal.`
+      : `Your <strong>${planLabel}</strong> subscription will expire in <strong>${daysLeft} day${daysLeft === 1 ? '' : 's'}</strong> (on <strong>${expStr}</strong>). Renew now to retain priority search ranking, unlimited bookings, and your Trusted Partner status.`;
+
+    const ctaHtml = `
+      <div style="text-align:center;margin:24px 0;">
+        <a href="${baseUrl}/owner/subscription" style="display:inline-block;background:linear-gradient(135deg,#EA580C,#F97316);color:#FFFFFF;padding:13px 28px;border-radius:10px;text-decoration:none;font-weight:800;font-size:15px;">Renew Subscription Now →</a>
+      </div>`;
+
+    const html = getHtmlTemplate(
+      isExpired ? 'Subscription Expired — Renew Now' : `Subscription Expiring in ${daysLeft} Day${daysLeft === 1 ? '' : 's'}`,
+      ownerName || 'Venue Owner',
+      urgencyText,
+      [
+        { label: 'Subscription ID', value: subscription.subscriptionId || 'N/A' },
+        { label: 'Plan Tier', value: planLabel },
+        { label: 'Expiry Date', value: expStr, style: 'color:#DC2626;font-weight:700;' },
+        { label: 'AutoPay Status', value: subscription.autoRenew ? 'Enabled' : 'Manual Renewal' }
+      ],
+      ctaHtml
+    );
+
+    await exports.sendEmail({
+      email: ownerEmail,
+      subject: isExpired
+        ? `Action Required: Your RentalMeet ${planLabel} Plan Has Expired`
+        : `Reminder: Your RentalMeet ${planLabel} Plan Expires in ${daysLeft} Day${daysLeft === 1 ? '' : 's'}`,
+      html
+    });
+  } catch (err) {
+    console.error('[EMAIL] Subscription reminder email failed:', err.message);
+  }
+};
+
+exports.sendSubscriptionAutopayCancelledEmail = async ({ ownerEmail, ownerName, subscription }) => {
+  if (!ownerEmail || !subscription) return;
+  try {
+    const expStr = subscription.expiryDate ? new Date(subscription.expiryDate).toLocaleDateString('en-IN') : 'Billing Cycle End';
+    const html = getHtmlTemplate(
+      'AutoPay Mandate Cancelled',
+      ownerName || 'Venue Owner',
+      `Your automatic renewal mandate for <strong>${String(subscription.plan || '').toUpperCase()}</strong> has been disabled. You will not be charged automatically, and your active benefits remain valid until <strong>${expStr}</strong>.`,
+      [
+        { label: 'Subscription ID', value: subscription.subscriptionId || 'N/A' },
+        { label: 'Active Until', value: expStr },
+        { label: 'AutoPay Status', value: 'Cancelled' }
+      ]
+    );
+    await exports.sendEmail({
+      email: ownerEmail,
+      subject: `AutoPay Cancelled (${subscription.subscriptionId || 'Plan'}) - RentalMeet`,
+      html
+    });
+  } catch (err) {
+    console.error('[EMAIL] AutoPay cancel email failed:', err.message);
+  }
+};
+
+exports.sendWithdrawalStatusEmail = async ({ userEmail, userName, role = 'owner', withdrawal, eventType }) => {
+  if (!userEmail || !withdrawal) return;
+  try {
+    const amtStr = `₹${Number(withdrawal.amount || 0).toLocaleString('en-IN')}`;
+    const dest = withdrawal.bankSnapshot?.accountNumber
+      ? `A/C ****${String(withdrawal.bankSnapshot.accountNumber).slice(-4)}`
+      : (withdrawal.bankSnapshot?.upiId || 'Registered Account');
+
+    const map = {
+      requested: {
+        title: 'Withdrawal Request Submitted',
+        subject: `Withdrawal Request Received (${withdrawal.requestNumber}) - RentalMeet`,
+        msg: `We have received your wallet withdrawal request of <strong>${amtStr}</strong>. Our finance team will review and process it shortly.`
+      },
+      approved: {
+        title: 'Withdrawal Approved',
+        subject: `Withdrawal Approved (${withdrawal.requestNumber}) - RentalMeet`,
+        msg: `Your withdrawal request <strong>${withdrawal.requestNumber}</strong> for <strong>${amtStr}</strong> has been approved and queued for payout transfer.`
+      },
+      paid: {
+        title: 'Withdrawal Paid / Settled',
+        subject: `Payout Sent: ${amtStr} (${withdrawal.requestNumber}) - RentalMeet`,
+        msg: `Great news! Your withdrawal request <strong>${withdrawal.requestNumber}</strong> of <strong>${amtStr}</strong> has been paid to your bank/UPI account.`
+      },
+      rejected: {
+        title: 'Withdrawal Request Rejected',
+        subject: `Withdrawal Rejected (${withdrawal.requestNumber}) - RentalMeet`,
+        msg: `Your withdrawal request <strong>${withdrawal.requestNumber}</strong> for <strong>${amtStr}</strong> could not be processed and the amount has been restored to your withdrawable wallet balance.<br><br><strong>Reason:</strong> ${withdrawal.rejectionReason || 'Please verify your bank/UPI details and resubmit.'}`
+      }
+    };
+    const cfg = map[eventType] || map.requested;
+
+    const details = [
+      { label: 'Request Number', value: withdrawal.requestNumber || 'N/A' },
+      { label: 'Role', value: role === 'vendor' ? 'Service Vendor' : 'Venue Owner' },
+      { label: 'Amount', value: amtStr, style: 'color:#15803D;font-weight:800;' },
+      { label: 'Destination', value: dest },
+      ...(withdrawal.transactionRef ? [{ label: 'UTR / Transaction Ref', value: withdrawal.transactionRef }] : [])
+    ];
+
+    await exports.sendEmail({
+      email: userEmail,
+      subject: cfg.subject,
+      html: getHtmlTemplate(cfg.title, userName || 'Partner', cfg.msg, details)
+    });
+  } catch (err) {
+    console.error('[EMAIL] Withdrawal status email failed:', err.message);
+  }
+};
+
+exports.sendBookingSettlementEmail = async ({
+  email,
+  recipientName,
+  roleLabel = 'Partner',
+  booking,
+  bookingType = 'venue',
+  settlementAmount = 0,
+  transactionId = '',
+  status = 'settled',
+  remarks = ''
+}) => {
+  if (!email || !booking) return;
+  try {
+    const isSuccess = status === 'settled';
+    const amtStr = `₹${Number(settlementAmount || 0).toLocaleString('en-IN')}`;
+    const bookingNo = booking.bookingNumber || 'N/A';
+
+    const html = getHtmlTemplate(
+      isSuccess ? 'Booking Payout Settled' : 'Booking Settlement Attention Needed',
+      recipientName || roleLabel,
+      isSuccess
+        ? `Your payout settlement of <strong>${amtStr}</strong> for ${bookingType} booking <strong>#${bookingNo}</strong> has been processed.`
+        : `Automatic settlement for ${bookingType} booking <strong>#${bookingNo}</strong> could not be completed. Please verify your bank details in your dashboard.<br><br><strong>Note:</strong> ${remarks || 'Incomplete bank details'}`,
+      [
+        { label: 'Booking Number', value: `#${bookingNo}` },
+        { label: 'Payout Amount', value: amtStr, style: `color:${isSuccess ? '#15803D' : '#DC2626'};font-weight:800;` },
+        { label: 'Settlement Status', value: isSuccess ? 'Settled' : 'Action Required' },
+        ...(transactionId ? [{ label: 'Transaction Ref / UTR', value: transactionId }] : [])
+      ]
+    );
+
+    await exports.sendEmail({
+      email,
+      subject: isSuccess
+        ? `Settlement Processed: ${amtStr} for #${bookingNo} - RentalMeet`
+        : `Settlement Failed for #${bookingNo} - RentalMeet`,
+      html
+    });
+  } catch (err) {
+    console.error('[EMAIL] Booking settlement email failed:', err.message);
+  }
+};
+
+exports.sendAmbassadorStatusEmail = async ({ email, name, ambassadorId, status, level, badge, reason, isActive }) => {
+  if (!email) return;
+  try {
+    const isBlocked = isActive === false;
+    const isApproved = !isBlocked && status === 'approved';
+    const title = isBlocked
+      ? 'Ambassador Account Deactivated'
+      : isApproved
+      ? '🎉 Ambassador Application Approved!'
+      : 'Ambassador Application Update';
+    const msg = isBlocked
+      ? `Your RentalMeet Ambassador account (${ambassadorId || ''}) has been deactivated.<br><br><strong>Reason:</strong> ${reason || 'Please contact partner support.'}`
+      : isApproved
+      ? `Congratulations! Your application to become a <strong>RentalMeet Venue Ambassador</strong> has been approved. Start onboarding venues and earning instant rewards + 25% booking profit share!`
+      : `Your Ambassador application could not be approved at this time.<br><br><strong>Reason:</strong> ${reason || 'Incomplete details provided.'}`;
+
+    const details = [
+      ...(ambassadorId ? [{ label: 'Ambassador ID', value: ambassadorId }] : []),
+      { label: 'Status', value: isBlocked ? 'Deactivated' : String(status || 'updated').toUpperCase() },
+      ...(level ? [{ label: 'Tier / Level', value: level }] : []),
+      ...(badge ? [{ label: 'Badge', value: badge }] : [])
+    ];
+
+    await exports.sendEmail({
+      email,
+      subject: `${title} - RentalMeet`,
+      html: getHtmlTemplate(title, name || 'Ambassador Partner', msg, details)
+    });
+  } catch (err) {
+    console.error('[EMAIL] Ambassador status email failed:', err.message);
+  }
+};
+
+exports.sendAmbassadorStreakUnlockEmail = async ({ email, name, rewardType, bonusAmount, expiryDate }) => {
+  if (!email) return;
+  try {
+    const isMonthly = rewardType === 'monthly_champion';
+    const streakName = isMonthly ? '30-Day Monthly Champion' : '7-Day Power Streak';
+    const expStr = expiryDate ? new Date(expiryDate).toLocaleDateString('en-IN') : '1 Year';
+    const html = getHtmlTemplate(
+      `🏆 ${streakName} Unlocked!`,
+      name || 'Ambassador Partner',
+      `Congratulations! You completed the <strong>${streakName}</strong> challenge. A bonus of <strong>₹${Number(bonusAmount || 0).toLocaleString('en-IN')}</strong> has been credited to your wallet and <strong>25% Booking Profit Share</strong> is now unlocked for 1 full year!`,
+      [
+        { label: 'Milestone', value: streakName },
+        { label: 'Cash Bonus Credited', value: `₹${Number(bonusAmount || 0).toLocaleString('en-IN')}`, style: 'color:#15803D;font-weight:800;' },
+        { label: '25% Profit Share Valid Until', value: expStr }
+      ]
+    );
+
+    await exports.sendEmail({
+      email,
+      subject: `🏆 ${streakName} Bonus & 25% Royalty Unlocked! - RentalMeet`,
+      html
+    });
+  } catch (err) {
+    console.error('[EMAIL] Ambassador streak unlock email failed:', err.message);
+  }
+};
+
+exports.sendAmbassadorPayoutStatusEmail = async ({ email, name, payout, eventType }) => {
+  if (!email || !payout) return;
+  try {
+    const amtStr = `₹${Number(payout.amount || 0).toLocaleString('en-IN')}`;
+    const map = {
+      requested: {
+        title: 'Ambassador Payout Request Submitted',
+        subject: `Payout Request Received (${payout.payoutNumber}) - RentalMeet`,
+        msg: `We have received your Ambassador wallet payout request <strong>${payout.payoutNumber}</strong> for <strong>${amtStr}</strong>.`
+      },
+      completed: {
+        title: 'Ambassador Payout Paid',
+        subject: `Ambassador Payout Sent: ${amtStr} (${payout.payoutNumber}) - RentalMeet`,
+        msg: `Your payout request <strong>${payout.payoutNumber}</strong> for <strong>${amtStr}</strong> has been transferred via ${payout.payoutMethod || 'UPI'}.`
+      },
+      rejected: {
+        title: 'Ambassador Payout Rejected (Wallet Refunded)',
+        subject: `Payout Rejected (${payout.payoutNumber}) - RentalMeet`,
+        msg: `Your payout request <strong>${payout.payoutNumber}</strong> for <strong>${amtStr}</strong> was rejected and credited back to your Ambassador wallet balance.<br><br><strong>Reason:</strong> ${payout.rejectionReason || 'Verification failed'}`
+      }
+    };
+    const cfg = map[eventType] || map.requested;
+    const details = [
+      { label: 'Payout Number', value: payout.payoutNumber || 'N/A' },
+      { label: 'Amount', value: amtStr, style: 'color:#15803D;font-weight:800;' },
+      { label: 'Method', value: payout.payoutMethod || 'UPI' },
+      ...(payout.transactionReference ? [{ label: 'UTR Reference', value: payout.transactionReference }] : [])
+    ];
+    await exports.sendEmail({ email, subject: cfg.subject, html: getHtmlTemplate(cfg.title, name || 'Ambassador', cfg.msg, details) });
+  } catch (err) {
+    console.error('[EMAIL] Ambassador payout email failed:', err.message);
+  }
+};
+
+exports.sendServiceModerationEmail = async ({ vendorEmail, vendorName, serviceTitle, status, reason }) => {
+  if (!vendorEmail) return;
+  try {
+    const isApproved = status === 'approved';
+    const title = isApproved ? '🎉 Vendor Service Approved & Live!' : 'Vendor Service Status Update';
+    const msg = isApproved
+      ? `Congratulations! Your service <strong>${serviceTitle || 'Service'}</strong> has been approved and is now live for online bookings and enquiries on RentalMeet.`
+      : `Your service <strong>${serviceTitle || 'Service'}</strong> status was updated to <strong>${String(status || '').toUpperCase()}</strong>.${reason ? `<br><br><strong>Reason:</strong> ${reason}` : ''}`;
+
+    await exports.sendEmail({
+      email: vendorEmail,
+      subject: `${title} - RentalMeet`,
+      html: getHtmlTemplate(title, vendorName || 'Vendor Partner', msg, [
+        { label: 'Service', value: serviceTitle || 'Vendor Service' },
+        { label: 'Status', value: String(status || '').toUpperCase() }
+      ])
+    });
+  } catch (err) {
+    console.error('[EMAIL] Service moderation email failed:', err.message);
+  }
+};
+
+exports.sendOfflineBookingEmail = async ({ booking, venueName, eventType = 'created', paymentRecord = null }) => {
+  const to = booking?.customerEmail;
+  if (!to || !booking) return;
+  try {
+    const dateStr = booking.eventDate ? formatDateIST(booking.eventDate) : 'N/A';
+    const paidAmt = (booking.payments || []).reduce((s, p) => s + Number(p.amount || 0), 0) || Number(booking.advanceAmount || 0);
+    const totalAmt = Number(booking.totalAmount || 0);
+    const balanceDue = Math.max(0, totalAmt - paidAmt);
+
+    const titles = {
+      created: 'Venue Booking Confirmation & Receipt',
+      payment: 'Payment Receipt Recorded',
+      cancelled: 'Venue Booking Cancelled'
+    };
+    const msgs = {
+      created: `Your venue booking at <strong>${venueName || booking.venueName || 'Venue'}</strong> has been recorded.`,
+      payment: `Thank you! A payment of <strong>₹${Number(paymentRecord?.amount || 0).toLocaleString('en-IN')}</strong> (${paymentRecord?.paymentMode || 'Cash'}) has been recorded for your booking.`,
+      cancelled: `Your offline booking <strong>#${booking.bookingId}</strong> at <strong>${venueName || booking.venueName || 'Venue'}</strong> has been cancelled.<br><br><strong>Reason:</strong> ${booking.cancellationReason || 'Cancelled by venue'}`
+    };
+
+    const details = [
+      { label: 'Booking ID', value: booking.bookingId || 'N/A' },
+      { label: 'Venue', value: venueName || booking.venueName || 'Venue' },
+      { label: 'Event Date & Slot', value: `${dateStr} (${booking.eventSlot || 'Full Day'})` },
+      { label: 'Total Booking Value', value: `₹${totalAmt.toLocaleString('en-IN')}` },
+      { label: 'Total Paid', value: `₹${paidAmt.toLocaleString('en-IN')}`, style: 'color:#15803D;font-weight:700;' },
+      ...(eventType !== 'cancelled' ? [{ label: 'Remaining Balance', value: `₹${balanceDue.toLocaleString('en-IN')}` }] : [])
+    ];
+
+    await exports.sendEmail({
+      email: to,
+      subject: `${titles[eventType] || titles.created} (#${booking.bookingId}) - RentalMeet`,
+      html: getHtmlTemplate(titles[eventType] || titles.created, booking.customerName || 'Customer', msgs[eventType] || msgs.created, details)
+    });
+  } catch (err) {
+    console.error('[EMAIL] Offline booking email failed:', err.message);
+  }
+};
+
+exports.sendUpcomingEventReminderEmail = async ({ booking, bookingType = 'venue' }) => {
+  if (!booking) return;
+  try {
+    const isSvc = bookingType === 'service';
+    const customerEmail = booking.customer?.email || booking.customerDetails?.email || booking.customerInfo?.email;
+    const providerEmail = isSvc ? booking.vendor?.email : booking.venue?.owner?.email;
+    const bookingNo = booking.bookingNumber || 'N/A';
+    const itemName = isSvc ? (booking.service?.title || booking.serviceSnapshot?.title || 'Service') : (booking.venue?.businessName || 'Venue');
+    const dt = booking.bookingDate || booking.eventDate;
+    const dateStr = dt ? new Date(dt).toLocaleDateString('en-IN') : 'Tomorrow';
+    const slotStr = isSvc ? 'Scheduled Event Day' : `${booking.startTime || ''} - ${booking.endTime || ''}`;
+
+    const promises = [];
+    if (customerEmail) {
+      promises.push(exports.sendEmail({
+        email: customerEmail,
+        subject: `Reminder: Your Event Tomorrow at ${itemName} (#${bookingNo}) - RentalMeet`,
+        html: getHtmlTemplate(
+          '⏰ Upcoming Event Reminder (24 Hours)',
+          booking.customer?.name || booking.customerDetails?.name || 'Customer',
+          `This is a friendly reminder that your booking <strong>#${bookingNo}</strong> for <strong>${itemName}</strong> is scheduled for tomorrow!`,
+          [
+            { label: 'Booking Number', value: `#${bookingNo}` },
+            { label: isSvc ? 'Service' : 'Venue', value: itemName },
+            { label: 'Event Date', value: dateStr },
+            { label: 'Slot', value: slotStr }
+          ]
+        )
+      }));
+    }
+    if (providerEmail) {
+      promises.push(exports.sendEmail({
+        email: providerEmail,
+        subject: `Partner Reminder: Booking #${bookingNo} Tomorrow - RentalMeet`,
+        html: getHtmlTemplate(
+          '⏰ Upcoming Booking Tomorrow',
+          isSvc ? 'Service Vendor' : 'Venue Owner',
+          `Reminder: You have a confirmed booking <strong>#${bookingNo}</strong> for <strong>${itemName}</strong> scheduled for tomorrow. Please ensure everything is ready.`,
+          [
+            { label: 'Booking Number', value: `#${bookingNo}` },
+            { label: 'Customer', value: booking.customer?.name || booking.customerDetails?.name || booking.customerInfo?.name || 'Guest' },
+            { label: 'Event Date', value: dateStr },
+            { label: 'Slot', value: slotStr }
+          ]
+        )
+      }));
+    }
+    if (promises.length > 0) await Promise.all(promises);
+  } catch (err) {
+    console.error('[EMAIL] Upcoming event reminder email failed:', err.message);
   }
 };

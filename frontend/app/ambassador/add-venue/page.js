@@ -7,6 +7,7 @@ import { useAuthStore } from '@/lib/store';
 import { uploadToStorage } from '@/lib/storage';
 import toast from 'react-hot-toast';
 import { DEFAULT_VENUE_CATEGORIES } from '@/lib/venueCategories';
+import CustomSpacesEditor from '@/components/venue-form/CustomSpacesEditor';
 import { State, City } from 'country-state-city';
 import {
   Building2,
@@ -58,10 +59,10 @@ const VENUE_CATEGORIES = [
 const CAPACITY_OPTIONS = [
   'Up to 10',
   '10-25',
-  '25–50',
-  '50–100',
-  '100–150',
-  '150–200',
+  '25-50',
+  '50-100',
+  '100-150',
+  '150-200',
   '200-300',
   '300-400',
   '400-500',
@@ -136,7 +137,7 @@ export default function AmbassadorAddVenuePage() {
     // Specifications
     categories: [],
     foodType: 'Veg',
-    capacity: '50–100',
+    capacity: '50-100',
     totalAreaSqft: '',
 
     // Pricing Models
@@ -171,6 +172,13 @@ export default function AmbassadorAddVenuePage() {
       allMealsRate: '',
       allMealsMinPax: '50'
     },
+    customPricing: {
+      name: '',
+      hourlyRate: '',
+      halfDayRate: '',
+      fullDayRate: '',
+      packages: []
+    },
 
     // Parking
     parkingType: 'None', // 'None', 'Free', 'Limited', 'Paid'
@@ -182,15 +190,17 @@ export default function AmbassadorAddVenuePage() {
     // Photos: array of { url, publicId, category, isFeatured }
     photos: [],
 
+    // Optional remark for Admin
+    ambassadorRemark: '',
+
     // Terms
     termsAccepted: false
   });
 
-  const availableCategories = Array.from(new Set(
-    apiVenueCategories.length > 0
-      ? [...apiVenueCategories, ...(formData?.categories || formData?.venueType || [])]
-      : [...DEFAULT_VENUE_CATEGORIES, ...(formData?.categories || formData?.venueType || [])]
-  ));
+  const availableCategories = Array.from(new Set([
+    ...apiVenueCategories,
+    ...(formData?.categories || formData?.venueType || [])
+  ]));
 
   // UI helpers
   const [submitting, setSubmitting] = useState(false);
@@ -575,6 +585,7 @@ export default function AmbassadorAddVenuePage() {
         listingSource: 'ambassador',
         onboardingPhase: 1,
         isProvisional: true,
+        ambassadorRemark: formData.ambassadorRemark?.trim() || '',
 
         // Owner Info
         ownerInfo: {
@@ -668,6 +679,23 @@ export default function AmbassadorAddVenuePage() {
               rate: Number(formData.perPax.allMealsRate || 0),
               minPax: Number(formData.perPax.allMealsMinPax || 50)
             }
+          },
+          customPricing: {
+            name: formData.customPricing?.name || (Array.isArray(formData.customPricing?.packages) && formData.customPricing.packages.length > 0 ? 'Custom Areas' : ''),
+            hourly: { rate: Number(formData.customPricing?.hourlyRate || formData.customPricing?.hourly?.rate || 0), extraPerHour: 0 },
+            halfDay: { rate: Number(formData.customPricing?.halfDayRate || formData.customPricing?.halfDay?.rate || 0), extraPerHour: 0 },
+            fullDay: { rate: Number(formData.customPricing?.fullDayRate || formData.customPricing?.fullDay?.rate || 0), extraPerHour: 0 },
+            packages: Array.isArray(formData.customPricing?.packages)
+              ? formData.customPricing.packages.map((sp) => ({
+                  name: sp.name || '',
+                  description: sp.description || '',
+                  capacity: sp.capacity || '',
+                  photo: sp.photo || '',
+                  hourlyRate: Number(sp.hourlyRate || 0),
+                  halfDayRate: Number(sp.halfDayRate || 0),
+                  fullDayRate: Number(sp.fullDayRate || 0)
+                }))
+              : []
           }
         },
 
@@ -763,7 +791,7 @@ export default function AmbassadorAddVenuePage() {
       longitude: null,
       categories: [],
       foodType: 'Veg',
-      capacity: '50–100',
+      capacity: '50-100',
       totalAreaSqft: '',
       pricingModels: ['Only Rent'],
       onlyRent: {
@@ -795,6 +823,13 @@ export default function AmbassadorAddVenuePage() {
         onlyDinnerMinPax: '50',
         allMealsRate: '',
         allMealsMinPax: '50'
+      },
+      customPricing: {
+        name: '',
+        hourlyRate: '',
+        halfDayRate: '',
+        fullDayRate: '',
+        packages: []
       },
       parkingType: 'None',
       parkingCarsCapacity: '',
@@ -1322,63 +1357,30 @@ export default function AmbassadorAddVenuePage() {
             </div>
           </div>
 
-{/* Custom Price Model */}
+{/* Custom Price Model & Sub-Spaces */}
           {formData.pricingModels.includes('Custom Price Model') && (
-            <div className="p-4 sm:p-5 rounded-2xl bg-purple-50/70 dark:bg-slate-800/40 border border-purple-200 dark:border-slate-800 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-purple-500" /> Custom Price Model
-                </h3>
-                <span className="text-[11px] text-purple-700 dark:text-purple-300">Custom package rates</span>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Custom Model / Package Name *
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Corporate Deluxe / Party Package"
-                  value={formData.customPricing?.name || ''}
-                  onChange={(e) => handleNestedPricingChange('customPricing', 'name', e.target.value)}
-                  className="w-full px-3 py-2 border border-purple-300 rounded-xl text-xs bg-white dark:bg-slate-900 focus:ring-2 focus:ring-purple-500 outline-none"
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Per/Hr Rate (₹)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    placeholder="e.g. 1000"
-                    value={formData.customPricing?.hourlyRate || ''}
-                    onChange={(e) => handleNestedPricingChange('customPricing', 'hourlyRate', e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs bg-white dark:bg-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Half/Day Rate (₹)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    placeholder="e.g. 4500"
-                    value={formData.customPricing?.halfDayRate || ''}
-                    onChange={(e) => handleNestedPricingChange('customPricing', 'halfDayRate', e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs bg-white dark:bg-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Full/Day Rate (₹)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    placeholder="e.g. 8000"
-                    value={formData.customPricing?.fullDayRate || ''}
-                    onChange={(e) => handleNestedPricingChange('customPricing', 'fullDayRate', e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs bg-white dark:bg-slate-900"
-                  />
-                </div>
-              </div>
-            </div>
+            <CustomSpacesEditor
+              dark
+              value={{
+                name: formData.customPricing?.name || '',
+                hourly: { rate: Number(formData.customPricing?.hourlyRate || formData.customPricing?.hourly?.rate || 0) },
+                halfDay: { rate: Number(formData.customPricing?.halfDayRate || formData.customPricing?.halfDay?.rate || 0) },
+                fullDay: { rate: Number(formData.customPricing?.fullDayRate || formData.customPricing?.fullDay?.rate || 0) },
+                packages: Array.isArray(formData.customPricing?.packages) ? formData.customPricing.packages : []
+              }}
+              onChange={(nextCustom) =>
+                setFormData((prev) => ({
+                  ...prev,
+                  customPricing: {
+                    name: nextCustom.name || '',
+                    hourlyRate: String(nextCustom.hourly?.rate || ''),
+                    halfDayRate: String(nextCustom.halfDay?.rate || ''),
+                    fullDayRate: String(nextCustom.fullDay?.rate || ''),
+                    packages: Array.isArray(nextCustom.packages) ? nextCustom.packages : []
+                  }
+                }))
+              }
+            />
           )}
 
           {/* Model 1: Only Rent Table */}
@@ -1910,8 +1912,24 @@ export default function AmbassadorAddVenuePage() {
           </div>
         </div>
 
-        {/* ── SECTION 7: Terms & Declaration ──────────────────────────────────── */}
+        {/* ── SECTION 7: Ambassador Remark & Terms ──────────────────────────────── */}
         <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-7 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+          <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/70 space-y-2">
+            <label className="block text-xs font-bold text-amber-900 dark:text-amber-200">
+              Remark / Note for Admin (Optional)
+            </label>
+            <textarea
+              rows={2}
+              value={formData.ambassadorRemark || ''}
+              onChange={(e) => handleChange('ambassadorRemark', e.target.value)}
+              placeholder="e.g. Owner requested priority verification, custom hall pricing to be updated, or documents pending..."
+              className="w-full px-3.5 py-2.5 rounded-xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-amber-400 outline-none"
+            />
+            <p className="text-[11px] text-amber-700 dark:text-amber-300">
+              Admin ko turant notification mil jayegi aur ye venue remarked list me highlight hoga.
+            </p>
+          </div>
+
           <div className="flex items-start gap-3">
             <input
               type="checkbox"

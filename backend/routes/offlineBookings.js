@@ -1,11 +1,21 @@
 const express = require('express');
 const router = express.Router();
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, checkPermission, checkOwnerPermission, resolveOwnerScope } = require('../middleware/auth');
 const offlineBookingController = require('../controllers/offlineBookingController');
 
-// All offline booking routes require authentication as owner, admin, or subadmin
+// All offline booking routes require authentication as owner, owner_staff, admin, or subadmin
 router.use(protect);
 router.use(authorize('owner', 'admin', 'subadmin'));
+router.use((req, res, next) => {
+  if (req.user?.role === 'subadmin') {
+    return checkPermission('bookings')(req, res, next);
+  }
+  if (req.isOwnerStaff) {
+    return checkOwnerPermission('offlineBookings')(req, res, next);
+  }
+  return next();
+});
+router.use(resolveOwnerScope);
 
 // Customer lookup by 10-digit phone
 router.get('/lookup-customer', offlineBookingController.lookupCustomer);

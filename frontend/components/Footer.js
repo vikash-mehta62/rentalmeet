@@ -68,46 +68,48 @@ export default function Footer() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-12">
 
           {/* Col 1 — Brand */}
-          <div className="flex flex-col items-center text-center">
-            <Link href="/" className="flex items-center gap-2 mb-2 group">
+          <div className="flex flex-col items-center lg:items-start text-center lg:text-left">
+            <Link href="/" className="inline-flex items-center gap-2 mb-4 group">
               <img
                 src="/logo.png"
                 alt="RentalMeet"
-                className="h-12 sm:h-16 lg:h-20 w-auto object-contain transition-transform duration-300 group-hover:scale-105"
+                className="h-11 sm:h-12 w-auto object-contain transition-transform duration-300 group-hover:scale-105"
               />
             </Link>
-            <div className="mb-8 flex gap-2">
-              <span className="text-7xl text-primary-300 dark:text-primary-700 font-serif leading-[0.8] select-none flex-shrink-0 self-start -mt-3">&ldquo;</span>
-              <p className="text-sm text-gray-500 dark:text-slate-400 leading-relaxed flex-1 self-center">
+            <div className="mb-6 flex items-start gap-2.5 max-w-xs">
+              <span className="text-4xl text-primary-300 dark:text-primary-700 font-serif leading-none select-none flex-shrink-0">&ldquo;</span>
+              <p className="text-sm text-gray-500 dark:text-slate-400 leading-relaxed flex-1 pt-0.5">
                 Premium meeting spaces and event venues for every occasion. Experience luxury venues with world-class facilities for your corporate events, meetings, and celebrations.
               </p>
-              <span className="text-7xl text-primary-300 dark:text-primary-700 font-serif leading-[0.8] select-none flex-shrink-0 self-end -mb-3">&rdquo;</span>
+              <span className="text-4xl text-primary-300 dark:text-primary-700 font-serif leading-none select-none flex-shrink-0 self-end">&rdquo;</span>
             </div>
 
-            {/* Social links */}
-            <div className="mt-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500 mb-3">
-                Follow Us
-              </p>
-              <div className="flex items-center justify-center gap-2 flex-wrap">
-                {SOCIAL_DEFS.map(({ key, Icon, label, color }) => {
-                  const url = contact.socialMedia?.[key];
-                  if (!url) return null;
-                  return (
-                    <a
-                      key={key}
-                      href={url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={label}
-                      className={`text-gray-400 dark:text-slate-500 transition-colors ${color} p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-slate-800`}
-                    >
-                      <Icon />
-                    </a>
-                  );
-                })}
+            {/* Social links (rendered only when at least one social URL is configured) */}
+            {SOCIAL_DEFS.some(({ key }) => Boolean(contact.socialMedia?.[key])) && (
+              <div className="mt-1 w-full">
+                <p className="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500 mb-3">
+                  Follow Us
+                </p>
+                <div className="flex items-center justify-center lg:justify-start gap-2 flex-wrap">
+                  {SOCIAL_DEFS.map(({ key, Icon, label, color }) => {
+                    const url = contact.socialMedia?.[key];
+                    if (!url) return null;
+                    return (
+                      <a
+                        key={key}
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={label}
+                        className={`text-gray-400 dark:text-slate-500 transition-colors ${color} p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-slate-800`}
+                      >
+                        <Icon />
+                      </a>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Col 2 — Quick Links */}
@@ -206,7 +208,7 @@ export default function Footer() {
     RentalMeet owned and managed by Yuwaka EduTech Private Limited
   </p>
   
-  <div className="flex gap-6">
+  <div className="flex gap-6 sm:pr-16">
     <Link href="/privacy" className="text-sm text-gray-400 dark:text-slate-500 hover:text-primary-500 transition-colors">
       Privacy Policy
     </Link>

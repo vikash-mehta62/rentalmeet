@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { Suspense, useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import DatePicker from 'react-datepicker';
@@ -26,11 +27,14 @@ import ReelModal from '@/components/media/ReelModal';
 import Navbar from '@/components/Navbar';
 import { useFavorites } from '@/lib/favorites';
 import { useAuthStore } from '@/lib/store';
-import { getDateRateKey, getVenueDurationBasePrice, getVenueMultiDayBasePrice, getMaxSelectableEndDate, getBookingDateList, getVenueStartingPrice, isOnlineBookingOpen, getMinAdvanceBookingDate, formatTime12Hour, isVenueVerified } from '@/lib/venuePricing';
+import { getDateRateKey, getVenueDurationBasePrice, getVenueMultiDayBasePrice, getMaxSelectableEndDate, getBookingDateList, getVenueStartingPrice, getVenuePricingMeta, isOnlineBookingOpen, getMinAdvanceBookingDate, formatTime12Hour, isVenueVerified } from '@/lib/venuePricing';
 import { shareItem } from '@/lib/share';
 import { LazyVideoThumbnail, LazyImage } from '@/components/common/LazyMedia';
 import OptimizedImage from '@/components/common/OptimizedImage';
+import { VenueTrustBadges } from '@/components/common/VenueTrustBadges';
 import toast from 'react-hot-toast';
+
+const VenueDetailMap = dynamic(() => import('@/components/map/VenueDetailMap'), { ssr: false });
 
 // ── Amenity icon map ─────────────────────────────────────────────────────
 const AMENITY_ICONS = {
@@ -104,7 +108,7 @@ const PER_PAX_PACKAGES = [
   { key: 'allMeals', aliases: ['allMeals', 'fullDayMeal'], label: 'All Meals (B+L+D)', desc: 'Complete daily meal package' }
 ];
 
-export default function VenueDetail() {
+function VenueDetailContent() {
   const params = useParams();
   const router = useRouter();
   const { isVenueFav, toggleVenue } = useFavorites();
@@ -128,10 +132,15 @@ export default function VenueDetail() {
   const [similarLoading, setSimilarLoading] = useState(false);
   const [showAllIncludedFacilities, setShowAllIncludedFacilities] = useState(false);
   const [initialEnquiryData, setInitialEnquiryData] = useState(null);
+  const [platformSettings, setPlatformSettings] = useState(null);
 
-  // Fetch booked dates for this venue
+  // Fetch booked dates for this venue & public platform tax/fee settings
   useEffect(() => {
     if (params.sku) fetchBookedDates();
+    fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues/platform-settings/public`)
+      .then(r => r.json())
+      .then(d => { if (d.success && d.settings) setPlatformSettings(d.settings); })
+      .catch(() => {});
   }, [params.sku]);
 
   // Load enquiry draft if enquiryId is present in URL
@@ -240,8 +249,9 @@ export default function VenueDetail() {
     endDate: null,
     startTime: '',
     duration: '1',
-    pricingModel: 'Rent with Amenities',
+    pricingModel: '',
     perPaxPackage: 'withoutFood',
+    selectedSpace: null,
     guestCount: 1
   });
 
@@ -282,31 +292,58 @@ export default function VenueDetail() {
     // Auto-select first available duration and pricing model
     if (venue?.pricing) {
       const selectedModels = venue.pricing.selectedPricingModels || [];
-      const hasOnlyRent = selectedModels.some(m => m.toLowerCase().includes('only rent')) ||
+      const normModelKey = (m) => String(m || '').toLowerCase().replace(/[\s_()\-]+/g, '');
+      const hasOnlyRent = selectedModels.some(m => normModelKey(m) === 'onlyrent') ||
         (venue.pricing.onlyRent && (venue.pricing.onlyRent.hourly?.rate > 0 || venue.pricing.onlyRent.halfDay?.rate > 0 || venue.pricing.onlyRent.fullDay?.rate > 0));
-      const hasRentAmenities = selectedModels.some(m => m.toLowerCase().includes('amenities')) ||
+      const hasRentAmenities = selectedModels.some(m => normModelKey(m) === 'rentwithamenities' || normModelKey(m).includes('amenities')) ||
         (venue.pricing.rentWithAmenities && (venue.pricing.rentWithAmenities.hourly?.rate > 0 || venue.pricing.rentWithAmenities.halfDay?.rate > 0 || venue.pricing.rentWithAmenities.fullDay?.rate > 0));
-      const hasPerPax = selectedModels.some(m => m.toLowerCase().includes('pax')) ||
+      const hasPerPax = selectedModels.some(m => normModelKey(m) === 'perpax') ||
         Object.values(venue.pricing.perPax || {}).some(p => Number(p?.rate) > 0);
       const customModelName = venue.pricing.customPricing?.name || 'Custom Price Model';
-      const hasCustomPricing = selectedModels.some(m => m.toLowerCase().includes('custom') || (venue.pricing.customPricing?.name && m.toLowerCase() === venue.pricing.customPricing.name.toLowerCase())) ||
-        (venue.pricing.customPricing && (venue.pricing.customPricing.hourly?.rate > 0 || venue.pricing.customPricing.halfDay?.rate > 0 || venue.pricing.customPricing.fullDay?.rate > 0));
+      const customPackages = Array.isArray(venue.pricing.customPricing?.packages)
+        ? venue.pricing.customPricing.packages.filter((sp) => sp && (sp.name || Number(sp.hourlyRate) > 0 || Number(sp.halfDayRate) > 0 || Number(sp.fullDayRate) > 0))
+        : [];
+      const hasCustomPricing = selectedModels.some(m => normModelKey(m).includes('custom') || (venue.pricing.customPricing?.name && m.toLowerCase() === venue.pricing.customPricing.name.toLowerCase())) ||
+        (venue.pricing.customPricing && (venue.pricing.customPricing.hourly?.rate > 0 || venue.pricing.customPricing.halfDay?.rate > 0 || venue.pricing.customPricing.fullDay?.rate > 0 || customPackages.length > 0));
+
+      const mapSelectedModel = (m) => {
+        const k = normModelKey(m);
+        if (k === 'onlyrent') return 'Only Rent';
+        if (k === 'rentwithamenities' || k.includes('amenities')) return 'Rent with Amenities';
+        if (k === 'perpax') return 'Per Pax';
+        if (k.includes('custom') || (venue.pricing.customPricing?.name && m.toLowerCase() === venue.pricing.customPricing.name.toLowerCase())) return customModelName;
+        return m;
+      };
 
       let initialModel = 'Only Rent';
       if (selectedModels.length > 0) {
-        initialModel = selectedModels[0];
-      } else if (hasRentAmenities && !hasOnlyRent) {
+        initialModel = mapSelectedModel(selectedModels[0]);
+      } else if (hasOnlyRent) {
+        initialModel = 'Only Rent';
+      } else if (hasRentAmenities) {
         initialModel = 'Rent with Amenities';
-      } else if (hasPerPax && !hasOnlyRent && !hasRentAmenities) {
+      } else if (hasPerPax) {
         initialModel = 'Per Pax';
+      } else if (hasCustomPricing) {
+        initialModel = customModelName;
       }
 
       setQuickBooking(prev => {
         const activeModel = prev.pricingModel || initialModel;
+        const initSpace = prev.selectedSpace || (activeModel === customModelName && customPackages.length > 0
+          ? { ...customPackages[0], spaceId: customPackages[0]._id || '0' }
+          : null);
+        const initOpts = { pricingModel: activeModel, selectedSpace: initSpace };
+        const defaultDur =
+          getVenueDurationBasePrice(venue, '1', prev.date, initOpts) > 0 ? '1'
+          : getVenueDurationBasePrice(venue, '4', prev.date, initOpts) > 0 ? '4'
+          : getVenueDurationBasePrice(venue, '8', prev.date, initOpts) > 0 ? '8'
+          : '1';
         return {
           ...prev,
           pricingModel: activeModel,
-          duration: prev.duration || (getVenueDurationBasePrice(venue, '1', prev.date, { pricingModel: activeModel }) > 0 ? '1' : getVenueDurationBasePrice(venue, '4', prev.date, { pricingModel: activeModel }) > 0 ? '4' : '8'),
+          selectedSpace: initSpace,
+          duration: (prev.pricingModel ? prev.duration : '') || defaultDur,
           perPaxPackage: prev.perPaxPackage || 'withoutFood',
           guestCount: prev.guestCount || 1
         };
@@ -388,34 +425,49 @@ export default function VenueDetail() {
       }
       const res = await fetch(url);
       const data = await res.json();
-      let list = Array.isArray(data.venues) ? data.venues : [];
+      let cityList = Array.isArray(data.venues) ? data.venues : [];
 
-      // Filter out current venue
-      list = list.filter(v => v.sku !== params.sku && v._id !== venue._id);
+      // Filter out current venue and keep strictly matching city venues sorted first
+      const cityLower = city.toLowerCase();
+      const sortSimilar = (arr) =>
+        [...arr].sort((a, b) => {
+          const aVer = isVenueVerified(a) ? 1 : 0;
+          const bVer = isVenueVerified(b) ? 1 : 0;
+          if (bVer !== aVer) return bVer - aVer;
+          return (Number(b.profileCompletion) || 0) - (Number(a.profileCompletion) || 0);
+        });
 
-      // If less than 4 venues found for city, fetch global venues as fallback
-      if (list.length < 4) {
+      cityList = sortSimilar(
+        cityList.filter((v) => {
+          if (v.sku === params.sku || v._id === venue._id) return false;
+          if (!cityLower) return true;
+          return (v.location?.city || '').toLowerCase().includes(cityLower);
+        })
+      );
+
+      // Only append other-city venues after same-city venues if fewer than 4 in city
+      let combined = [...cityList];
+      if (combined.length < 4) {
         try {
           const fallbackRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues?limit=12`);
           const fallbackData = await fallbackRes.json();
           if (Array.isArray(fallbackData.venues)) {
-            const extra = fallbackData.venues.filter(v => v.sku !== params.sku && v._id !== venue._id && !list.some(existing => existing.sku === v.sku));
-            list = [...list, ...extra];
+            const extra = sortSimilar(
+              fallbackData.venues.filter(
+                (v) =>
+                  v.sku !== params.sku &&
+                  v._id !== venue._id &&
+                  !combined.some((existing) => existing.sku === v.sku || existing._id === v._id)
+              )
+            );
+            combined = [...combined, ...extra];
           }
         } catch {
           // silent fallback
         }
       }
 
-      // Sort: Verified first, then highest profile score
-      const sorted = list.sort((a, b) => {
-        const aVer = isVenueVerified(a) ? 1 : 0;
-        const bVer = isVenueVerified(b) ? 1 : 0;
-        if (bVer !== aVer) return bVer - aVer;
-        return (Number(b.profileCompletion) || 0) - (Number(a.profileCompletion) || 0);
-      });
-
-      setSimilarVenues(sorted.slice(0, 4));
+      setSimilarVenues(combined.slice(0, 4));
     } catch (err) {
       console.error('Error fetching similar venues:', err);
     } finally {
@@ -611,6 +663,7 @@ export default function VenueDetail() {
     const opts = {
       pricingModel: overrideOptions.pricingModel || quickBooking.pricingModel,
       perPaxPackage: overrideOptions.perPaxPackage || quickBooking.perPaxPackage,
+      selectedSpace: overrideOptions.selectedSpace !== undefined ? overrideOptions.selectedSpace : quickBooking.selectedSpace,
       guestCount: overrideOptions.guestCount || quickBooking.guestCount || 1,
       ...overrideOptions
     };
@@ -624,16 +677,22 @@ export default function VenueDetail() {
   const availablePricingModels = (() => {
     const models = [];
     const selected = venue?.pricing?.selectedPricingModels || [];
-    const hasOnlyRent = selected.some(m => m.toLowerCase().includes('only rent')) ||
+    const normM = (m) => String(m || '').toLowerCase().replace(/[\s_()\-]+/g, '');
+    const hasOnlyRent = selected.some(m => normM(m) === 'onlyrent') ||
       (venue?.pricing?.onlyRent && (venue.pricing.onlyRent.hourly?.rate > 0 || venue.pricing.onlyRent.halfDay?.rate > 0 || venue.pricing.onlyRent.fullDay?.rate > 0));
-    const hasRentAmenities = selected.some(m => m.toLowerCase().includes('amenities')) ||
+    const hasRentAmenities = selected.some(m => normM(m) === 'rentwithamenities' || normM(m).includes('amenities')) ||
       (venue?.pricing?.rentWithAmenities && (venue.pricing.rentWithAmenities.hourly?.rate > 0 || venue.pricing.rentWithAmenities.halfDay?.rate > 0 || venue.pricing.rentWithAmenities.fullDay?.rate > 0));
-    const hasPerPax = selected.some(m => m.toLowerCase().includes('pax')) ||
+    const hasPerPax = selected.some(m => normM(m) === 'perpax') ||
       Object.values(venue?.pricing?.perPax || {}).some(p => Number(p?.rate) > 0);
 
     const customModelName = venue?.pricing?.customPricing?.name || 'Custom Price Model';
-    const hasCustomPricing = selected.some(m => m.toLowerCase().includes('custom') || (venue?.pricing?.customPricing?.name && m.toLowerCase() === venue.pricing.customPricing.name.toLowerCase())) ||
-      (venue?.pricing?.customPricing && (venue.pricing.customPricing.hourly?.rate > 0 || venue.pricing.customPricing.halfDay?.rate > 0 || venue.pricing.customPricing.fullDay?.rate > 0));
+    const hasCustomPricing = selected.some(m => normM(m).includes('custom') || (venue?.pricing?.customPricing?.name && m.toLowerCase() === venue.pricing.customPricing.name.toLowerCase())) ||
+      (venue?.pricing?.customPricing && (
+        venue.pricing.customPricing.hourly?.rate > 0 ||
+        venue.pricing.customPricing.halfDay?.rate > 0 ||
+        venue.pricing.customPricing.fullDay?.rate > 0 ||
+        (Array.isArray(venue.pricing.customPricing.packages) && venue.pricing.customPricing.packages.some(sp => Number(sp?.hourlyRate) > 0 || Number(sp?.halfDayRate) > 0 || Number(sp?.fullDayRate) > 0))
+      ));
 
     if (hasOnlyRent) models.push('Only Rent');
     if (hasRentAmenities) models.push('Rent with Amenities');
@@ -673,9 +732,9 @@ export default function VenueDetail() {
 
   // Calculate estimate price
   const calculateEstimate = () => {
-    if (!venue?.pricing) return { basePrice: 0, amenitiesTotal: 0, subtotal: 0, total: 0, gst: 0, cgst: 0, sgst: 0, netSubtotal: 0, taxType: 'GST Extra', gstRate: 18, isTaxIncluded: false, isTaxNotApplicable: false };
+    if (!venue?.pricing) return { basePrice: 0, amenitiesTotal: 0, subtotal: 0, total: 0, gst: 0, cgst: 0, sgst: 0, netSubtotal: 0, taxType: 'GST Not Applicable', gstRate: 0, isTaxIncluded: false, isTaxNotApplicable: true };
     if (quickBooking.pricingModel !== 'Per Pax' && !quickBooking.duration) {
-      return { basePrice: 0, amenitiesTotal: 0, subtotal: 0, total: 0, gst: 0, cgst: 0, sgst: 0, netSubtotal: 0, taxType: 'GST Extra', gstRate: 18, isTaxIncluded: false, isTaxNotApplicable: false };
+      return { basePrice: 0, amenitiesTotal: 0, subtotal: 0, total: 0, gst: 0, cgst: 0, sgst: 0, netSubtotal: 0, taxType: 'GST Not Applicable', gstRate: 0, isTaxIncluded: false, isTaxNotApplicable: true };
     }
     const basePrice = getQuickBookingBasePrice();
     
@@ -715,10 +774,11 @@ export default function VenueDetail() {
     });
     
     const subtotal = basePrice + amenitiesTotal;
-    const taxType = venue.taxSettings?.taxType || 'GST Extra';
-    const gstRate = Number(venue.taxSettings?.gstRate) || 18;
-    const isTaxIncluded = taxType === 'GST Included';
-    const isTaxNotApplicable = taxType === 'GST Not Applicable';
+    const pricingMeta = getVenuePricingMeta(venue, platformSettings || {}, subtotal);
+    const taxType = pricingMeta.taxType;
+    const gstRate = pricingMeta.gstRate;
+    const isTaxIncluded = pricingMeta.isTaxIncluded;
+    const isTaxNotApplicable = pricingMeta.isTaxNotApplicable;
 
     let netSubtotal = subtotal;
     let gst = 0;
@@ -726,7 +786,7 @@ export default function VenueDetail() {
     let sgst = 0;
     let total = subtotal;
 
-    if (isTaxNotApplicable) {
+    if (isTaxNotApplicable || gstRate <= 0) {
       netSubtotal = subtotal;
       gst = 0;
       cgst = 0;
@@ -742,8 +802,8 @@ export default function VenueDetail() {
     } else {
       // GST Extra -> Add GST on top of subtotal!
       netSubtotal = subtotal;
-      cgst = Math.round((subtotal * ((gstRate / 2) / 100)) * 100) / 100;
-      sgst = Math.round((subtotal * ((gstRate / 2) / 100)) * 100) / 100;
+      cgst = Math.round(((subtotal * pricingMeta.venueCGSTRate) / 100) * 100) / 100;
+      sgst = Math.round(((subtotal * pricingMeta.venueSGSTRate) / 100) * 100) / 100;
       gst = Math.round((cgst + sgst) * 100) / 100;
       total = Math.round((subtotal + gst) * 100) / 100;
     }
@@ -941,18 +1001,8 @@ export default function VenueDetail() {
                   <h1 className="font-serif text-3xl sm:text-4xl font-bold text-gray-900 dark:text-slate-100">
                     {venue.businessName}
                   </h1>
-                {/* Info vs Verified Badge */}
-                {isVenueVerified(venue) ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-sm dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    Verified
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-300 shadow-sm dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800">
-                    <Info className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                    Info
-                  </span>
-                )}
+                {/* Info vs Verified & Trusted Badges */}
+                <VenueTrustBadges venue={venue} verified={isVenueVerified(venue)} showInfoFallback size="md" />
                 {venue.venueType?.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 items-center">
                     {(Array.isArray(venue.venueType) ? venue.venueType : [venue.venueType]).map((vt) => (
@@ -1437,7 +1487,7 @@ export default function VenueDetail() {
               const outsideAllowed = catering.outsideCateringAllowed ?? 
                 (venue.rulesAndPolicies?.outsideVendors === 'Allowed' || venue.rulesAndPolicies?.foodPolicy === 'Both Allowed');
 
-              const hasCatering = beverages.length > 0 || breakfast.length > 0 || buffets.length > 0 || catering.outsideCateringAllowed !== undefined;
+              const hasCatering = Boolean(catering.available) || beverages.length > 0 || breakfast.length > 0 || buffets.length > 0;
 
               if (!hasCatering) return null;
 
@@ -1843,6 +1893,7 @@ export default function VenueDetail() {
                 {venue.location?.pincode && <div><span className="font-semibold text-gray-800 dark:text-slate-200">Pincode:</span> {venue.location.pincode}</div>}
                 {venue.location?.village && <div><span className="font-semibold text-gray-800 dark:text-slate-200">Village:</span> {venue.location.village}</div>}
               </div>
+              <VenueDetailMap venue={venue} />
             </div>
 
             {/* Additional Facilities & Special Arrangements (Tab 5) */}
@@ -1905,8 +1956,11 @@ export default function VenueDetail() {
               const hasPerPax = selectedModels.some(m => m.toLowerCase().includes('pax')) ||
                 Object.values(venue.pricing.perPax || {}).some(p => Number(p?.rate) > 0);
               const customModelName = venue.pricing.customPricing?.name || 'Custom Price Model';
+              const customPackages = Array.isArray(venue.pricing.customPricing?.packages)
+                ? venue.pricing.customPricing.packages.filter((sp) => sp && (sp.name || Number(sp.hourlyRate) > 0 || Number(sp.halfDayRate) > 0 || Number(sp.fullDayRate) > 0))
+                : [];
               const hasCustomPricing = selectedModels.some(m => m.toLowerCase().includes('custom') || (venue.pricing.customPricing?.name && m.toLowerCase() === venue.pricing.customPricing.name.toLowerCase())) ||
-                (venue.pricing.customPricing && (venue.pricing.customPricing.hourly?.rate > 0 || venue.pricing.customPricing.halfDay?.rate > 0 || venue.pricing.customPricing.fullDay?.rate > 0));
+                (venue.pricing.customPricing && (venue.pricing.customPricing.hourly?.rate > 0 || venue.pricing.customPricing.halfDay?.rate > 0 || venue.pricing.customPricing.fullDay?.rate > 0 || customPackages.length > 0));
 
               return (
                 <div id="pricing-section" className="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 p-6 scroll-mt-24">
@@ -1919,10 +1973,8 @@ export default function VenueDetail() {
                         Select any package below to configure your booking directly.
                       </p>
                     </div>
-                    <span className="px-3 py-1 bg-primary-50 dark:bg-primary-950/40 text-primary-700 dark:text-primary-300 text-xs font-bold rounded-full border border-primary-200 dark:border-primary-800">
-                      {venue.taxSettings?.taxType === 'GST Not Applicable'
-                        ? 'GST Not Applicable'
-                        : `${venue.taxSettings?.taxType || 'GST Extra'} (${venue.taxSettings?.gstRate || 18}%)`}
+                    <span className="px-3 py-1 bg-primary-50 dark:bg-primary-950/40 text-primary-700 dark:text-primary-300 text-xs font-semibold rounded-full border border-primary-200 dark:border-primary-800">
+                      Taxes calculated at booking
                     </span>
                   </div>
 
@@ -2176,14 +2228,18 @@ export default function VenueDetail() {
                     </div>
                   )}
 
-                  {/* Custom Price Model Rates */}
+                  {/* Custom Price Model — Bookable Areas (Hotel-Style Selection) */}
                   {hasCustomPricing && (
                     <div className="mb-7">
                       <div className="flex items-center justify-between mb-3 pb-2 border-b border-gray-100 dark:border-slate-800">
                         <div className="flex items-center gap-2">
                           <span className="w-2.5 h-2.5 rounded-full bg-purple-500"></span>
                           <h3 className="font-bold text-sm text-gray-900 dark:text-slate-100">
-                            {venue.pricing.customPricing?.name ? `${venue.pricing.customPricing.name} Rates` : 'Custom Price Model Rates'}
+                            {customPackages.length > 0
+                              ? `Bookable Areas (${customPackages.length})`
+                              : venue.pricing.customPricing?.name
+                              ? `${venue.pricing.customPricing.name} Rates`
+                              : 'Custom Area Rates'}
                           </h3>
                           {quickBooking.pricingModel === customModelName && (
                             <span className="text-[10px] bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 font-bold px-2 py-0.5 rounded-full border border-purple-200 dark:border-purple-800">
@@ -2192,80 +2248,233 @@ export default function VenueDetail() {
                           )}
                         </div>
                         <span className="text-xs text-purple-600 dark:text-purple-400 font-medium hidden sm:inline">
-                          Custom package rates
+                          {customPackages.length > 0 ? 'Choose an area & rate slot' : 'Custom package rates'}
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        {/* Hourly */}
-                        {venue.pricing.customPricing?.hourly?.rate > 0 && (
-                          <div
-                            onClick={() => setQuickBooking(prev => ({ ...prev, pricingModel: customModelName, duration: '1' }))}
-                            className={`p-3.5 border-2 rounded-xl cursor-pointer transition-all ${
-                              quickBooking.pricingModel === customModelName && (quickBooking.duration === '1' || quickBooking.duration === '2')
-                                ? 'border-primary-500 bg-primary-50/70 dark:bg-primary-950/40 ring-2 ring-primary-500/20 shadow-sm'
-                                : 'border-gray-200 dark:border-slate-700 hover:border-primary-300 bg-white dark:bg-slate-800/40'
-                            }`}
-                          >
-                            <div className="flex justify-between items-start">
-                              <span className="text-xs font-bold text-gray-700 dark:text-slate-200">1 Hour Slot</span>
-                              {quickBooking.pricingModel === customModelName && (quickBooking.duration === '1' || quickBooking.duration === '2') && (
-                                <span className="text-[10px] font-bold text-primary-600 bg-primary-100 dark:bg-primary-900/60 px-2 py-0.5 rounded-full">✓ Selected</span>
-                              )}
+                      {customPackages.length === 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          {venue.pricing.customPricing?.hourly?.rate > 0 && (
+                            <div
+                              onClick={() => setQuickBooking(prev => ({ ...prev, pricingModel: customModelName, selectedSpace: null, duration: '1' }))}
+                              className={`p-3.5 border-2 rounded-xl cursor-pointer transition-all ${
+                                quickBooking.pricingModel === customModelName && !quickBooking.selectedSpace && (quickBooking.duration === '1' || quickBooking.duration === '2')
+                                  ? 'border-primary-500 bg-primary-50/70 dark:bg-primary-950/40 ring-2 ring-primary-500/20 shadow-sm'
+                                  : 'border-gray-200 dark:border-slate-700 hover:border-primary-300 bg-white dark:bg-slate-800/40'
+                              }`}
+                            >
+                              <div className="flex justify-between items-start">
+                                <span className="text-xs font-bold text-gray-700 dark:text-slate-200">1 Hour Slot</span>
+                                {quickBooking.pricingModel === customModelName && !quickBooking.selectedSpace && (quickBooking.duration === '1' || quickBooking.duration === '2') && (
+                                  <span className="text-[10px] font-bold text-primary-600 bg-primary-100 dark:bg-primary-900/60 px-2 py-0.5 rounded-full">✓ Selected</span>
+                                )}
+                              </div>
+                              <p className="text-lg font-bold text-primary-600 mt-2">
+                                ₹{Number(venue.pricing.customPricing.hourly.rate).toLocaleString('en-IN')}
+                              </p>
+                              <p className="text-[10px] text-gray-400 mt-0.5">Flexible hourly booking</p>
                             </div>
-                            <p className="text-lg font-bold text-primary-600 mt-2">
-                              ₹{Number(venue.pricing.customPricing.hourly.rate).toLocaleString('en-IN')}
-                            </p>
-                            <p className="text-[10px] text-gray-400 mt-0.5">Flexible hourly booking</p>
-                          </div>
-                        )}
+                          )}
 
-                        {/* Half Day */}
-                        {venue.pricing.customPricing?.halfDay?.rate > 0 && (
-                          <div
-                            onClick={() => setQuickBooking(prev => ({ ...prev, pricingModel: customModelName, duration: '4' }))}
-                            className={`p-3.5 border-2 rounded-xl cursor-pointer transition-all ${
-                              quickBooking.pricingModel === customModelName && (quickBooking.duration === '4' || quickBooking.duration === '6')
-                                ? 'border-primary-500 bg-primary-50/70 dark:bg-primary-950/40 ring-2 ring-primary-500/20 shadow-sm'
-                                : 'border-gray-200 dark:border-slate-700 hover:border-primary-300 bg-white dark:bg-slate-800/40'
-                            }`}
-                          >
-                            <div className="flex justify-between items-start">
-                              <span className="text-xs font-bold text-gray-700 dark:text-slate-200">Half Day</span>
-                              {quickBooking.pricingModel === customModelName && (quickBooking.duration === '4' || quickBooking.duration === '6') && (
-                                <span className="text-[10px] font-bold text-primary-600 bg-primary-100 dark:bg-primary-900/60 px-2 py-0.5 rounded-full">✓ Selected</span>
-                              )}
+                          {venue.pricing.customPricing?.halfDay?.rate > 0 && (
+                            <div
+                              onClick={() => setQuickBooking(prev => ({ ...prev, pricingModel: customModelName, selectedSpace: null, duration: '4' }))}
+                              className={`p-3.5 border-2 rounded-xl cursor-pointer transition-all ${
+                                quickBooking.pricingModel === customModelName && !quickBooking.selectedSpace && (quickBooking.duration === '4' || quickBooking.duration === '6')
+                                  ? 'border-primary-500 bg-primary-50/70 dark:bg-primary-950/40 ring-2 ring-primary-500/20 shadow-sm'
+                                  : 'border-gray-200 dark:border-slate-700 hover:border-primary-300 bg-white dark:bg-slate-800/40'
+                              }`}
+                            >
+                              <div className="flex justify-between items-start">
+                                <span className="text-xs font-bold text-gray-700 dark:text-slate-200">Half Day</span>
+                                {quickBooking.pricingModel === customModelName && !quickBooking.selectedSpace && (quickBooking.duration === '4' || quickBooking.duration === '6') && (
+                                  <span className="text-[10px] font-bold text-primary-600 bg-primary-100 dark:bg-primary-900/60 px-2 py-0.5 rounded-full">✓ Selected</span>
+                                )}
+                              </div>
+                              <p className="text-lg font-bold text-primary-600 mt-2">
+                                ₹{Number(venue.pricing.customPricing.halfDay.rate).toLocaleString('en-IN')}
+                              </p>
+                              <p className="text-[10px] text-gray-400 mt-0.5">4-6 continuous hours</p>
                             </div>
-                            <p className="text-lg font-bold text-primary-600 mt-2">
-                              ₹{Number(venue.pricing.customPricing.halfDay.rate).toLocaleString('en-IN')}
-                            </p>
-                            <p className="text-[10px] text-gray-400 mt-0.5">4-6 continuous hours</p>
-                          </div>
-                        )}
+                          )}
 
-                        {/* Full Day */}
-                        {venue.pricing.customPricing?.fullDay?.rate > 0 && (
-                          <div
-                            onClick={() => setQuickBooking(prev => ({ ...prev, pricingModel: customModelName, duration: '8' }))}
-                            className={`p-3.5 border-2 rounded-xl cursor-pointer transition-all ${
-                              quickBooking.pricingModel === customModelName && (quickBooking.duration === '8' || quickBooking.duration === '12')
-                                ? 'border-primary-500 bg-primary-50/70 dark:bg-primary-950/40 ring-2 ring-primary-500/20 shadow-sm'
-                                : 'border-gray-200 dark:border-slate-700 hover:border-primary-300 bg-white dark:bg-slate-800/40'
-                            }`}
-                          >
-                            <div className="flex justify-between items-start">
-                              <span className="text-xs font-bold text-gray-700 dark:text-slate-200">Full Day</span>
-                              {quickBooking.pricingModel === customModelName && (quickBooking.duration === '8' || quickBooking.duration === '12') && (
-                                <span className="text-[10px] font-bold text-primary-600 bg-primary-100 dark:bg-primary-900/60 px-2 py-0.5 rounded-full">✓ Selected</span>
-                              )}
+                          {venue.pricing.customPricing?.fullDay?.rate > 0 && (
+                            <div
+                              onClick={() => setQuickBooking(prev => ({ ...prev, pricingModel: customModelName, selectedSpace: null, duration: '8' }))}
+                              className={`p-3.5 border-2 rounded-xl cursor-pointer transition-all ${
+                                quickBooking.pricingModel === customModelName && !quickBooking.selectedSpace && (quickBooking.duration === '8' || quickBooking.duration === '12')
+                                  ? 'border-primary-500 bg-primary-50/70 dark:bg-primary-950/40 ring-2 ring-primary-500/20 shadow-sm'
+                                  : 'border-gray-200 dark:border-slate-700 hover:border-primary-300 bg-white dark:bg-slate-800/40'
+                              }`}
+                            >
+                              <div className="flex justify-between items-start">
+                                <span className="text-xs font-bold text-gray-700 dark:text-slate-200">Full Day</span>
+                                {quickBooking.pricingModel === customModelName && !quickBooking.selectedSpace && (quickBooking.duration === '8' || quickBooking.duration === '12') && (
+                                  <span className="text-[10px] font-bold text-primary-600 bg-primary-100 dark:bg-primary-900/60 px-2 py-0.5 rounded-full">✓ Selected</span>
+                                )}
+                              </div>
+                              <p className="text-lg font-bold text-primary-600 mt-2">
+                                ₹{Number(venue.pricing.customPricing.fullDay.rate).toLocaleString('en-IN')}
+                              </p>
+                              <p className="text-[10px] text-gray-400 mt-0.5">8-12 full hours</p>
                             </div>
-                            <p className="text-lg font-bold text-primary-600 mt-2">
-                              ₹{Number(venue.pricing.customPricing.fullDay.rate).toLocaleString('en-IN')}
-                            </p>
-                            <p className="text-[10px] text-gray-400 mt-0.5">8-12 full hours</p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Hotel-style Individual Area Cards */}
+                      {customPackages.length > 0 && (
+                        <div className="space-y-3" data-lightbox-group="venue-area-photos">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            {customPackages.map((sp, spIdx) => {
+                              const isSpaceActive =
+                                quickBooking.pricingModel === customModelName &&
+                                quickBooking.selectedSpace &&
+                                ((sp._id && quickBooking.selectedSpace._id === sp._id) ||
+                                  (sp.name && quickBooking.selectedSpace.name === sp.name));
+                              const defaultTier =
+                                Number(sp.hourlyRate) > 0 ? '1' : Number(sp.halfDayRate) > 0 ? '4' : '8';
+                              const pickSpaceTier = (dur = defaultTier) => {
+                                setQuickBooking((prev) => ({
+                                  ...prev,
+                                  pricingModel: customModelName,
+                                  selectedSpace: { ...sp, spaceId: sp._id || String(spIdx) },
+                                  duration: dur
+                                }));
+                              };
+                              return (
+                                <div
+                                  key={sp._id || spIdx}
+                                  className={`rounded-2xl border-2 overflow-hidden bg-white dark:bg-slate-900 transition-all flex flex-col justify-between ${
+                                    isSpaceActive
+                                      ? 'border-purple-600 ring-2 ring-purple-500/20 shadow-md'
+                                      : 'border-slate-200 dark:border-slate-700 hover:border-purple-300 shadow-2xs'
+                                  }`}
+                                >
+                                  <div>
+                                    {sp.photo ? (
+                                      <a
+                                        href={sp.photo}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title={sp.name || `Area #${spIdx + 1}`}
+                                        className="block relative h-40 bg-slate-100 dark:bg-slate-800 group overflow-hidden"
+                                      >
+                                        <img
+                                          src={sp.photo}
+                                          alt={sp.name || `Area #${spIdx + 1}`}
+                                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                        />
+                                        <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/55 to-transparent" />
+                                        {sp.capacity && (
+                                          <span className="absolute bottom-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-black/70 text-white text-[10px] font-bold backdrop-blur-xs">
+                                            👥 {sp.capacity}
+                                          </span>
+                                        )}
+                                        {isSpaceActive && (
+                                          <span className="absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-full bg-purple-600 text-white text-[10px] font-bold shadow">
+                                            ✓ Selected Area
+                                          </span>
+                                        )}
+                                      </a>
+                                    ) : (
+                                      <div className="h-20 bg-gradient-to-r from-purple-50 via-indigo-50 to-slate-50 dark:from-slate-800 dark:to-slate-900 px-4 flex items-center justify-between border-b border-purple-100 dark:border-slate-800">
+                                        <span className="text-[11px] font-bold text-purple-700 dark:text-purple-300 uppercase tracking-wider">
+                                          Area #{spIdx + 1}
+                                        </span>
+                                        <div className="flex items-center gap-2">
+                                          {sp.capacity && (
+                                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                              👥 {sp.capacity}
+                                            </span>
+                                          )}
+                                          {isSpaceActive && (
+                                            <span className="text-[10px] font-bold text-white bg-purple-600 px-2.5 py-0.5 rounded-full">
+                                              ✓ Selected
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    <div className="p-4 space-y-2.5">
+                                      <div>
+                                        <h5 className="font-bold text-base text-gray-900 dark:text-white leading-snug">
+                                          {sp.name || `Area #${spIdx + 1}`}
+                                        </h5>
+                                        {sp.description && (
+                                          <p className="text-xs text-gray-500 dark:text-slate-400 mt-1 leading-relaxed line-clamp-2">
+                                            {sp.description}
+                                          </p>
+                                        )}
+                                      </div>
+
+                                      <div className="grid grid-cols-3 gap-2 pt-1">
+                                        {Number(sp.hourlyRate) > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => pickSpaceTier('1')}
+                                            className={`p-2 rounded-xl border text-left transition-all ${
+                                              isSpaceActive && (quickBooking.duration === '1' || quickBooking.duration === '2')
+                                                ? 'border-purple-600 bg-purple-50 text-purple-900 ring-1 ring-purple-500/30'
+                                                : 'border-slate-200 dark:border-slate-700 hover:border-purple-300'
+                                            }`}
+                                          >
+                                            <span className="block text-[10px] text-gray-500">Per Hour</span>
+                                            <span className="text-xs font-extrabold text-primary-600">₹{Number(sp.hourlyRate).toLocaleString('en-IN')}</span>
+                                          </button>
+                                        )}
+                                        {Number(sp.halfDayRate) > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => pickSpaceTier('4')}
+                                            className={`p-2 rounded-xl border text-left transition-all ${
+                                              isSpaceActive && (quickBooking.duration === '4' || quickBooking.duration === '6')
+                                                ? 'border-purple-600 bg-purple-50 text-purple-900 ring-1 ring-purple-500/30'
+                                                : 'border-slate-200 dark:border-slate-700 hover:border-purple-300'
+                                            }`}
+                                          >
+                                            <span className="block text-[10px] text-gray-500">Half Day</span>
+                                            <span className="text-xs font-extrabold text-primary-600">₹{Number(sp.halfDayRate).toLocaleString('en-IN')}</span>
+                                          </button>
+                                        )}
+                                        {Number(sp.fullDayRate) > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => pickSpaceTier('8')}
+                                            className={`p-2 rounded-xl border text-left transition-all ${
+                                              isSpaceActive && (quickBooking.duration === '8' || quickBooking.duration === '12')
+                                                ? 'border-purple-600 bg-purple-50 text-purple-900 ring-1 ring-purple-500/30'
+                                                : 'border-slate-200 dark:border-slate-700 hover:border-purple-300'
+                                            }`}
+                                          >
+                                            <span className="block text-[10px] text-gray-500">Full Day</span>
+                                            <span className="text-xs font-extrabold text-primary-600">₹{Number(sp.fullDayRate).toLocaleString('en-IN')}</span>
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="px-4 pb-4">
+                                    <button
+                                      type="button"
+                                      onClick={() => pickSpaceTier(defaultTier)}
+                                      className={`w-full py-2 rounded-xl text-xs font-bold transition-all ${
+                                        isSpaceActive
+                                          ? 'bg-purple-600 text-white shadow-sm'
+                                          : 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 border border-purple-200 dark:border-purple-800'
+                                      }`}
+                                    >
+                                      {isSpaceActive ? '✓ Selected Area' : 'Select This Area'}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -2465,7 +2674,12 @@ export default function VenueDetail() {
                           </>
                         );
                       }
-                    } else if (quickBooking.pricingModel === 'Rent with Amenities' || quickBooking.pricingModel === 'Only Rent' || quickBooking.pricingModel === customModelName || quickBooking.pricingModel === 'Custom Price Model') {
+                    } else if (
+                      quickBooking.pricingModel === 'Rent with Amenities' ||
+                      quickBooking.pricingModel === 'Only Rent' ||
+                      quickBooking.pricingModel === (venue.pricing?.customPricing?.name || 'Custom Price Model') ||
+                      quickBooking.pricingModel === 'Custom Price Model'
+                    ) {
                       const rate = getQuickBookingBasePrice(quickBooking.duration);
                       if (rate > 0) {
                         const durLabel = quickBooking.duration === '1' ? '1 Hour' : quickBooking.duration === '4' ? 'Half Day' : quickBooking.duration === '8' ? 'Full Day' : `${quickBooking.duration}h`;
@@ -2487,6 +2701,20 @@ export default function VenueDetail() {
                                 {quickBooking.duration === '1' ? '/ hour' : quickBooking.duration === '4' ? '/ half day' : '/ full day'}
                               </span>
                             </p>
+                            {quickBooking.selectedSpace?.name && (
+                              <div className="mt-2 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-xs">
+                                <span className="font-bold text-purple-800 dark:text-purple-200 truncate">
+                                  Area: {quickBooking.selectedSpace.name}
+                                  {quickBooking.selectedSpace.capacity ? ` (${quickBooking.selectedSpace.capacity})` : ''}
+                                </span>
+                                <a
+                                  href="#pricing-section"
+                                  className="text-[11px] font-bold text-purple-700 hover:underline flex-shrink-0"
+                                >
+                                  Change
+                                </a>
+                              </div>
+                            )}
                           </>
                         );
                       }
@@ -2523,12 +2751,28 @@ export default function VenueDetail() {
                             type="button"
                             onClick={() => {
                               setQuickBooking(prev => {
-                                const next = { ...prev, pricingModel: m };
+                                const customName = venue.pricing?.customPricing?.name || 'Custom Price Model';
+                                const pkgs = Array.isArray(venue.pricing?.customPricing?.packages)
+                                  ? venue.pricing.customPricing.packages.filter((sp) => sp && (sp.name || Number(sp.hourlyRate) > 0 || Number(sp.halfDayRate) > 0 || Number(sp.fullDayRate) > 0))
+                                  : [];
+                                const nextSpace = (m === customName || m === 'Custom Price Model')
+                                  ? (prev.selectedSpace || (pkgs.length > 0 ? { ...pkgs[0], spaceId: pkgs[0]._id || '0' } : null))
+                                  : null;
+                                const next = { ...prev, pricingModel: m, selectedSpace: nextSpace };
                                 if (m === 'Per Pax') {
                                   const firstPkg = availablePerPaxPackages[0]?.key || 'withoutFood';
                                   next.perPaxPackage = prev.perPaxPackage || firstPkg;
                                   const cfg = resolvePerPaxPackageConfig(next.perPaxPackage);
                                   next.guestCount = Math.max(Number(prev.guestCount || 1), cfg.minPax);
+                                } else {
+                                  const opts = { pricingModel: m, selectedSpace: nextSpace };
+                                  if (getVenueDurationBasePrice(venue, next.duration, prev.date, opts) <= 0) {
+                                    next.duration =
+                                      getVenueDurationBasePrice(venue, '1', prev.date, opts) > 0 ? '1'
+                                      : getVenueDurationBasePrice(venue, '4', prev.date, opts) > 0 ? '4'
+                                      : getVenueDurationBasePrice(venue, '8', prev.date, opts) > 0 ? '8'
+                                      : next.duration;
+                                  }
                                 }
                                 return next;
                               });
@@ -2878,59 +3122,14 @@ export default function VenueDetail() {
                         </div>
                       )}
 
-                      {/* GST Extra Calculation */}
-                      {!estimate.isTaxIncluded && !estimate.isTaxNotApplicable && (
-                        <>
-                          <div className="flex justify-between items-center text-xs pt-1 border-t border-primary-200/60 dark:border-slate-700">
-                            <span className="text-gray-600 dark:text-slate-400">Subtotal:</span>
-                            <span className="font-semibold text-gray-900 dark:text-slate-100">₹{estimate.subtotal.toLocaleString('en-IN')}</span>
-                          </div>
-                          <div className="flex justify-between items-center text-xs text-blue-700 dark:text-blue-300 font-medium">
-                            <span className="flex items-center gap-1">
-                              <span>GST Extra ({estimate.gstRate}%):</span>
-                            </span>
-                            <span>+₹{estimate.gst.toLocaleString('en-IN')}</span>
-                          </div>
-                          <div className="flex justify-between text-[10px] text-gray-500 pl-2">
-                            <span>CGST ({estimate.gstRate / 2}%): ₹{estimate.cgst.toLocaleString('en-IN')}</span>
-                            <span>SGST ({estimate.gstRate / 2}%): ₹{estimate.sgst.toLocaleString('en-IN')}</span>
-                          </div>
-                        </>
-                      )}
-
-                      {/* GST Included Breakup */}
-                      {estimate.isTaxIncluded && (
-                        <div className="pt-1.5 border-t border-primary-200/60 dark:border-slate-700 bg-white/70 dark:bg-slate-900/50 p-2.5 rounded-lg border border-primary-100 dark:border-slate-800 text-[11px] space-y-1">
-                          <div className="flex justify-between text-gray-600 dark:text-slate-400">
-                            <span>Net Base (Excl. Tax):</span>
-                            <span className="font-medium text-slate-800 dark:text-slate-200">₹{estimate.netSubtotal.toLocaleString('en-IN')}</span>
-                          </div>
-                          <div className="flex justify-between text-emerald-700 dark:text-emerald-400 font-medium">
-                            <span>GST Included ({estimate.gstRate}%):</span>
-                            <span>₹{estimate.gst.toLocaleString('en-IN')}</span>
-                          </div>
-                          <div className="flex justify-between text-[10px] text-gray-400 dark:text-slate-500 pl-2">
-                            <span>CGST ({estimate.gstRate / 2}%): ₹{estimate.cgst.toLocaleString('en-IN')}</span>
-                            <span>SGST ({estimate.gstRate / 2}%): ₹{estimate.sgst.toLocaleString('en-IN')}</span>
-                          </div>
-                          <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold italic pt-0.5">
-                            ✓ Tax is already included in displayed price
-                          </p>
-                        </div>
-                      )}
-
                       <div className="flex justify-between items-center pt-2 border-t-2 border-primary-300 dark:border-slate-700">
                         <div>
-                          <span className="text-xs font-bold text-gray-900 dark:text-slate-100 block">Estimated Total:</span>
+                          <span className="text-xs font-bold text-gray-900 dark:text-slate-100 block">Estimated Base Total:</span>
                           <span className="text-[10px] text-gray-500 dark:text-slate-400">
-                            {estimate.isTaxIncluded
-                              ? `Includes ₹${estimate.gst.toLocaleString('en-IN')} GST`
-                              : estimate.isTaxNotApplicable
-                              ? 'GST Not Applicable'
-                              : `Includes +₹${estimate.gst.toLocaleString('en-IN')} GST Extra`}
+                            Applicable taxes &amp; fees shown at booking
                           </span>
                         </div>
-                        <span className="text-xl font-bold text-primary-600">₹{estimate.total.toLocaleString('en-IN')}</span>
+                        <span className="text-xl font-bold text-primary-600">₹{estimate.subtotal.toLocaleString('en-IN')}</span>
                       </div>
                     </div>
                   )}
@@ -3102,7 +3301,19 @@ export default function VenueDetail() {
         </div>
       
         {/* Similar Venues Nearby / You May Also Like Section */}
-        {similarVenues.length > 0 && (
+        {similarVenues.length > 0 && (() => {
+          const curCityLower = (venue.location?.city || '').split(',')[0].trim().toLowerCase();
+          const hasAnySameCity = curCityLower && similarVenues.some((sv) => (sv.location?.city || '').toLowerCase().includes(curCityLower));
+          const allSameCity = curCityLower && similarVenues.every((sv) => (sv.location?.city || '').toLowerCase().includes(curCityLower));
+          const sectionTitle = allSameCity
+            ? `Similar Venues in ${venue.location?.city || 'the Area'}`
+            : hasAnySameCity
+            ? `Similar Venues in ${venue.location?.city} & Nearby`
+            : 'Popular Venues You May Like';
+          const sectionSubtitle = allSameCity
+            ? `Discover other popular and verified venues in ${venue.location?.city || 'the city'} for your event.`
+            : 'Discover other popular and verified venues across top locations for your event.';
+          return (
           <div className="mt-14 pt-10 border-t-2 border-gray-200/80 dark:border-slate-800">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-7 gap-3">
               <div>
@@ -3111,17 +3322,17 @@ export default function VenueDetail() {
                   <span>You May Also Like</span>
                 </div>
                 <h2 className="font-serif text-2xl sm:text-3xl font-bold text-dark-800 dark:text-slate-100">
-                  Similar Venues in {venue.location?.city || 'the Area'}
+                  {sectionTitle}
                 </h2>
                 <p className="text-xs sm:text-sm text-gray-500 dark:text-slate-400 mt-1">
-                  Discover other popular and verified venues in {venue.location?.city || 'the city'} for your event.
+                  {sectionSubtitle}
                 </p>
               </div>
               <Link
-                href={`/venues?city=${encodeURIComponent(venue.location?.city || '')}`}
+                href={hasAnySameCity ? `/venues?city=${encodeURIComponent(venue.location?.city || '')}` : '/venues'}
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary-50 dark:bg-primary-950/40 hover:bg-primary-100 text-xs font-bold text-primary-700 dark:text-primary-300 rounded-lg border border-primary-200 dark:border-primary-800 transition-colors flex-shrink-0"
               >
-                <span>View all in {venue.location?.city || 'City'}</span>
+                <span>{hasAnySameCity ? `View all in ${venue.location?.city || 'City'}` : 'Explore All Venues'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
@@ -3203,14 +3414,10 @@ export default function VenueDetail() {
                           </button>
                         </div>
 
-                        {/* Verified Pill Overlay */}
-                        {isVer && (
-                          <div className="absolute bottom-2.5 right-2.5 z-10">
-                            <span className="bg-emerald-600 text-white px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm text-[10px] font-bold">
-                              <CheckCircle2 className="w-3 h-3" /> Verified
-                            </span>
-                          </div>
-                        )}
+                        {/* Verified & Trusted Pill Overlay */}
+                        <div className="absolute bottom-2.5 right-2.5 z-10">
+                          <VenueTrustBadges venue={simVenue} verified={isVer} showInfoFallback={false} size="sm" />
+                        </div>
                       </div>
 
                       {/* Content */}
@@ -3264,7 +3471,8 @@ export default function VenueDetail() {
               })}
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Login Modal */}
@@ -3348,5 +3556,13 @@ export default function VenueDetail() {
         />
       )}
     </div>
+  );
+}
+
+export default function VenueDetail() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-gray-50 dark:bg-slate-950" />}>
+      <VenueDetailContent />
+    </Suspense>
   );
 }

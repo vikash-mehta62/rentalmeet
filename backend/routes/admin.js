@@ -1,4 +1,18 @@
 const express = require('express');
+const { buildVenueTypeFilterCondition, buildVenueTypeQueryRegex } = require('../utils/venueTypeHelper');
+const { buildServiceCategoryFilter, getServiceCategoryAliases } = require('../utils/venueSyncHelper');
+const { startOfDayIST, endOfDayIST } = require('../utils/istDate');
+const memoryCache = require('../utils/cache');
+const {
+  sendServiceModerationEmail,
+  sendWithdrawalStatusEmail,
+  sendSubscriptionActivationEmail
+} = require('../utils/emailService');
+
+const invalidateServiceCache = () => {
+  memoryCache.del('services:categories');
+  memoryCache.delByPrefix('public:vendor-services:');
+};
 const {
   getPendingVenues,
   approveVenue,
@@ -89,16 +103,16 @@ router.route('/employees/:id')
 
 router.put('/employees/:id/status', protect, authorize('admin'), checkPermission('employees'), toggleEmployeeStatus);
 
-// SubAdmin Management routes (only main admin can manage subadmins)
+// SubAdmin Management routes (main admin or explicit subadmins permission)
 router.route('/subadmins')
-  .get(protect, authorize('admin'), getAllSubAdmins)
-  .post(protect, authorize('admin'), createSubAdmin);
+  .get(protect, authorize('admin'), checkPermission('subadmins'), getAllSubAdmins)
+  .post(protect, authorize('admin'), checkPermission('subadmins'), createSubAdmin);
 
 router.route('/subadmins/:id')
-  .put(protect, authorize('admin'), updateSubAdmin)
-  .delete(protect, authorize('admin'), deleteSubAdmin);
+  .put(protect, authorize('admin'), checkPermission('subadmins'), updateSubAdmin)
+  .delete(protect, authorize('admin'), checkPermission('subadmins'), deleteSubAdmin);
 
-router.put('/subadmins/:id/status', protect, authorize('admin'), toggleSubAdminStatus);
+router.put('/subadmins/:id/status', protect, authorize('admin'), checkPermission('subadmins'), toggleSubAdminStatus);
 
 // Venue routes
 // Admin: Get ALL venues (all statuses) — protected, with pagination + search + filter
@@ -107,27 +121,70 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
     const Venue = require('../models/Venue');
     const Booking = require('../models/Booking');
     const VenueReview = require('../models/VenueReview');
-    const { status, search, venueType, owner, ambassador, source, listingSource, verified, page = 1, limit = 12, export: isExport, startDate, endDate } = req.query;
+    const Subscription = require('../models/Subscription');
+    const { status, search, venueType, owner, ambassador, source, listingSource, verified, state, city, hasMapPin, hasRemark, page = 1, limit = 12, export: isExport, startDate, endDate } = req.query;
+    const now = new Date();
+    const activeSubs = await Subscription.find({
+      status: 'active',
+      plan: { $in: ['pro', 'business', 'custom'] },
+      $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
+    }).select('owner plan').sort({ createdAt: -1 }).lean();
+
+    const ownerSubMap = new Map();
+    activeSubs.forEach((sub) => {
+      const k = sub.owner ? String(sub.owner) : null;
+      if (k && !ownerSubMap.has(k)) ownerSubMap.set(k, sub.plan);
+    });
+    const paidOwnerIds = [...ownerSubMap.keys()];
+
     const query = {};
     if (status && status !== 'all') query.status = status;
+    if (hasRemark === 'true') {
+      query.ambassadorRemark = { $exists: true, $nin: ['', null] };
+    }
     if (verified === 'verified' || verified === 'true') query.isVerified = true;
     else if (verified === 'info' || verified === 'false') query.isVerified = { $ne: true };
-    if (venueType && venueType !== 'all') query.venueType = venueType;
-    if (owner) query.owner = owner;
+    else if (verified === 'trusted' || verified === 'subscription') {
+      query.owner = owner
+        ? (ownerSubMap.has(String(owner)) ? owner : { $in: [] })
+        : { $in: paidOwnerIds };
+    } else if (verified === 'free') {
+      if (owner) {
+        query.owner = ownerSubMap.has(String(owner)) ? { $in: [] } : owner;
+      } else {
+        query.owner = { $nin: paidOwnerIds };
+      }
+    }
+    if (venueType && venueType !== 'all') {
+      const vtCond = await buildVenueTypeFilterCondition(venueType);
+      if (vtCond) query.$and = [...(query.$and || []), vtCond];
+    }
+    if (state && state !== 'all') query['location.state'] = { $regex: String(state).trim(), $options: 'i' };
+    if (city && city !== 'all') query['location.city'] = { $regex: String(city).trim(), $options: 'i' };
+    if (hasMapPin === 'true') {
+      query.$and = [
+        ...(query.$and || []),
+        {
+          $or: [
+            { 'location.geoLocation.coordinates.0': { $exists: true } },
+            { 'location.googleMapLink': { $regex: '-?\\d+\\.\\d+', $options: 'i' } }
+          ]
+        }
+      ];
+    } else if (hasMapPin === 'false') {
+      query['location.geoLocation.coordinates.0'] = { $exists: false };
+    }
+    if (owner && !['trusted', 'subscription', 'free'].includes(verified)) query.owner = owner;
     if (ambassador) query.ambassador = ambassador;
 
-    // Date Filter (createdAt)
+    // Date Filter (createdAt in IST / Asia/Kolkata)
     if (startDate || endDate) {
       query.createdAt = {};
       if (startDate) {
-        const start = new Date(startDate);
-        start.setHours(0, 0, 0, 0);
-        query.createdAt.$gte = start;
+        query.createdAt.$gte = startOfDayIST(startDate);
       }
       if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        query.createdAt.$lte = end;
+        query.createdAt.$lte = endOfDayIST(endDate);
       }
     }
 
@@ -202,12 +259,19 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
       });
       
       // Attach stats to venues
+      const { safeDecryptBankDetails } = require('../utils/encryption');
       const venuesWithStats = venues.map(venue => {
         const venueObj = venue.toObject();
+        if (venueObj.bankDetails) venueObj.bankDetails = safeDecryptBankDetails(venueObj.bankDetails);
         const venueId = venue._id.toString();
+        const ownerKey = venueObj.owner?._id ? String(venueObj.owner._id) : (venueObj.owner ? String(venueObj.owner) : null);
+        const ownerPlan = ownerKey ? (ownerSubMap.get(ownerKey) || 'starter') : 'starter';
         venueObj.totalBookings = bookingMap[venueId]?.totalBookings || 0;
         venueObj.totalEarnings = bookingMap[venueId]?.totalEarnings || 0;
         venueObj.rating = ratingMap[venueId] || 0;
+        venueObj.ownerPlan = ownerPlan;
+        venueObj.hasActiveSubscription = ownerPlan !== 'starter';
+        venueObj.isTrusted = venueObj.hasActiveSubscription;
         return venueObj;
       });
       
@@ -279,23 +343,31 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
     });
     
     // Attach stats to venues
+    const { safeDecryptBankDetails } = require('../utils/encryption');
     const venuesWithStats = venues.map(venue => {
       const venueObj = venue.toObject();
+      if (venueObj.bankDetails) venueObj.bankDetails = safeDecryptBankDetails(venueObj.bankDetails);
       const venueId = venue._id.toString();
+      const ownerKey = venueObj.owner?._id ? String(venueObj.owner._id) : (venueObj.owner ? String(venueObj.owner) : null);
+      const ownerPlan = ownerKey ? (ownerSubMap.get(ownerKey) || 'starter') : 'starter';
       venueObj.totalBookings = bookingMap[venueId]?.totalBookings || 0;
       venueObj.totalEarnings = bookingMap[venueId]?.totalEarnings || 0;
       venueObj.rating = ratingMap[venueId] || 0;
+      venueObj.ownerPlan = ownerPlan;
+      venueObj.hasActiveSubscription = ownerPlan !== 'starter';
+      venueObj.isTrusted = venueObj.hasActiveSubscription;
       return venueObj;
     });
     
     // Stats always on full dataset (no filters for stats)
-    const [totalAll, approved, pending, rejected, resubmitted, suspended] = await Promise.all([
+    const [totalAll, approved, pending, rejected, resubmitted, suspended, withRemarks] = await Promise.all([
       Venue.countDocuments({}),
       Venue.countDocuments({ status: 'approved' }),
       Venue.countDocuments({ status: 'pending' }),
       Venue.countDocuments({ status: 'rejected' }),
       Venue.countDocuments({ status: 'resubmitted' }),
       Venue.countDocuments({ status: 'suspended' }),
+      Venue.countDocuments({ ambassadorRemark: { $exists: true, $nin: ['', null] } }),
     ]);
     res.json({
       success: true,
@@ -304,7 +376,7 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
       totalPages: Math.ceil(total / parseInt(limit)),
       currentPage: parseInt(page),
       venues: venuesWithStats,
-      stats: { total: totalAll, approved, pending, rejected, resubmitted, suspended }
+      stats: { total: totalAll, approved, pending, rejected, resubmitted, suspended, withRemarks }
     });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
@@ -336,26 +408,79 @@ router.get('/payments', protect, authorize('admin'), checkPermission('payments')
 router.get('/payments/:id', protect, authorize('admin'), checkPermission('payments'), getPayment);
 
 
-// Expense routes
+// Expense routes (supports Head -> Sub-Head -> Saved Vendor Ledger)
 router.get('/expenses', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
   try {
     const Expense = require('../models/Expense');
-    const { dateFilter, fyYear, from, to } = req.query;
+    require('../models/ExpenseVendor');
+    const { dateFilter, fyYear, from, to, head, vendorId, paymentMode, search } = req.query;
 
-    let dateMatch = {};
+    let query = {};
     if (dateFilter === 'fy' && fyYear) {
-      const y = parseInt(fyYear);
-      dateMatch = { expenseDate: { $gte: new Date(`${y}-04-01T00:00:00`), $lte: new Date(`${y + 1}-03-31T23:59:59`) } };
+      const y = parseInt(fyYear, 10);
+      query.expenseDate = { $gte: new Date(`${y}-04-01T00:00:00`), $lte: new Date(`${y + 1}-03-31T23:59:59`) };
     } else if (dateFilter === 'custom' && from && to) {
-      dateMatch = { expenseDate: { $gte: new Date(from + 'T00:00:00'), $lte: new Date(to + 'T23:59:59') } };
+      query.expenseDate = { $gte: new Date(from + 'T00:00:00'), $lte: new Date(to + 'T23:59:59') };
+    }
+    if (head && head !== 'all') query.head = head;
+    if (vendorId && vendorId !== 'all') query.vendor = vendorId;
+    if (paymentMode && paymentMode !== 'all') query.paymentMode = paymentMode;
+    if (search && search.trim()) {
+      const rx = { $regex: search.trim(), $options: 'i' };
+      query.$or = [
+        { head: rx },
+        { subHead: rx },
+        { vendorName: rx },
+        { invoiceNo: rx },
+        { referenceNo: rx },
+        { remark: rx },
+      ];
     }
 
-    const expenses = await Expense.find(dateMatch)
+    const expenses = await Expense.find(query)
       .populate('createdBy', 'name email role')
+      .populate('vendor', 'name phone email gstin paymentDetails')
       .sort('-expenseDate');
 
     const totalExpenditure = expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
-    res.json({ success: true, expenses, summary: { totalExpenditure, totalRecords: expenses.length } });
+    const totalGstInput = expenses.reduce((sum, e) => sum + (e.gstAmount || 0), 0);
+    const totalTds = expenses.reduce((sum, e) => sum + (e.tdsDeducted || 0), 0);
+
+    // Group breakdown by Head and Vendor for visual summary
+    const headMap = {};
+    const vendorMap = {};
+    expenses.forEach((e) => {
+      const hKey = e.head || 'Uncategorized';
+      if (!headMap[hKey]) headMap[hKey] = { head: hKey, amount: 0, count: 0, gst: 0 };
+      headMap[hKey].amount += e.amount || 0;
+      headMap[hKey].gst += e.gstAmount || 0;
+      headMap[hKey].count += 1;
+
+      const vName = e.vendor?.name || e.vendorName || 'Direct / No Vendor';
+      const vKey = e.vendor?._id ? String(e.vendor._id) : `name:${vName.toLowerCase()}`;
+      if (!vendorMap[vKey]) vendorMap[vKey] = { vendorId: e.vendor?._id || null, name: vName, amount: 0, count: 0, gst: 0 };
+      vendorMap[vKey].amount += e.amount || 0;
+      vendorMap[vKey].gst += e.gstAmount || 0;
+      vendorMap[vKey].count += 1;
+    });
+
+    const byHead = Object.values(headMap).sort((a, b) => b.amount - a.amount);
+    const byVendor = Object.values(vendorMap).sort((a, b) => b.amount - a.amount);
+
+    res.json({
+      success: true,
+      expenses,
+      summary: {
+        totalExpenditure,
+        totalGstInput,
+        totalTds,
+        totalRecords: expenses.length,
+        topHead: byHead[0] || null,
+        topVendor: byVendor.find((v) => v.vendorId) || byVendor[0] || null,
+        byHead,
+        byVendor,
+      },
+    });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
@@ -364,21 +489,54 @@ router.get('/expenses', protect, authorize('admin'), checkPermission('expenses')
 router.post('/expenses', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
   try {
     const Expense = require('../models/Expense');
-    const { head, name, subHead, amount, remark, expenseDate } = req.body;
+    const ExpenseHead = require('../models/ExpenseHead');
+    const ExpenseVendor = require('../models/ExpenseVendor');
+    const {
+      head, name, subHead, vendorId, vendorName, paymentMode,
+      invoiceNo, referenceNo, gstAmount, tdsDeducted, amount, remark, expenseDate
+    } = req.body;
     const finalHead = (name || head || '').trim();
-    if (!finalHead) return res.status(400).json({ success: false, message: 'Expense name/head is required' });
+    if (!finalHead) return res.status(400).json({ success: false, message: 'Expense head is required' });
     if (amount === undefined || amount === null || Number(amount) < 0) {
       return res.status(400).json({ success: false, message: 'Valid amount is required' });
     }
+
+    let resolvedVendorName = (vendorName || '').trim();
+    let resolvedVendorId = vendorId || null;
+    if (resolvedVendorId) {
+      const vDoc = await ExpenseVendor.findById(resolvedVendorId).select('name').lean();
+      if (vDoc) resolvedVendorName = vDoc.name;
+      else resolvedVendorId = null;
+    }
+
+    const cleanSub = (subHead || '').trim();
     const expense = await Expense.create({
       head: finalHead,
-      subHead: (subHead || '').trim(),
+      subHead: cleanSub,
+      vendor: resolvedVendorId,
+      vendorName: resolvedVendorName,
+      paymentMode: paymentMode || 'UPI',
+      invoiceNo: (invoiceNo || '').trim(),
+      referenceNo: (referenceNo || '').trim(),
+      gstAmount: Math.max(0, Number(gstAmount || 0)),
+      tdsDeducted: Math.max(0, Number(tdsDeducted || 0)),
       amount: Number(amount),
       remark: (remark || '').trim(),
       expenseDate: expenseDate ? new Date(expenseDate) : new Date(),
       createdBy: req.user.id
     });
-    const populated = await Expense.findById(expense._id).populate('createdBy', 'name email role');
+
+    // Auto-sync head & subHead to ExpenseHead master
+    if (cleanSub) {
+      await ExpenseHead.updateOne(
+        { name: new RegExp(`^${finalHead.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+        { $addToSet: { subHeads: cleanSub } }
+      ).catch(() => {});
+    }
+
+    const populated = await Expense.findById(expense._id)
+      .populate('createdBy', 'name email role')
+      .populate('vendor', 'name phone email gstin paymentDetails');
     res.status(201).json({ success: true, message: 'Expense added', expense: populated });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
@@ -388,17 +546,55 @@ router.post('/expenses', protect, authorize('admin'), checkPermission('expenses'
 router.put('/expenses/:id', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
   try {
     const Expense = require('../models/Expense');
-    const { head, name, subHead, amount, remark, expenseDate } = req.body;
+    const ExpenseHead = require('../models/ExpenseHead');
+    const ExpenseVendor = require('../models/ExpenseVendor');
+    const {
+      head, name, subHead, vendorId, vendorName, paymentMode,
+      invoiceNo, referenceNo, gstAmount, tdsDeducted, amount, remark, expenseDate
+    } = req.body;
     const finalHead = (name || head || '').trim();
-    if (!finalHead) return res.status(400).json({ success: false, message: 'Expense name/head is required' });
+    if (!finalHead) return res.status(400).json({ success: false, message: 'Expense head is required' });
     if (amount === undefined || amount === null || Number(amount) < 0)
       return res.status(400).json({ success: false, message: 'Valid amount is required' });
+
+    let resolvedVendorName = (vendorName || '').trim();
+    let resolvedVendorId = vendorId || null;
+    if (resolvedVendorId) {
+      const vDoc = await ExpenseVendor.findById(resolvedVendorId).select('name').lean();
+      if (vDoc) resolvedVendorName = vDoc.name;
+      else resolvedVendorId = null;
+    }
+
+    const cleanSub = (subHead || '').trim();
     const expense = await Expense.findByIdAndUpdate(
       req.params.id,
-      { head: (finalHead || head || '').trim(), subHead: (subHead || '').trim(), amount: Number(amount), remark: (remark || '').trim(), expenseDate: expenseDate ? new Date(expenseDate) : new Date() },
+      {
+        head: finalHead,
+        subHead: cleanSub,
+        vendor: resolvedVendorId,
+        vendorName: resolvedVendorName,
+        paymentMode: paymentMode || 'UPI',
+        invoiceNo: (invoiceNo || '').trim(),
+        referenceNo: (referenceNo || '').trim(),
+        gstAmount: Math.max(0, Number(gstAmount || 0)),
+        tdsDeducted: Math.max(0, Number(tdsDeducted || 0)),
+        amount: Number(amount),
+        remark: (remark || '').trim(),
+        expenseDate: expenseDate ? new Date(expenseDate) : new Date()
+      },
       { new: true }
-    ).populate('createdBy', 'name email role');
+    )
+      .populate('createdBy', 'name email role')
+      .populate('vendor', 'name phone email gstin paymentDetails');
     if (!expense) return res.status(404).json({ success: false, message: 'Expense not found' });
+
+    if (cleanSub) {
+      await ExpenseHead.updateOne(
+        { name: new RegExp(`^${finalHead.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+        { $addToSet: { subHeads: cleanSub } }
+      ).catch(() => {});
+    }
+
     res.json({ success: true, expense });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
@@ -411,7 +607,7 @@ router.delete('/expenses/:id', protect, authorize('admin'), checkPermission('exp
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
-// Expense Heads CRUD
+// Expense Heads CRUD (with Sub-Heads support)
 router.get('/expense-heads', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
   try {
     const ExpenseHead = require('../models/ExpenseHead');
@@ -423,14 +619,35 @@ router.get('/expense-heads', protect, authorize('admin'), checkPermission('expen
 router.post('/expense-heads', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
   try {
     const ExpenseHead = require('../models/ExpenseHead');
-    const { name } = req.body;
+    const { name, subHeads } = req.body;
     if (!name?.trim()) return res.status(400).json({ success: false, message: 'Head name is required' });
-    const head = await ExpenseHead.create({ name: name.trim(), createdBy: req.user.id });
+    const parsedSubs = Array.isArray(subHeads)
+      ? subHeads.map((s) => String(s || '').trim()).filter(Boolean)
+      : String(subHeads || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const head = await ExpenseHead.create({ name: name.trim(), subHeads: Array.from(new Set(parsedSubs)), createdBy: req.user.id });
     res.status(201).json({ success: true, head });
   } catch (e) {
     if (e.code === 11000) return res.status(400).json({ success: false, message: 'Head already exists' });
     res.status(500).json({ success: false, message: e.message });
   }
+});
+
+router.put('/expense-heads/:id', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
+  try {
+    const ExpenseHead = require('../models/ExpenseHead');
+    const { name, subHeads } = req.body;
+    const update = {};
+    if (name?.trim()) update.name = name.trim();
+    if (subHeads !== undefined) {
+      const parsedSubs = Array.isArray(subHeads)
+        ? subHeads.map((s) => String(s || '').trim()).filter(Boolean)
+        : String(subHeads || '').split(',').map((s) => s.trim()).filter(Boolean);
+      update.subHeads = Array.from(new Set(parsedSubs));
+    }
+    const head = await ExpenseHead.findByIdAndUpdate(req.params.id, update, { new: true });
+    if (!head) return res.status(404).json({ success: false, message: 'Head not found' });
+    res.json({ success: true, head });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
 router.delete('/expense-heads/:id', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
@@ -441,23 +658,303 @@ router.delete('/expense-heads/:id', protect, authorize('admin'), checkPermission
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
-// ── Liabilities ───────────────────────────────────────────────────────────
+// Expense Vendors / Payees CRUD with live Spend Ledger aggregation
+router.get('/expense-vendors', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
+  try {
+    const ExpenseVendor = require('../models/ExpenseVendor');
+    const Expense = require('../models/Expense');
+    const { dateFilter, fyYear, from, to } = req.query;
+
+    let periodMatch = {};
+    if (dateFilter === 'fy' && fyYear) {
+      const y = parseInt(fyYear, 10);
+      periodMatch = { expenseDate: { $gte: new Date(`${y}-04-01T00:00:00`), $lte: new Date(`${y + 1}-03-31T23:59:59`) } };
+    } else if (dateFilter === 'custom' && from && to) {
+      periodMatch = { expenseDate: { $gte: new Date(from + 'T00:00:00'), $lte: new Date(to + 'T23:59:59') } };
+    }
+
+    const [vendors, allTimeStats, periodStats] = await Promise.all([
+      ExpenseVendor.find({}).sort('name').lean(),
+      Expense.aggregate([
+        { $match: { vendor: { $ne: null } } },
+        { $group: { _id: '$vendor', totalSpent: { $sum: '$amount' }, totalGst: { $sum: { $ifNull: ['$gstAmount', 0] } }, billsCount: { $sum: 1 }, lastExpenseDate: { $max: '$expenseDate' } } },
+      ]),
+      Expense.aggregate([
+        { $match: { ...periodMatch, vendor: { $ne: null } } },
+        { $group: { _id: '$vendor', periodSpent: { $sum: '$amount' }, periodGst: { $sum: { $ifNull: ['$gstAmount', 0] } }, periodBills: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const allMap = new Map(allTimeStats.map((s) => [String(s._id), s]));
+    const perMap = new Map(periodStats.map((s) => [String(s._id), s]));
+
+    const enriched = vendors.map((v) => {
+      const a = allMap.get(String(v._id)) || {};
+      const p = perMap.get(String(v._id)) || {};
+      return {
+        ...v,
+        totalSpent: Math.round((a.totalSpent || 0) * 100) / 100,
+        totalGst: Math.round((a.totalGst || 0) * 100) / 100,
+        billsCount: a.billsCount || 0,
+        lastExpenseDate: a.lastExpenseDate || null,
+        periodSpent: Math.round((p.periodSpent || 0) * 100) / 100,
+        periodGst: Math.round((p.periodGst || 0) * 100) / 100,
+        periodBills: p.periodBills || 0,
+      };
+    });
+
+    res.json({ success: true, vendors: enriched });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
+router.post('/expense-vendors', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
+  try {
+    const ExpenseVendor = require('../models/ExpenseVendor');
+    const { name, phone, email, defaultHead, defaultSubHead, gstin, pan, paymentDetails, notes } = req.body;
+    if (!name?.trim()) return res.status(400).json({ success: false, message: 'Vendor name is required' });
+    const vendor = await ExpenseVendor.create({
+      name: name.trim(),
+      phone: (phone || '').trim(),
+      email: (email || '').trim(),
+      defaultHead: (defaultHead || '').trim(),
+      defaultSubHead: (defaultSubHead || '').trim(),
+      gstin: (gstin || '').trim().toUpperCase(),
+      pan: (pan || '').trim().toUpperCase(),
+      paymentDetails: (paymentDetails || '').trim(),
+      notes: (notes || '').trim(),
+      createdBy: req.user.id,
+    });
+    res.status(201).json({ success: true, vendor });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
+router.put('/expense-vendors/:id', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
+  try {
+    const ExpenseVendor = require('../models/ExpenseVendor');
+    const { name, phone, email, defaultHead, defaultSubHead, gstin, pan, paymentDetails, notes } = req.body;
+    if (!name?.trim()) return res.status(400).json({ success: false, message: 'Vendor name is required' });
+    const vendor = await ExpenseVendor.findByIdAndUpdate(
+      req.params.id,
+      {
+        name: name.trim(),
+        phone: (phone || '').trim(),
+        email: (email || '').trim(),
+        defaultHead: (defaultHead || '').trim(),
+        defaultSubHead: (defaultSubHead || '').trim(),
+        gstin: (gstin || '').trim().toUpperCase(),
+        pan: (pan || '').trim().toUpperCase(),
+        paymentDetails: (paymentDetails || '').trim(),
+        notes: (notes || '').trim(),
+      },
+      { new: true }
+    );
+    if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
+    res.json({ success: true, vendor });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
+router.delete('/expense-vendors/:id', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
+  try {
+    const ExpenseVendor = require('../models/ExpenseVendor');
+    await ExpenseVendor.findByIdAndDelete(req.params.id);
+    res.json({ success: true });
+  } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
+// ── Liabilities (Manual + GST + Ambassador Settlements + Venue/Service Settlements, excluding Rejected) ──
 router.get('/liabilities', protect, authorize('admin'), checkPermission('expenses'), async (req, res) => {
   try {
     const Liability = require('../models/Liability');
-    const { dateFilter, fyYear, from, to } = req.query;
-    let dateMatch = {};
+    const AmbassadorPayout = require('../models/AmbassadorPayout');
+    require('../models/AmbassadorProfile');
+    const WithdrawalRequest = require('../models/WithdrawalRequest');
+    const Booking = require('../models/Booking');
+    require('../models/Venue');
+    const ServiceBooking = require('../models/ServiceBooking');
+    require('../models/VendorService');
+    const { dateFilter, fyYear, from, to, type = 'all', statusFilter = 'all' } = req.query;
+
+    let dateRange = null;
     if (dateFilter === 'fy' && fyYear) {
-      const y = parseInt(fyYear);
-      dateMatch = { createdAt: { $gte: new Date(`${y}-04-01T00:00:00`), $lte: new Date(`${y + 1}-03-31T23:59:59`) } };
+      const y = parseInt(fyYear, 10);
+      dateRange = { $gte: new Date(`${y}-04-01T00:00:00`), $lte: new Date(`${y + 1}-03-31T23:59:59`) };
     } else if (dateFilter === 'custom' && from && to) {
-      dateMatch = { createdAt: { $gte: new Date(from + 'T00:00:00'), $lte: new Date(to + 'T23:59:59') } };
+      dateRange = { $gte: new Date(from + 'T00:00:00'), $lte: new Date(to + 'T23:59:59') };
     }
-    const liabilities = await Liability.find(dateMatch).populate('createdBy', 'name email role').sort('-createdAt');
-    const totalAmount = liabilities.reduce((s, l) => s + (l.totalAmount || 0), 0);
-    const totalPaid = liabilities.reduce((s, l) => s + (l.paidAmount || 0), 0);
-    const totalPending = totalAmount - totalPaid;
-    res.json({ success: true, liabilities, summary: { totalAmount, totalPaid, totalPending, totalRecords: liabilities.length } });
+    const createdMatch = dateRange ? { createdAt: dateRange } : {};
+
+    const [manualLiabs, ambPayouts, wdRequests, venueBookings, svcBookings] = await Promise.all([
+      Liability.find(createdMatch).populate('createdBy', 'name email role').sort('-createdAt').lean(),
+      AmbassadorPayout.find({ ...createdMatch, status: { $ne: 'rejected' } })
+        .populate('ambassador', 'name email phone referralCode')
+        .populate('profile', 'ambassadorId')
+        .sort('-createdAt')
+        .lean(),
+      WithdrawalRequest.find({ ...createdMatch, status: { $ne: 'rejected' } })
+        .populate('user', 'name email phone')
+        .sort('-createdAt')
+        .lean(),
+      Booking.find({
+        ...createdMatch,
+        status: { $in: ['confirmed', 'completed'] },
+        paymentStatus: 'paid',
+        'refundDetails.refundStatus': { $ne: 'processed' },
+      })
+        .populate('venue', 'businessName location owner')
+        .populate({ path: 'venue', populate: { path: 'owner', select: 'name email phone' } })
+        .sort('-createdAt')
+        .lean(),
+      ServiceBooking.find({
+        ...createdMatch,
+        status: { $in: ['confirmed', 'completed'] },
+        paymentStatus: 'paid',
+        'refundDetails.refundStatus': { $ne: 'processed' },
+      })
+        .populate('service', 'title category city')
+        .populate('vendor', 'name email phone companyName')
+        .sort('-createdAt')
+        .lean(),
+    ]);
+
+    const manualRows = manualLiabs.map((l) => ({
+      ...l,
+      sourceType: 'manual',
+      sourceId: String(l._id),
+      sourceCategory: 'Manual & GST',
+    }));
+
+    const ambRows = ambPayouts.map((p) => {
+      const isPaid = p.status === 'completed';
+      const amt = Number(p.amount || 0);
+      return {
+        _id: `amb_${p._id}`,
+        sourceId: String(p._id),
+        sourceType: 'ambassador_payout',
+        sourceCategory: 'Ambassador Settlement',
+        sourceStatus: p.status,
+        title: `Ambassador Settlement — ${p.ambassador?.name || p.profile?.ambassadorId || 'Ambassador'} (${p.payoutNumber})`,
+        totalAmount: amt,
+        paidAmount: isPaid ? amt : 0,
+        payByDate: p.processedAt || p.createdAt,
+        createdAt: p.createdAt,
+        remark: [
+          p.payoutMethod || 'UPI',
+          p.payoutDetails?.upiId || p.payoutDetails?.accountHolderName || '',
+          p.transactionReference ? `Txn: ${p.transactionReference}` : (isPaid ? 'Paid' : 'Pending payout'),
+        ].filter(Boolean).join(' · '),
+        payoutDetails: p.payoutDetails,
+      };
+    });
+
+    const wdRows = wdRequests.map((w) => {
+      const isPaid = w.status === 'paid';
+      const amt = Number(w.amount || 0);
+      return {
+        _id: `wd_${w._id}`,
+        sourceId: String(w._id),
+        sourceType: 'withdrawal_request',
+        sourceCategory: w.role === 'vendor' ? 'Vendor Settlement' : 'Venue Settlement',
+        sourceStatus: w.status,
+        title: `${w.role === 'vendor' ? 'Vendor' : 'Owner'} Withdrawal — ${w.user?.name || 'Partner'} (${w.requestNumber || ''})`,
+        totalAmount: amt,
+        paidAmount: isPaid ? amt : 0,
+        payByDate: w.processedAt || w.createdAt,
+        createdAt: w.createdAt,
+        remark: [
+          w.bankSnapshot?.upiId || w.bankSnapshot?.bankName || 'Bank/UPI',
+          w.transactionRef ? `Txn: ${w.transactionRef}` : (isPaid ? 'Paid' : `Status: ${w.status}`),
+        ].filter(Boolean).join(' · '),
+      };
+    });
+
+    const venueRows = venueBookings
+      .map((b) => {
+        const feeTotal = Number(b.priceBreakdown?.platformFeeTotal || b.platformInvoice?.total || 0);
+        const payable = Number(b.ownerEarnings > 0 ? b.ownerEarnings : Math.max(0, Number(b.amount || 0) - feeTotal));
+        if (payable <= 0) return null;
+        const isPaid = b.settlementStatus === 'settled';
+        return {
+          _id: `ven_${b._id}`,
+          sourceId: String(b._id),
+          sourceType: 'venue_settlement',
+          sourceCategory: 'Venue Settlement',
+          sourceStatus: b.settlementStatus || 'unsettled',
+          title: `Venue Settlement — ${b.venue?.businessName || 'Venue'} (${b.bookingNumber})`,
+          totalAmount: Math.round(payable * 100) / 100,
+          paidAmount: isPaid ? Math.round(payable * 100) / 100 : 0,
+          payByDate: b.settlementDetails?.settledAt || b.bookingDate || b.createdAt,
+          createdAt: b.createdAt,
+          remark: [
+            b.venue?.owner?.name ? `Owner: ${b.venue.owner.name}` : '',
+            b.settlementDetails?.transactionId
+              ? `Txn: ${b.settlementDetails.transactionId}`
+              : (b.settlementDetails?.remarks || (isPaid ? 'Settled' : 'Pending settlement')),
+          ].filter(Boolean).join(' · '),
+        };
+      })
+      .filter(Boolean);
+
+    const svcRows = svcBookings
+      .map((sb) => {
+        const feeTotal = Number(sb.pricing?.platformFee || 0) + Number(sb.pricing?.platformFeeGST || 0);
+        const payable = Number(sb.vendorEarnings > 0 ? sb.vendorEarnings : Math.max(0, Number(sb.amount || 0) - feeTotal));
+        if (payable <= 0) return null;
+        const isPaid = sb.settlementStatus === 'settled';
+        return {
+          _id: `svc_${sb._id}`,
+          sourceId: String(sb._id),
+          sourceType: 'service_settlement',
+          sourceCategory: 'Vendor Settlement',
+          sourceStatus: sb.settlementStatus || 'unsettled',
+          title: `Vendor Settlement — ${sb.service?.title || sb.vendor?.companyName || 'Service'} (${sb.bookingNumber})`,
+          totalAmount: Math.round(payable * 100) / 100,
+          paidAmount: isPaid ? Math.round(payable * 100) / 100 : 0,
+          payByDate: sb.settlementDetails?.settledAt || sb.eventDate || sb.createdAt,
+          createdAt: sb.createdAt,
+          remark: [
+            sb.vendor?.name ? `Vendor: ${sb.vendor.name}` : '',
+            sb.settlementDetails?.transactionId
+              ? `Txn: ${sb.settlementDetails.transactionId}`
+              : (sb.settlementDetails?.remarks || (isPaid ? 'Settled' : 'Pending settlement')),
+          ].filter(Boolean).join(' · '),
+        };
+      })
+      .filter(Boolean);
+
+    let allLiabilities = [...manualRows, ...ambRows, ...wdRows, ...venueRows, ...svcRows]
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    if (type && type !== 'all') {
+      allLiabilities = allLiabilities.filter((item) => item.sourceType === type);
+    }
+    if (statusFilter === 'pending') {
+      allLiabilities = allLiabilities.filter((item) => (item.totalAmount || 0) - (item.paidAmount || 0) > 0);
+    } else if (statusFilter === 'paid') {
+      allLiabilities = allLiabilities.filter((item) => (item.totalAmount || 0) - (item.paidAmount || 0) <= 0);
+    }
+
+    const totalAmount = Math.round(allLiabilities.reduce((s, l) => s + (l.totalAmount || 0), 0) * 100) / 100;
+    const totalPaid = Math.round(allLiabilities.reduce((s, l) => s + (l.paidAmount || 0), 0) * 100) / 100;
+    const totalPending = Math.round((totalAmount - totalPaid) * 100) / 100;
+
+    // Platform direct liabilities (Manual + GST + Ambassador Payouts) for Revenue P&L without double-counting escrow owner payouts
+    const directItems = [...manualRows, ...ambRows];
+    const directAmount = Math.round(directItems.reduce((s, l) => s + (l.totalAmount || 0), 0) * 100) / 100;
+    const directPaid = Math.round(directItems.reduce((s, l) => s + (l.paidAmount || 0), 0) * 100) / 100;
+
+    res.json({
+      success: true,
+      liabilities: allLiabilities,
+      summary: {
+        totalAmount,
+        totalPaid,
+        totalPending,
+        totalRecords: allLiabilities.length,
+        directAmount,
+        directPaid,
+        directPending: Math.round((directAmount - directPaid) * 100) / 100,
+      },
+    });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
@@ -782,6 +1279,233 @@ router.route('/terms')
 
 // Reports and stats
 router.get('/reports', protect, authorize('admin'), checkPermission('reports'), getReports);
+router.get('/reports/active-subscriptions', protect, authorize('admin', 'subadmin'), checkPermission('reports'), async (req, res) => {
+  try {
+    const Subscription = require('../models/Subscription');
+    const Venue = require('../models/Venue');
+    const Booking = require('../models/Booking');
+    const OfflineBooking = require('../models/OfflineBooking');
+    const VenueReview = require('../models/VenueReview');
+
+    const now = new Date();
+    const activeSubs = await Subscription.find({
+      status: 'active',
+      $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
+    })
+      .populate('owner', 'userId name email phone companyName city state isActive profilePicture createdAt')
+      .sort('-createdAt')
+      .lean();
+
+    // Deduplicate to latest active subscription per owner
+    const subByOwner = new Map();
+    for (const s of activeSubs) {
+      if (!s.owner?._id) continue;
+      const oid = String(s.owner._id);
+      if (!subByOwner.has(oid)) subByOwner.set(oid, s);
+    }
+
+    const uniqueOwnerIds = Array.from(subByOwner.keys());
+    if (uniqueOwnerIds.length === 0) {
+      return res.json({
+        success: true,
+        summary: {
+          totalActiveOwners: 0,
+          paidOwners: 0,
+          starterOwners: 0,
+          totalVenues: 0,
+          approvedVenues: 0,
+          verifiedVenues: 0,
+          totalBookings: 0,
+          totalRevenue: 0,
+        },
+        subscribers: [],
+      });
+    }
+
+    const venues = await Venue.find({ owner: { $in: uniqueOwnerIds } })
+      .select('owner venueId sku businessName venueType capacity foodType location status isVerified isActive isBookingStopped startingPrice rating reviewCount images createdAt')
+      .sort('-createdAt')
+      .lean();
+
+    const venueIds = venues.map((v) => v._id);
+    const [onlineAgg, offlineAgg, reviewAgg] = venueIds.length > 0
+      ? await Promise.all([
+          Booking.aggregate([
+            { $match: { venue: { $in: venueIds } } },
+            {
+              $group: {
+                _id: '$venue',
+                totalBookings: { $sum: 1 },
+                completedBookings: { $sum: { $cond: [{ $eq: ['$status', 'completed'] }, 1, 0] } },
+                confirmedBookings: { $sum: { $cond: [{ $eq: ['$status', 'confirmed'] }, 1, 0] } },
+                cancelledBookings: { $sum: { $cond: [{ $eq: ['$status', 'cancelled'] }, 1, 0] } },
+                paidRevenue: { $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, { $ifNull: ['$amount', 0] }, 0] } },
+                ownerEarnings: { $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, { $ifNull: ['$ownerEarnings', 0] }, 0] } },
+              }
+            }
+          ]),
+          OfflineBooking.aggregate([
+            { $match: { venue: { $in: venueIds } } },
+            {
+              $group: {
+                _id: '$venue',
+                totalOffline: { $sum: 1 },
+                totalOfflineValue: { $sum: { $cond: [{ $ne: ['$bookingStatus', 'Cancelled'] }, { $ifNull: ['$totalAmount', 0] }, 0] } },
+              }
+            }
+          ]),
+          VenueReview.aggregate([
+            { $match: { venue: { $in: venueIds }, status: 'approved' } },
+            { $group: { _id: '$venue', avgRating: { $avg: '$rating' }, reviewCount: { $sum: 1 } } }
+          ])
+        ])
+      : [[], [], []];
+
+    const onlineMap = new Map(onlineAgg.map((r) => [String(r._id), r]));
+    const offlineMap = new Map(offlineAgg.map((r) => [String(r._id), r]));
+    const reviewMap = new Map(reviewAgg.map((r) => [String(r._id), r]));
+
+    const venuesByOwner = new Map();
+    for (const v of venues) {
+      const vid = String(v._id);
+      const oid = String(v.owner);
+      const onStats = onlineMap.get(vid) || {};
+      const offStats = offlineMap.get(vid) || {};
+      const revStats = reviewMap.get(vid) || {};
+
+      const reviewCount = Number(revStats.reviewCount || v.reviewCount || 0);
+      const avgRating = revStats.avgRating
+        ? Number(Number(revStats.avgRating).toFixed(1))
+        : (Number(v.rating || 0) > 0 ? Number(Number(v.rating).toFixed(1)) : 0);
+
+      const firstImg = Array.isArray(v.images) && v.images.length > 0
+        ? (typeof v.images[0] === 'string' ? v.images[0] : v.images[0]?.url || '')
+        : '';
+
+      const enrichedVenue = {
+        _id: v._id,
+        venueId: v.venueId || `RM-VEN-${vid.slice(-6).toUpperCase()}`,
+        sku: v.sku || vid,
+        businessName: v.businessName,
+        venueType: Array.isArray(v.venueType) ? v.venueType : (v.venueType ? [v.venueType] : []),
+        capacity: v.capacity || '',
+        foodType: v.foodType || '',
+        location: v.location || {},
+        status: v.status || 'pending',
+        isVerified: Boolean(v.isVerified),
+        isActive: v.isActive !== false,
+        isBookingStopped: Boolean(v.isBookingStopped),
+        startingPrice: Number(v.startingPrice || 0),
+        thumbnail: firstImg,
+        onlineBookings: Number(onStats.totalBookings || 0),
+        completedBookings: Number(onStats.completedBookings || 0),
+        confirmedBookings: Number(onStats.confirmedBookings || 0),
+        cancelledBookings: Number(onStats.cancelledBookings || 0),
+        offlineBookings: Number(offStats.totalOffline || 0),
+        totalBookings: Number(onStats.totalBookings || 0) + Number(offStats.totalOffline || 0),
+        paidRevenue: Math.round(Number(onStats.paidRevenue || 0) + Number(offStats.totalOfflineValue || 0)),
+        onlinePaidRevenue: Math.round(Number(onStats.paidRevenue || 0)),
+        ownerEarnings: Math.round(Number(onStats.ownerEarnings || 0)),
+        avgRating,
+        reviewCount,
+        createdAt: v.createdAt,
+      };
+
+      if (!venuesByOwner.has(oid)) venuesByOwner.set(oid, []);
+      venuesByOwner.get(oid).push(enrichedVenue);
+    }
+
+    const PLAN_ORDER = { custom: 4, business: 3, pro: 2, starter: 1 };
+    const subscribers = uniqueOwnerIds.map((oid) => {
+      const sub = subByOwner.get(oid);
+      const ownerVenues = venuesByOwner.get(oid) || [];
+      const approvedVenues = ownerVenues.filter((v) => v.status === 'approved').length;
+      const pendingVenues = ownerVenues.filter((v) => ['pending', 'resubmitted'].includes(v.status)).length;
+      const verifiedVenues = ownerVenues.filter((v) => v.isVerified).length;
+      const totalOnlineBookings = ownerVenues.reduce((s, v) => s + v.onlineBookings, 0);
+      const completedBookings = ownerVenues.reduce((s, v) => s + v.completedBookings, 0);
+      const cancelledBookings = ownerVenues.reduce((s, v) => s + v.cancelledBookings, 0);
+      const totalOfflineBookings = ownerVenues.reduce((s, v) => s + v.offlineBookings, 0);
+      const paidRevenue = ownerVenues.reduce((s, v) => s + v.paidRevenue, 0);
+      const ownerEarnings = ownerVenues.reduce((s, v) => s + v.ownerEarnings, 0);
+      const totalReviews = ownerVenues.reduce((s, v) => s + v.reviewCount, 0);
+      const ratedVenues = ownerVenues.filter((v) => v.avgRating > 0);
+      const avgRating = totalReviews > 0
+        ? Number((ownerVenues.reduce((s, v) => s + (v.avgRating * v.reviewCount), 0) / totalReviews).toFixed(1))
+        : (ratedVenues.length > 0
+            ? Number((ratedVenues.reduce((s, v) => s + v.avgRating, 0) / ratedVenues.length).toFixed(1))
+            : 0);
+
+      const isPaidPlan = sub.plan !== 'starter' || Number(sub.totalAmount || sub.amount || 0) > 0;
+      return {
+        owner: {
+          _id: sub.owner._id,
+          userId: sub.owner.userId || `RM-OWN-${oid.slice(-6).toUpperCase()}`,
+          name: sub.owner.name || 'Owner',
+          email: sub.owner.email || '',
+          phone: sub.owner.phone || '',
+          companyName: sub.owner.companyName || '',
+          city: sub.owner.city || ownerVenues[0]?.location?.city || '',
+          state: sub.owner.state || ownerVenues[0]?.location?.state || '',
+          isActive: sub.owner.isActive !== false,
+          profilePicture: sub.owner.profilePicture || '',
+        },
+        subscription: {
+          _id: sub._id,
+          subscriptionId: sub.subscriptionId || `SUB-${String(sub._id).slice(-6).toUpperCase()}`,
+          plan: sub.plan || 'starter',
+          planName: sub.planName || (sub.plan ? `${sub.plan.toUpperCase()} Plan` : 'Starter'),
+          billingCycle: sub.billingCycle || 'free',
+          amount: Number(sub.amount || 0),
+          taxAmount: Number(sub.taxAmount || 0),
+          totalAmount: Number(sub.totalAmount || sub.amount || 0),
+          paymentStatus: sub.paymentStatus || 'free',
+          status: sub.status,
+          source: sub.source || 'razorpay',
+          startDate: sub.startDate,
+          expiryDate: sub.expiryDate,
+          isPaid: isPaidPlan,
+        },
+        stats: {
+          totalVenues: ownerVenues.length,
+          approvedVenues,
+          pendingVenues,
+          verifiedVenues,
+          totalOnlineBookings,
+          completedBookings,
+          cancelledBookings,
+          totalOfflineBookings,
+          totalBookings: totalOnlineBookings + totalOfflineBookings,
+          paidRevenue,
+          ownerEarnings,
+          avgRating,
+          totalReviews,
+        },
+        venues: ownerVenues,
+      };
+    }).sort((a, b) => {
+      const pDiff = (PLAN_ORDER[b.subscription.plan] || 0) - (PLAN_ORDER[a.subscription.plan] || 0);
+      if (pDiff !== 0) return pDiff;
+      return b.stats.totalVenues - a.stats.totalVenues;
+    });
+
+    const summary = {
+      totalActiveOwners: subscribers.length,
+      paidOwners: subscribers.filter((s) => s.subscription.isPaid).length,
+      starterOwners: subscribers.filter((s) => !s.subscription.isPaid).length,
+      totalVenues: subscribers.reduce((s, r) => s + r.stats.totalVenues, 0),
+      approvedVenues: subscribers.reduce((s, r) => s + r.stats.approvedVenues, 0),
+      verifiedVenues: subscribers.reduce((s, r) => s + r.stats.verifiedVenues, 0),
+      totalBookings: subscribers.reduce((s, r) => s + r.stats.totalBookings, 0),
+      totalRevenue: subscribers.reduce((s, r) => s + r.stats.paidRevenue, 0),
+    };
+
+    res.json({ success: true, summary, subscribers });
+  } catch (error) {
+    console.error('Active subscriptions report error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
 router.get('/earnings', protect, authorize('admin'), checkPermission('reports'), getEarningsReport);
 router.get('/stats', protect, authorize('admin'), checkPermission('dashboard'), getDashboardStats);
 
@@ -865,19 +1589,34 @@ router.delete('/coupons/:id', protect, authorize('admin'), async (req, res) => {
 router.get('/quotation-downloads', protect, authorize('admin'), async (req, res) => {
   try {
     const QuotationDownload = require('../models/QuotationDownload');
-    const { venueId, search, action, page = 1, limit = 10, export: isExport } = req.query;
+    const { venueId, state, city, venueType, eventType, search, action, startDate, endDate, page = 1, limit = 10, export: isExport } = req.query;
     const filter = {};
     if (venueId) filter.venue = venueId;
 
     let records = await QuotationDownload.find(filter)
-      .populate('venue', 'businessName sku location')
+      .populate('venue', 'businessName sku location venueType')
       .populate('customer', 'name email phone')
       .sort('-downloadedAt');
 
-    // In-memory filter to support search & action
-    if (search || action) {
+    // In-memory filter to support search, action, state, city, venueType, eventType & date range
+    if (search || action || (state && state !== 'all') || (city && city !== 'all') || (venueType && venueType !== 'all') || (eventType && eventType !== 'all') || startDate || endDate) {
       const q = search ? search.toLowerCase() : '';
+      const cleanState = state && state !== 'all' ? state.trim().toLowerCase() : '';
+      const cleanCity = city && city !== 'all' ? city.trim().toLowerCase() : '';
+      const cleanVenueType = venueType && venueType !== 'all' ? venueType.trim() : '';
+      const venueTypeRx = cleanVenueType ? new RegExp(buildVenueTypeQueryRegex(cleanVenueType).$regex, 'i') : null;
+      const cleanEventType = eventType && eventType !== 'all' ? eventType.trim().toLowerCase() : '';
+      const startObj = startDate ? startOfDayIST(startDate) : null;
+      const endObj = endDate ? endOfDayIST(endDate) : null;
+
       records = records.filter(r => {
+        const recState = (r.venueSnapshot?.state || r.venue?.location?.state || '').toLowerCase();
+        const recCity = (r.venueSnapshot?.city || r.venue?.location?.city || '').toLowerCase();
+        const rawVt = r.venue?.venueType;
+        const recVenueType = Array.isArray(rawVt) ? rawVt.join(', ') : String(rawVt || '');
+        const recEventType = (r.customerSnapshot?.eventType || '').toLowerCase();
+        const dlDate = new Date(r.downloadedAt || r.createdAt);
+
         const matchSearch = !search ||
           r.customerSnapshot?.name?.toLowerCase().includes(q) ||
           r.customerSnapshot?.email?.toLowerCase().includes(q) ||
@@ -886,8 +1625,14 @@ router.get('/quotation-downloads', protect, authorize('admin'), async (req, res)
           r.customerSnapshot?.eventType?.toLowerCase().includes(q) ||
           r.venueSnapshot?.businessName?.toLowerCase().includes(q) ||
           r.venue?.businessName?.toLowerCase().includes(q);
-        const matchAction = !action || r.action === action;
-        return matchSearch && matchAction;
+        const matchAction = !action || action === 'all' || r.action === action;
+        const matchState = !cleanState || recState.includes(cleanState);
+        const matchCity = !cleanCity || recCity.includes(cleanCity);
+        const matchVenueType = !venueTypeRx || venueTypeRx.test(recVenueType);
+        const matchEventType = !cleanEventType || recEventType.includes(cleanEventType);
+        const matchStart = !startObj || dlDate >= startObj;
+        const matchEnd = !endObj || dlDate <= endObj;
+        return matchSearch && matchAction && matchState && matchCity && matchVenueType && matchEventType && matchStart && matchEnd;
       });
     }
 
@@ -920,16 +1665,12 @@ const VendorProfile = require('../models/VendorProfile');
 // Get all vendors
 router.get('/vendors', protect, authorize('admin'), checkPermission('vendorServices'), async (req, res) => {
   try {
-    const { search, status, startDate, endDate, page = 1, limit = 12, export: isExport } = req.query;
+    const { search, status, state, city, category, startDate, endDate, page = 1, limit = 12, export: isExport } = req.query;
     const query = { role: 'vendor' };
     if (startDate || endDate) {
       query.createdAt = {};
-      if (startDate) query.createdAt.$gte = new Date(startDate);
-      if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        query.createdAt.$lte = end;
-      }
+      if (startDate) query.createdAt.$gte = startOfDayIST(startDate);
+      if (endDate) query.createdAt.$lte = endOfDayIST(endDate);
     }
     if (search) {
       query.$or = [
@@ -939,18 +1680,48 @@ router.get('/vendors', protect, authorize('admin'), checkPermission('vendorServi
       ];
     }
 
-    if (isExport === 'true') {
+    const applyProfileFilters = (list) => {
+      let out = list;
+      if (status && status !== 'all') {
+        out = out.filter(v => (v.profile?.status || 'incomplete') === status);
+      }
+      if (state && state !== 'all') {
+        const sLower = state.trim().toLowerCase();
+        out = out.filter(v => ((v.profile?.address?.state || v.state || '').toLowerCase().includes(sLower)));
+      }
+      if (city && city !== 'all') {
+        const cLower = city.trim().toLowerCase();
+        out = out.filter(v => ((v.profile?.address?.city || v.city || '').toLowerCase().includes(cLower)));
+      }
+      if (category && category !== 'all') {
+        const aliases = getServiceCategoryAliases(category).map(a => a.toLowerCase());
+        out = out.filter(v => {
+          const vc = (v.profile?.businessInfo?.category || '').toLowerCase();
+          return aliases.some(a => vc.includes(a)) || vc.includes(category.trim().toLowerCase());
+        });
+      }
+      return out;
+    };
+
+    const hasProfileFilter = (status && status !== 'all') || (state && state !== 'all') || (city && city !== 'all') || (category && category !== 'all');
+
+    if (isExport === 'true' || hasProfileFilter) {
       const allVendors = await require('../models/User').find(query).select('-password').sort('-createdAt');
       let result = await Promise.all(allVendors.map(async v => {
-        const profile = await VendorProfile.findOne({ user: v._id }).select('status onboardingStep businessInfo');
+        const profile = await VendorProfile.findOne({ user: v._id }).select('status onboardingStep businessInfo address');
         const serviceCount = await VendorService.countDocuments({ vendor: v._id });
         const pendingCount = await VendorService.countDocuments({ vendor: v._id, status: 'pending' });
         return { ...v.toObject(), profile, serviceCount, pendingCount };
       }));
-      if (status && status !== 'all') {
-        result = result.filter(v => (v.profile?.status || 'incomplete') === status);
+      result = applyProfileFilters(result);
+      if (isExport === 'true') {
+        return res.json({ success: true, vendors: result });
       }
-      return res.json({ success: true, vendors: result });
+      const limitNum = parseInt(limit);
+      const pageNum = parseInt(page);
+      const total = result.length;
+      const paged = result.slice((pageNum - 1) * limitNum, pageNum * limitNum);
+      return res.json({ success: true, vendors: paged, total, totalPages: Math.ceil(total / limitNum) || 1, currentPage: pageNum });
     }
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
@@ -960,15 +1731,11 @@ router.get('/vendors', protect, authorize('admin'), checkPermission('vendorServi
     ]);
     // Attach profile + service counts
     let result = await Promise.all(allVendors.map(async v => {
-      const profile = await VendorProfile.findOne({ user: v._id }).select('status onboardingStep businessInfo');
+      const profile = await VendorProfile.findOne({ user: v._id }).select('status onboardingStep businessInfo address');
       const serviceCount = await VendorService.countDocuments({ vendor: v._id });
       const pendingCount = await VendorService.countDocuments({ vendor: v._id, status: 'pending' });
       return { ...v.toObject(), profile, serviceCount, pendingCount };
     }));
-    // Filter by profile status if requested
-    if (status && status !== 'all') {
-      result = result.filter(v => (v.profile?.status || 'incomplete') === status);
-    }
     res.json({ success: true, vendors: result, total, totalPages: Math.ceil(total / parseInt(limit)), currentPage: parseInt(page) });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
@@ -1039,6 +1806,14 @@ router.put('/vendor-services/:id/approve', protect, authorize('admin'), checkPer
     });
 
     await svc.save();
+    invalidateServiceCache();
+
+    sendServiceModerationEmail({
+      vendorEmail: svc.vendor?.email,
+      vendorName: svc.vendor?.name || svc.vendor?.companyName,
+      serviceTitle: svc.title,
+      status: 'approved'
+    }).catch(() => {});
 
     logStatusChange(req, {
       category: 'VENDOR',
@@ -1062,7 +1837,7 @@ router.put('/vendor-services/:id/reject', protect, authorize('admin'), checkPerm
   try {
     const { reason } = req.body;
     if (!reason?.trim()) return res.status(400).json({ success: false, message: 'Rejection reason required' });
-    const svc = await VendorService.findById(req.params.id);
+    const svc = await VendorService.findById(req.params.id).populate('vendor', 'name email companyName');
     if (!svc) return res.status(404).json({ success: false, message: 'Service not found' });
     
     const previousState = { status: svc.status, isActive: svc.isActive };
@@ -1088,6 +1863,15 @@ router.put('/vendor-services/:id/reject', protect, authorize('admin'), checkPerm
     });
 
     await svc.save();
+    invalidateServiceCache();
+
+    sendServiceModerationEmail({
+      vendorEmail: svc.vendor?.email,
+      vendorName: svc.vendor?.name || svc.vendor?.companyName,
+      serviceTitle: svc.title,
+      status: 'rejected',
+      reason
+    }).catch(() => {});
 
     logStatusChange(req, {
       category: 'VENDOR',
@@ -1137,6 +1921,7 @@ router.put('/vendor-services/:id/booking-status', protect, authorize('admin', 's
     });
 
     await svc.save();
+    invalidateServiceCache();
 
     logStatusChange(req, {
       category: 'VENDOR',
@@ -1205,6 +1990,17 @@ router.put('/vendor-services/:id/status', protect, authorize('admin', 'subadmin'
     });
 
     await svc.save();
+    invalidateServiceCache();
+
+    if (['approved', 'rejected', 'suspended'].includes(status)) {
+      sendServiceModerationEmail({
+        vendorEmail: svc.vendor?.email,
+        vendorName: svc.vendor?.name || svc.vendor?.companyName,
+        serviceTitle: svc.title,
+        status,
+        reason: svc.rejectionReason
+      }).catch(() => {});
+    }
 
     logStatusChange(req, {
       category: 'VENDOR',
@@ -1401,6 +2197,7 @@ router.put('/vendor-services/:id/quick-edit', protect, authorize('admin', 'subad
     }
 
     await svc.save();
+    invalidateServiceCache();
 
     const populatedSvc = await VendorService.findById(svc._id)
       .populate('vendor', 'name email companyName vendorCategory city state');
@@ -1429,7 +2226,7 @@ router.get('/vendor-services/pending', protect, authorize('admin'), checkPermiss
 // Get ALL services (with optional status filter, search, category, source, date range, and pagination)
 router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPermission('vendorServices'), async (req, res) => {
   try {
-    const { status, search, category, source, listingSource, verified, startDate, endDate, page = 1, limit = 10, export: isExport } = req.query;
+    const { status, search, category, state, city, source, listingSource, verified, startDate, endDate, page = 1, limit = 10, export: isExport } = req.query;
     const query = {};
     
     if (status && status !== 'all') {
@@ -1443,7 +2240,14 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
     }
 
     if (category && category !== 'all') {
-      query.category = category;
+      const catFilter = buildServiceCategoryFilter(category);
+      if (catFilter) query.category = catFilter;
+    }
+    if (state && state !== 'all') {
+      query.state = { $regex: String(state).trim(), $options: 'i' };
+    }
+    if (city && city !== 'all') {
+      query.city = { $regex: String(city).trim(), $options: 'i' };
     }
 
     const effectiveSource = source || listingSource;
@@ -1461,18 +2265,14 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
       }
     }
 
-    // Date Filter (createdAt)
+    // Date Filter (createdAt in IST / Asia/Kolkata)
     if (startDate || endDate) {
       query.createdAt = {};
       if (startDate) {
-        const start = new Date(startDate);
-        start.setHours(0, 0, 0, 0);
-        query.createdAt.$gte = start;
+        query.createdAt.$gte = startOfDayIST(startDate);
       }
       if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        query.createdAt.$lte = end;
+        query.createdAt.$lte = endOfDayIST(endDate);
       }
     }
     
@@ -1516,7 +2316,7 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
     const pageNum = parseInt(page);
     const skip = (pageNum - 1) * limitNum;
     
-    const [services, total, totalAll, pending, resubmitted, approved, rejected, suspended, categories] = await Promise.all([
+    const [services, total, totalAll, pending, resubmitted, approved, rejected, suspended, draft, categories] = await Promise.all([
       VendorService.find(query)
         .populate('vendor', 'name email phone companyName vendorCategory')
         .populate('addedByAdmin', 'name email')
@@ -1530,6 +2330,7 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
       VendorService.countDocuments({ status: 'approved' }),
       VendorService.countDocuments({ status: 'rejected' }),
       VendorService.countDocuments({ status: 'suspended' }),
+      VendorService.countDocuments({ status: 'draft' }),
       VendorService.distinct('category')
     ]);
     
@@ -1540,7 +2341,7 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
       totalPages: Math.ceil(total / limitNum),
       currentPage: pageNum,
       categories: (categories || []).filter(Boolean).sort(),
-      stats: { total: totalAll, pending, resubmitted, approved, rejected, suspended }
+      stats: { total: totalAll, pending, resubmitted, approved, rejected, suspended, draft }
     });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
@@ -1777,6 +2578,7 @@ router.post('/vendor-services', protect, authorize('admin', 'subadmin'), checkPe
     };
 
     const newService = await VendorService.create(serviceData);
+    invalidateServiceCache();
 
     const vendorCredentials = isNewAccount ? {
       isNewAccount: true,
@@ -1898,20 +2700,31 @@ router.delete('/service-coupons/:id', protect, authorize('admin'), checkPermissi
 router.get('/service-quotation-downloads', protect, authorize('admin'), checkPermission('serviceQuotations'), async (req, res) => {
   try {
     const ServiceQuotationDownload = require('../models/ServiceQuotationDownload');
-    const { serviceId, search, action, page = 1, limit = 10, export: isExport } = req.query;
+    const { serviceId, category, state, city, search, action, startDate, endDate, page = 1, limit = 10, export: isExport } = req.query;
     const filter = {};
     if (serviceId) filter.service = serviceId;
 
     let records = await ServiceQuotationDownload.find(filter)
-      .populate('service', 'title category')
-      .populate('vendor', 'name email companyName')
+      .populate('service', 'title category city state')
+      .populate('vendor', 'name email companyName state city')
       .populate('customer', 'name email phone')
       .sort('-downloadedAt');
 
-    // In-memory filter to support search & action
-    if (search || action) {
+    // In-memory filter to support search, action, category, state, city & date range
+    if (search || action || (category && category !== 'all') || (state && state !== 'all') || (city && city !== 'all') || startDate || endDate) {
       const q = search ? search.toLowerCase() : '';
+      const catAliases = category && category !== 'all' ? getServiceCategoryAliases(category).map(a => a.toLowerCase()) : null;
+      const cleanState = state && state !== 'all' ? state.trim().toLowerCase() : '';
+      const cleanCity = city && city !== 'all' ? city.trim().toLowerCase() : '';
+      const startObj = startDate ? startOfDayIST(startDate) : null;
+      const endObj = endDate ? endOfDayIST(endDate) : null;
+
       records = records.filter(r => {
+        const recCat = (r.serviceSnapshot?.category || r.service?.category || '').toLowerCase();
+        const recState = (r.serviceSnapshot?.state || r.service?.state || r.vendor?.state || '').toLowerCase();
+        const recCity = (r.serviceSnapshot?.city || r.service?.city || r.vendor?.city || '').toLowerCase();
+        const dlDate = new Date(r.downloadedAt || r.createdAt);
+
         const matchSearch = !search ||
           r.customerSnapshot?.name?.toLowerCase().includes(q) ||
           r.customerSnapshot?.email?.toLowerCase().includes(q) ||
@@ -1919,9 +2732,15 @@ router.get('/service-quotation-downloads', protect, authorize('admin'), checkPer
           r.quotationNumber?.toLowerCase().includes(q) ||
           r.customerSnapshot?.eventName?.toLowerCase().includes(q) ||
           r.serviceSnapshot?.title?.toLowerCase().includes(q) ||
-          r.serviceSnapshot?.category?.toLowerCase().includes(q);
-        const matchAction = !action || r.action === action;
-        return matchSearch && matchAction;
+          r.serviceSnapshot?.category?.toLowerCase().includes(q) ||
+          r.vendor?.name?.toLowerCase().includes(q);
+        const matchAction = !action || action === 'all' || r.action === action;
+        const matchCat = !catAliases || catAliases.some(a => recCat.includes(a));
+        const matchState = !cleanState || recState.includes(cleanState);
+        const matchCity = !cleanCity || recCity.includes(cleanCity);
+        const matchStart = !startObj || dlDate >= startObj;
+        const matchEnd = !endObj || dlDate <= endObj;
+        return matchSearch && matchAction && matchCat && matchState && matchCity && matchStart && matchEnd;
       });
     }
 
@@ -1951,18 +2770,29 @@ router.get('/service-quotation-downloads', protect, authorize('admin'), checkPer
 router.get('/service-bookings', protect, authorize('admin'), checkPermission('serviceBookings'), async (req, res) => {
   try {
     const ServiceBooking = require('../models/ServiceBooking');
-    const { status, search, startDate, endDate, page = 1, limit = 12, export: isExport } = req.query;
+    const { status, category, state, city, search, startDate, endDate, page = 1, limit = 12, export: isExport } = req.query;
     const baseFilter = { bookingNumber: { $exists: true, $ne: null, $not: /^SQ-/i } };
     const filter = { ...baseFilter };
-    if (status && status !== 'all') filter.status = status;
+    if (status === 'pending_confirmation') {
+      filter.status = { $in: ['enquiry', 'pending'] };
+    } else if (status && status !== 'all') {
+      filter.status = status;
+    }
+    if (category && category !== 'all') {
+      const catFilter = buildServiceCategoryFilter(category);
+      if (catFilter) filter['serviceSnapshot.category'] = catFilter;
+    }
+    if ((state && state !== 'all') || (city && city !== 'all')) {
+      const sQuery = {};
+      if (state && state !== 'all') sQuery.state = { $regex: String(state).trim(), $options: 'i' };
+      if (city && city !== 'all') sQuery.city = { $regex: String(city).trim(), $options: 'i' };
+      const matchedServices = await VendorService.find(sQuery).select('_id');
+      filter.service = { $in: matchedServices.map(s => s._id) };
+    }
     if (startDate || endDate) {
       filter.createdAt = {};
-      if (startDate) filter.createdAt.$gte = new Date(startDate);
-      if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        filter.createdAt.$lte = end;
-      }
+      if (startDate) filter.createdAt.$gte = startOfDayIST(startDate);
+      if (endDate) filter.createdAt.$lte = endOfDayIST(endDate);
     }
     if (search) {
       filter.$or = [
@@ -2004,33 +2834,39 @@ router.get('/service-bookings', protect, authorize('admin'), checkPermission('se
 });
 
 // Vendor Service Payments (admin)
-router.get('/vendor-payments', protect, authorize('admin'), checkPermission('vendorPayments'), async (req, res) => {
+router.get('/vendor-payments', protect, authorize('admin', 'subadmin'), checkPermission('vendorPayments'), async (req, res) => {
   try {
     const ServiceBooking = require('../models/ServiceBooking');
-    const { paymentStatus = 'paid', search, startDate, endDate, page = 1, limit = 10, export: isExport } = req.query;
+    const { paymentStatus = 'all', category, state, city, search, startDate, endDate, page = 1, limit = 10, export: isExport } = req.query;
 
-    const filter = {
+    const baseFilter = {
       bookingNumber: { $exists: true, $ne: null, $not: /^SQ-/i }
     };
-    if (paymentStatus && paymentStatus !== 'all') filter.paymentStatus = paymentStatus;
+    if (category && category !== 'all') {
+      const catFilter = buildServiceCategoryFilter(category);
+      if (catFilter) baseFilter['serviceSnapshot.category'] = catFilter;
+    }
+    if ((state && state !== 'all') || (city && city !== 'all')) {
+      const sQuery = {};
+      if (state && state !== 'all') sQuery.state = { $regex: String(state).trim(), $options: 'i' };
+      if (city && city !== 'all') sQuery.city = { $regex: String(city).trim(), $options: 'i' };
+      const matchedServices = await VendorService.find(sQuery).select('_id');
+      baseFilter.service = { $in: matchedServices.map(s => s._id) };
+    }
     if (startDate || endDate) {
-      filter.createdAt = {};
-      if (startDate) filter.createdAt.$gte = new Date(startDate);
-      if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        filter.createdAt.$lte = end;
-      }
+      baseFilter.createdAt = {};
+      if (startDate) baseFilter.createdAt.$gte = startOfDayIST(startDate);
+      if (endDate) baseFilter.createdAt.$lte = endOfDayIST(endDate);
     }
 
-    let payments = await ServiceBooking.find(filter)
+    let allMatching = await ServiceBooking.find(baseFilter)
       .populate('service', 'title category city state')
       .populate('vendor', 'name email companyName phone')
       .sort('-createdAt');
 
     if (search) {
       const q = search.toLowerCase();
-      payments = payments.filter(p =>
+      allMatching = allMatching.filter(p =>
         p.bookingNumber?.toLowerCase().includes(q) ||
         p.customerInfo?.name?.toLowerCase().includes(q) ||
         p.customerInfo?.email?.toLowerCase().includes(q) ||
@@ -2041,7 +2877,7 @@ router.get('/vendor-payments', protect, authorize('admin'), checkPermission('ven
       );
     }
 
-    const mapped = payments.map((p) => {
+    const mappedAll = allMatching.map((p) => {
       const total = Number(p.pricing?.total ?? p.amount ?? 0);
       const platformFee = Number(p.pricing?.platformFee ?? 0);
       const platformFeeGST = Number(p.pricing?.platformFeeGST ?? 0);
@@ -2052,33 +2888,54 @@ router.get('/vendor-payments', protect, authorize('admin'), checkPermission('ven
       };
     });
 
-    const stats = mapped.reduce((acc, p) => {
+    const stats = mappedAll.reduce((acc, p) => {
       const status = p.paymentStatus || 'pending';
       const total = p.paymentMeta.total || 0;
       const payout = p.paymentMeta.vendorPayout || 0;
       acc.total += 1;
+      if (p.status === 'cancelled') {
+        acc.cancelled += 1;
+        acc.cancelledAmount += total;
+      }
       if (status === 'paid') {
         acc.paid += 1;
         acc.paidAmount += total;
         acc.vendorPayout += payout;
+      } else if (status === 'refunded') {
+        acc.refunded += 1;
+        acc.refundedAmount += Number(p.refundDetails?.refundAmount || total);
       } else if (status === 'failed') {
         acc.failed += 1;
         acc.failedAmount += total;
-      } else {
+      } else if (status === 'pending') {
         acc.pending += 1;
         acc.pendingAmount += total;
+      } else {
+        acc.other += 1;
       }
       return acc;
     }, {
       total: 0,
       paid: 0,
+      refunded: 0,
       pending: 0,
       failed: 0,
+      other: 0,
+      cancelled: 0,
       paidAmount: 0,
+      refundedAmount: 0,
       pendingAmount: 0,
       failedAmount: 0,
+      cancelledAmount: 0,
       vendorPayout: 0
     });
+
+    let mapped = mappedAll;
+    if (paymentStatus === 'cancelled') {
+      mapped = mappedAll.filter(p => p.status === 'cancelled');
+    } else if (paymentStatus && paymentStatus !== 'all') {
+      mapped = mappedAll.filter(p => (p.paymentStatus || 'pending') === paymentStatus);
+    }
 
     if (isExport === 'true') {
       return res.json({ success: true, payments: mapped, stats });
@@ -2235,7 +3092,8 @@ router.get('/audit-logs', protect, authorize('admin'), async (req, res) => {
     const query = {};
 
     if (category && category !== 'all') {
-      query.category = category;
+      const catFilter = buildServiceCategoryFilter(category);
+      if (catFilter) query.category = catFilter;
     }
     if (action && action !== 'all') {
       query.action = { $regex: action, $options: 'i' };
@@ -2249,12 +3107,8 @@ router.get('/audit-logs', protect, authorize('admin'), async (req, res) => {
 
     if (startDate || endDate) {
       query.createdAt = {};
-      if (startDate) query.createdAt.$gte = new Date(startDate);
-      if (endDate) {
-        const eDate = new Date(endDate);
-        eDate.setHours(23, 59, 59, 999);
-        query.createdAt.$lte = eDate;
-      }
+      if (startDate) query.createdAt.$gte = startOfDayIST(startDate);
+      if (endDate) query.createdAt.$lte = endOfDayIST(endDate);
     }
 
     if (search) {
@@ -2316,7 +3170,8 @@ router.get('/audit-logs/failed-submissions', protect, authorize('admin'), async 
       ]
     };
     if (category && category !== 'all') {
-      query.category = category;
+      const catFilter = buildServiceCategoryFilter(category);
+      if (catFilter) query.category = catFilter;
     }
 
     const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 20));
@@ -2501,13 +3356,20 @@ router.get('/subscription-owners', protect, authorize('admin', 'subadmin'), chec
 
 // @desc    Get payment attempts / initiated checkouts for admin follow-up
 // @route   GET /api/admin/payment-attempts
-router.get('/payment-attempts', protect, authorize('admin', 'subadmin'), checkPermission('payments'), async (req, res) => {
+router.get('/payment-attempts', protect, authorize('admin', 'subadmin'), checkPermission(['payments', 'vendorPayments']), async (req, res) => {
   try {
     const PaymentAttempt = require('../models/PaymentAttempt');
-    const { type = 'all', status = 'all', followUpStatus = 'all', search = '', page = 1, limit = 20 } = req.query;
+    const { type = 'all', excludeType = '', status = 'all', followUpStatus = 'all', search = '', page = 1, limit = 20 } = req.query;
 
-    const query = {};
-    if (type !== 'all') query.type = type;
+    const baseScopeQuery = {};
+    if (type !== 'all') {
+      baseScopeQuery.type = type;
+    } else if (excludeType) {
+      const excluded = String(excludeType).split(',').map(s => s.trim()).filter(Boolean);
+      if (excluded.length > 0) baseScopeQuery.type = { $nin: excluded };
+    }
+
+    const query = { ...baseScopeQuery };
     if (status !== 'all') query.status = status;
     if (followUpStatus !== 'all') query.followUpStatus = followUpStatus;
 
@@ -2534,12 +3396,12 @@ router.get('/payment-attempts', protect, authorize('admin', 'subadmin'), checkPe
         .limit(parseInt(limit, 10))
         .lean(),
       PaymentAttempt.countDocuments(query),
-      PaymentAttempt.countDocuments({ status: 'initiated' }),
-      PaymentAttempt.countDocuments({ status: 'failed' }),
-      PaymentAttempt.countDocuments({ status: 'cancelled' }),
-      PaymentAttempt.countDocuments({ status: 'paid' }),
-      PaymentAttempt.countDocuments({ recoveredViaWebhook: true }),
-      PaymentAttempt.countDocuments({ status: { $in: ['initiated', 'failed', 'cancelled'] }, followUpStatus: 'pending' })
+      PaymentAttempt.countDocuments({ ...baseScopeQuery, status: 'initiated' }),
+      PaymentAttempt.countDocuments({ ...baseScopeQuery, status: 'failed' }),
+      PaymentAttempt.countDocuments({ ...baseScopeQuery, status: 'cancelled' }),
+      PaymentAttempt.countDocuments({ ...baseScopeQuery, status: 'paid' }),
+      PaymentAttempt.countDocuments({ ...baseScopeQuery, recoveredViaWebhook: true }),
+      PaymentAttempt.countDocuments({ ...baseScopeQuery, status: { $in: ['initiated', 'failed', 'cancelled'] }, followUpStatus: 'pending' })
     ]);
 
     res.json({
@@ -2565,7 +3427,7 @@ router.get('/payment-attempts', protect, authorize('admin', 'subadmin'), checkPe
 
 // @desc    Update follow-up status / note on a payment attempt
 // @route   PUT /api/admin/payment-attempts/:id
-router.put('/payment-attempts/:id', protect, authorize('admin', 'subadmin'), checkPermission('payments'), async (req, res) => {
+router.put('/payment-attempts/:id', protect, authorize('admin', 'subadmin'), checkPermission(['payments', 'vendorPayments']), async (req, res) => {
   try {
     const PaymentAttempt = require('../models/PaymentAttempt');
     const { followUpStatus, followUpNote } = req.body;
@@ -2649,6 +3511,16 @@ router.put('/withdrawals/:id', protect, authorize('admin', 'subadmin'), checkPer
     wd.processedAt = new Date();
     await wd.save();
 
+    require('../models/User').findById(wd.user).select('name email').lean()
+      .then((u) => u && sendWithdrawalStatusEmail({
+        userEmail: u.email,
+        userName: u.name,
+        role: wd.role,
+        withdrawal: wd,
+        eventType: status
+      }))
+      .catch(() => {});
+
     res.json({ success: true, message: `Withdrawal marked as ${status}`, withdrawal: wd });
   } catch (error) {
     console.error('Admin update withdrawal error:', error);
@@ -2727,10 +3599,13 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
 
     const taxAmount = Math.round(baseAmount * 0.18);
     const totalAmount = baseAmount + taxAmount;
+    const subId = `SUB-ADMIN-${Date.now()}`;
+    const resolvedPayStatus = plan === 'starter' ? 'free' : paymentStatus;
+    const hasPaidRef = plan !== 'starter' && resolvedPayStatus !== 'free';
 
     const subscription = await Subscription.create({
       owner: ownerId,
-      subscriptionId: `SUB-ADMIN-${Date.now()}`,
+      subscriptionId: subId,
       plan,
       customVenuesCount: resolvedCustomVenues,
       billingCycle: resolvedBillingCycle,
@@ -2740,11 +3615,33 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
       status: 'active',
       startDate: now,
       expiryDate,
-      paymentStatus: plan === 'starter' ? 'free' : paymentStatus,
+      paymentDetails: hasPaidRef
+        ? {
+            razorpay_payment_id: req.body.paymentId || `PAY-${subId}`,
+            razorpay_order_id: req.body.orderId || `ORD-${subId}`,
+            paidAt: resolvedPayStatus === 'paid' ? now : undefined
+          }
+        : undefined,
+      paymentStatus: resolvedPayStatus,
       source: 'admin',
       assignedByAdmin: req.user._id,
       adminNote: String(adminNote || '').trim()
     });
+
+    memoryCache.delByPrefix('venues:');
+
+    if (plan !== 'starter') {
+      const Venue = require('../models/Venue');
+      Venue.find({ owner: ownerId }).select('businessName').lean()
+        .then((ownerVenues) => sendSubscriptionActivationEmail({
+          ownerEmail: ownerUser.email,
+          ownerName: ownerUser.name,
+          subscription,
+          planName: planConfig.name,
+          venueNames: (ownerVenues || []).map(v => v.businessName).filter(Boolean)
+        }))
+        .catch(() => {});
+    }
 
     res.json({
       success: true,
@@ -2776,6 +3673,8 @@ router.put('/subscriptions/:id/cancel', protect, authorize('admin', 'subadmin'),
     subscription.cancelledAt = new Date();
     subscription.cancelledByAdmin = req.user._id;
     await subscription.save();
+
+    memoryCache.delByPrefix('venues:');
 
     res.json({
       success: true,
@@ -2999,23 +3898,44 @@ router.get('/media-posts', protect, authorize('admin', 'subadmin'), checkPermiss
   try {
     const MediaPost = require('../models/MediaPost');
     const Venue = require('../models/Venue');
-    const { mediaType, search, venueId, startDate, endDate, sortBy = 'newest', page = 1, limit = 24 } = req.query;
+    const { mediaType, search, venueId, venueType, state, city, startDate, endDate, sortBy = 'newest', page = 1, limit = 24 } = req.query;
     const filter = {};
 
     if (mediaType && mediaType !== 'all') filter.mediaType = mediaType;
     if (venueId && venueId !== 'all') filter.venue = venueId;
 
+    // Filter by Venue Type / State / City via Venue collection
+    const venueAttrConds = [];
+    if (venueType && venueType !== 'all') {
+      const vtCond = await buildVenueTypeFilterCondition(venueType);
+      if (vtCond) venueAttrConds.push(vtCond);
+    }
+    if (state && state !== 'all') {
+      venueAttrConds.push({ 'location.state': { $regex: String(state).trim(), $options: 'i' } });
+    }
+    if (city && city !== 'all') {
+      venueAttrConds.push({ 'location.city': { $regex: String(city).trim(), $options: 'i' } });
+    }
+    if (venueAttrConds.length > 0) {
+      const matchedByAttr = await Venue.find(
+        venueAttrConds.length === 1 ? venueAttrConds[0] : { $and: venueAttrConds }
+      ).select('_id');
+      const attrIds = matchedByAttr.map((v) => v._id);
+      if (venueId && venueId !== 'all') {
+        const hasMatch = attrIds.some((id) => String(id) === String(venueId));
+        if (!hasMatch) filter.venue = null;
+      } else {
+        filter.venue = { $in: attrIds };
+      }
+    }
+
     if (startDate || endDate) {
       filter.createdAt = {};
       if (startDate) {
-        const s = new Date(startDate);
-        s.setHours(0, 0, 0, 0);
-        filter.createdAt.$gte = s;
+        filter.createdAt.$gte = startOfDayIST(startDate);
       }
       if (endDate) {
-        const e = new Date(endDate);
-        e.setHours(23, 59, 59, 999);
-        filter.createdAt.$lte = e;
+        filter.createdAt.$lte = endOfDayIST(endDate);
       }
     }
 
@@ -3038,7 +3958,7 @@ router.get('/media-posts', protect, authorize('admin', 'subadmin'), checkPermiss
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [posts, total, aggregateStats, allVenues] = await Promise.all([
       MediaPost.find(filter)
-        .populate('venue', 'businessName sku location images')
+        .populate('venue', 'businessName sku venueType location images')
         .populate('owner', 'name email phone')
         .sort(sortObj)
         .skip(skip)
@@ -3054,7 +3974,7 @@ router.get('/media-posts', protect, authorize('admin', 'subadmin'), checkPermiss
           }
         }
       ]),
-      Venue.find().select('_id businessName').sort('businessName').limit(100)
+      Venue.find().select('_id businessName venueType location.state location.city').sort('businessName').limit(200)
     ]);
 
     const stats = {
@@ -3098,6 +4018,60 @@ router.delete('/media-posts/:id', protect, authorize('admin', 'subadmin'), check
       success: true,
       message: 'Post and associated engagements deleted successfully'
     });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// ==================== ADMIN VENUE REVIEWS MODERATION ====================
+router.get('/venue-reviews', protect, authorize('admin', 'subadmin'), checkPermission('reviews'), async (req, res) => {
+  try {
+    const VenueReview = require('../models/VenueReview');
+    const reviews = await VenueReview.find()
+      .populate('venue', 'businessName sku location.city location.state')
+      .populate('user', 'name email phone')
+      .sort('-createdAt')
+      .limit(500);
+    res.json({ success: true, count: reviews.length, reviews });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.put('/venue-reviews/:id/status', protect, authorize('admin', 'subadmin'), checkPermission('reviews'), async (req, res) => {
+  try {
+    const VenueReview = require('../models/VenueReview');
+    const Venue = require('../models/Venue');
+    const { status } = req.body;
+    if (!['approved', 'pending', 'rejected'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid review status' });
+    }
+    const rev = await VenueReview.findByIdAndUpdate(req.params.id, { status }, { new: true });
+    if (!rev) return res.status(404).json({ success: false, message: 'Review not found' });
+
+    const approved = await VenueReview.find({ venue: rev.venue, status: 'approved' }).select('rating');
+    const reviewCount = approved.length;
+    const avg = reviewCount > 0 ? Math.round((approved.reduce((s, r) => s + r.rating, 0) / reviewCount) * 10) / 10 : 0;
+    await Venue.findByIdAndUpdate(rev.venue, { rating: avg, reviewCount });
+    res.json({ success: true, review: rev });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.delete('/venue-reviews/:id', protect, authorize('admin', 'subadmin'), checkPermission('reviews'), async (req, res) => {
+  try {
+    const VenueReview = require('../models/VenueReview');
+    const Venue = require('../models/Venue');
+    const rev = await VenueReview.findById(req.params.id);
+    if (!rev) return res.status(404).json({ success: false, message: 'Review not found' });
+    const venueId = rev.venue;
+    await rev.deleteOne();
+    const approved = await VenueReview.find({ venue: venueId, status: 'approved' }).select('rating');
+    const reviewCount = approved.length;
+    const avg = reviewCount > 0 ? Math.round((approved.reduce((s, r) => s + r.rating, 0) / reviewCount) * 10) / 10 : 0;
+    await Venue.findByIdAndUpdate(venueId, { rating: avg, reviewCount });
+    res.json({ success: true, message: 'Venue review deleted' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

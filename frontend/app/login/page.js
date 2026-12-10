@@ -7,6 +7,28 @@ import { Mail, Lock, Eye, EyeOff, ArrowLeft, AlertCircle } from 'lucide-react';
 import { useAuthStore } from '@/lib/store';
 import Navbar from '@/components/Navbar';
 
+const OWNER_STAFF_ROUTE_PRIORITY = [
+  ['dashboard', '/owner/dashboard'],
+  ['venues', '/owner/venues'],
+  ['bookings', '/owner/bookings'],
+  ['offlineBookings', '/owner/offline-bookings'],
+  ['enquiries', '/owner/enquiries'],
+  ['payments', '/owner/payments'],
+  ['customers', '/owner/customers'],
+  ['mediaProfile', '/owner/media-profile'],
+  ['subscription', '/owner/subscription'],
+  ['quotations', '/owner/quotation-downloads'],
+  ['coupons', '/owner/coupons'],
+  ['notifications', '/owner/push-notifications'],
+  ['addVenue', '/register-venue'],
+  ['profile', '/owner/profile'],
+];
+
+const getFirstOwnerStaffRoute = (permissions = {}) => {
+  const match = OWNER_STAFF_ROUTE_PRIORITY.find(([perm]) => permissions?.[perm] === true);
+  return match ? match[1] : '/owner/dashboard';
+};
+
 function LoginInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -40,8 +62,14 @@ function LoginInner() {
 
   useEffect(() => {
     if (!hydrated) return;
-    const role = (searchParams.get('role') || 'customer').toLowerCase();
-    const normalized = role === 'owner' || role === 'vendor' || role === 'ambassador' || role === 'customer' ? role : 'customer';
+    const role = (searchParams.get('role') || '').toLowerCase();
+    const redirectParam = searchParams.get('redirect') || '';
+    const normalized =
+      role === 'owner' || role === 'vendor' || role === 'ambassador' || role === 'admin' || role === 'customer'
+        ? role
+        : redirectParam.startsWith('/admin')
+        ? 'admin'
+        : 'customer';
     setSelectedRole(normalized);
   }, [hydrated, searchParams]);
 
@@ -56,6 +84,7 @@ function LoginInner() {
     }
 
     if (user.role === 'owner') router.push('/owner/dashboard');
+    else if (user.role === 'owner_staff') router.push(getFirstOwnerStaffRoute(user.permissions));
     else if (user.role === 'admin' || user.role === 'subadmin') router.push('/admin/dashboard');
     else if (user.role === 'employee') router.push('/employee/dashboard');
     else if (user.role === 'vendor') router.push('/vendor/dashboard');
@@ -103,6 +132,7 @@ function LoginInner() {
       }
 
       if (data.user.role === 'owner') router.push('/owner/dashboard');
+      else if (data.user.role === 'owner_staff') router.push(getFirstOwnerStaffRoute(data.user.permissions));
       else if (data.user.role === 'admin' || data.user.role === 'subadmin') router.push('/admin/dashboard');
       else if (data.user.role === 'employee') router.push('/employee/dashboard');
       else if (data.user.role === 'vendor') router.push('/vendor/dashboard');
@@ -156,6 +186,16 @@ function LoginInner() {
         theme: 'light',
         overlay: '',
         imgFit: 'object-contain opacity-100 p-4'
+      },
+      admin: {
+        badge: 'Admin Portal',
+        title: 'Admin / SubAdmin',
+        subtitle: 'Sign in with your administrator credentials to manage the platform.',
+        image: '/login/venues.jpg',
+        bg: 'bg-slate-50',
+        theme: 'light',
+        overlay: '',
+        imgFit: 'object-contain opacity-100 p-4'
       }
     };
     
@@ -164,7 +204,7 @@ function LoginInner() {
                     selectedRole === 'ambassador' ? 'ambassadorLogin' :
                     selectedRole === 'employee' ? 'employeeLogin' : 'customerLogin';
     
-    if (customImages && customImages[roleKey]) {
+    if (customImages && customImages[roleKey] && meta[selectedRole]) {
       meta[selectedRole].image = customImages[roleKey];
     }
     
@@ -255,7 +295,7 @@ function LoginInner() {
                 <p className="text-gray-500">
                   Login as{' '}
                   <span className="text-primary-600 font-semibold uppercase text-sm tracking-wider">
-                    {selectedRole === 'customer' ? 'Client (User)' : selectedRole === 'owner' ? 'Venue Owner' : selectedRole === 'ambassador' ? 'Venue Ambassador' : 'Vendor'}
+                    {selectedRole === 'customer' ? 'Client (User)' : selectedRole === 'owner' ? 'Venue Owner' : selectedRole === 'ambassador' ? 'Venue Ambassador' : selectedRole === 'admin' ? 'Admin / SubAdmin' : selectedRole === 'employee' ? 'Field Executive' : 'Vendor'}
                   </span>
                 </p>
               </div>

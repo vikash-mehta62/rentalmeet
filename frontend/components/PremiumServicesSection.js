@@ -1,11 +1,13 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import OptimizedImage from '@/components/common/OptimizedImage';
+import { serviceCategories } from '@/data/serviceData';
 import {
   Utensils, Sparkles, Camera, Music, Flower2, Truck, Shield,
-  Package, Star, MapPin, CheckCircle2, ArrowRight, Building2, Info, Briefcase
+  Package, Star, MapPin, CheckCircle2, ArrowRight, Building2, Info, Briefcase,
+  Search, SlidersHorizontal, RotateCcw, X
 } from 'lucide-react';
 
 const CATEGORY_ICONS = {
@@ -19,9 +21,12 @@ const CATEGORY_ICONS = {
   'Decor & Floral': Flower2,
   'Decoration & Flowers': Flower2,
   'Security': Shield,
+  'Security & Bouncer': Shield,
   'Security Services': Shield,
   'Celebrity': Package,
+  'Celebrity / Artist': Package,
   'Logistics & Support': Truck,
+  'Logistic & Support': Truck,
   'Event Management': Package,
   'AV & Tech Equipment': Package,
   'Transportation': Truck,
@@ -40,9 +45,12 @@ const CATEGORY_FALLBACK_IMAGES = {
   'Decor & Floral': 'https://images.unsplash.com/photo-1464366400600-7168b8af9bc3?w=800&q=80',
   'Decoration & Flowers': 'https://images.unsplash.com/photo-1464366400600-7168b8af9bc3?w=800&q=80',
   'Security': 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&q=80',
+  'Security & Bouncer': 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&q=80',
   'Security Services': 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=800&q=80',
   'Celebrity': 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=800&q=80',
+  'Celebrity / Artist': 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?w=800&q=80',
   'Logistics & Support': 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?w=800&q=80',
+  'Logistic & Support': 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?w=800&q=80',
   'Event Management': 'https://images.unsplash.com/photo-1511578314322-379afb476865?w=800&q=80',
   'AV & Tech Equipment': 'https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=800&q=80',
   'Transportation': 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?w=800&q=80',
@@ -54,21 +62,63 @@ export default function PremiumServicesSection() {
   const router = useRouter();
   const [vendorServices, setVendorServices] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [selectedCategory, setSelectedCategory] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [cityInput, setCityInput] = useState('');
+  const [cityFilter, setCityFilter] = useState('');
+  const [sortBy, setSortBy] = useState('recommended');
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
 
   useEffect(() => {
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor-services?limit=16`)
-      .then(r => r.json())
-      .then(d => {
-        if (d.success && Array.isArray(d.services)) {
-          setVendorServices(d.services);
-        }
-        setLoading(false);
-      })
-      .catch((err) => {
-        console.error('Error fetching vendor services:', err);
-        setLoading(false);
-      });
-  }, []);
+    const t = setTimeout(() => setSearchTerm(searchInput.trim()), 300);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setCityFilter(cityInput.trim()), 300);
+    return () => clearTimeout(t);
+  }, [cityInput]);
+
+  const fetchServices = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ limit: '16' });
+      if (selectedCategory) params.set('category', selectedCategory);
+      if (searchTerm) params.set('search', searchTerm);
+      if (cityFilter) params.set('city', cityFilter);
+      if (sortBy && sortBy !== 'recommended') params.set('sort', sortBy);
+
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor-services?${params.toString()}`);
+      const d = await res.json();
+      if (d.success && Array.isArray(d.services)) {
+        setVendorServices(d.services);
+      }
+    } catch (err) {
+      console.error('Error fetching vendor services:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedCategory, searchTerm, cityFilter, sortBy]);
+
+  useEffect(() => {
+    fetchServices();
+  }, [fetchServices]);
+
+  const displayedServices = verifiedOnly
+    ? vendorServices.filter((svc) => svc.isVerified)
+    : vendorServices;
+
+  const hasFilters = Boolean(selectedCategory || searchTerm || cityFilter || sortBy !== 'recommended' || verifiedOnly);
+
+  const buildMoreUrl = () => {
+    const params = new URLSearchParams();
+    if (selectedCategory) params.set('category', selectedCategory);
+    if (searchTerm) params.set('search', searchTerm);
+    if (cityFilter) params.set('city', cityFilter);
+    const qs = params.toString();
+    return qs ? `/other-services?${qs}` : '/other-services';
+  };
 
   return (
     <section className="py-6 lg:py-8 bg-gray-50 dark:bg-slate-900">
@@ -87,6 +137,137 @@ export default function PremiumServicesSection() {
           </p>
         </div>
 
+        {/* Vendor Category Pills + Filter & More Bar */}
+        <div className="mb-6 bg-white dark:bg-slate-800/90 rounded-2xl border border-gray-200/80 dark:border-slate-700 p-3 sm:p-4 shadow-sm space-y-3">
+          {/* Horizontal Category Chips (Mobile-first swipeable) */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+            <button
+              type="button"
+              onClick={() => setSelectedCategory('')}
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                selectedCategory === ''
+                  ? 'bg-[#F59F0A] text-white border-[#F59F0A] shadow-sm'
+                  : 'bg-gray-50 dark:bg-slate-900 text-gray-700 dark:text-slate-200 border-gray-200 dark:border-slate-700 hover:border-amber-300'
+              }`}
+            >
+              <Package className="w-3.5 h-3.5" />
+              All Services
+            </button>
+            {serviceCategories.map((cat) => {
+              const CatIcon = cat.icon || Package;
+              const isSel = selectedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(isSel ? '' : cat.id)}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer"
+                  style={{
+                    backgroundColor: isSel ? cat.iconColor : cat.bg,
+                    borderColor: isSel ? cat.iconColor : cat.border,
+                    color: isSel ? '#ffffff' : cat.iconColor,
+                  }}
+                >
+                  <CatIcon className="w-3.5 h-3.5" />
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Search, City, Verified, Sort & Filter/More */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center pt-2 border-t border-gray-100 dark:border-slate-700/70">
+            <div className="lg:col-span-4 relative flex items-center bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-xl px-3 py-2">
+              <Search className="w-4 h-4 text-primary-500 mr-2 shrink-0" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search catering, photographer, decor..."
+                className="w-full bg-transparent text-xs sm:text-sm text-gray-800 dark:text-slate-100 placeholder-gray-400 outline-none"
+              />
+              {searchInput && (
+                <button type="button" onClick={() => setSearchInput('')} className="text-gray-400 hover:text-gray-600 ml-1">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="lg:col-span-3 relative flex items-center bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-xl px-3 py-2">
+              <MapPin className="w-4 h-4 text-primary-500 mr-2 shrink-0" />
+              <input
+                type="text"
+                value={cityInput}
+                onChange={(e) => setCityInput(e.target.value)}
+                placeholder="City (e.g. Bhopal, Jaipur)"
+                className="w-full bg-transparent text-xs sm:text-sm text-gray-800 dark:text-slate-100 placeholder-gray-400 outline-none"
+              />
+              {cityInput && (
+                <button type="button" onClick={() => setCityInput('')} className="text-gray-400 hover:text-gray-600 ml-1">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="lg:col-span-2">
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                aria-label="Sort vendor services"
+                className="w-full bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-gray-700 dark:text-slate-200 outline-none cursor-pointer"
+              >
+                <option value="recommended">Recommended</option>
+                <option value="price_asc">Price: Low to High</option>
+                <option value="price_desc">Price: High to Low</option>
+                <option value="newest">Newest</option>
+              </select>
+            </div>
+
+            <div className="lg:col-span-3 flex items-center justify-between sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setVerifiedOnly((v) => !v)}
+                className={`inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                  verifiedOnly
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-gray-50 dark:bg-slate-900 text-gray-700 dark:text-slate-200 border-gray-200 dark:border-slate-700 hover:border-emerald-400'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Verified
+              </button>
+
+              {hasFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('');
+                    setSearchInput('');
+                    setSearchTerm('');
+                    setCityInput('');
+                    setCityFilter('');
+                    setSortBy('recommended');
+                    setVerifiedOnly(false);
+                  }}
+                  className="p-2 rounded-xl border border-gray-200 dark:border-slate-700 text-gray-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                  title="Reset service filters"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => router.push(buildMoreUrl())}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-primary-600 hover:bg-slate-800 text-white text-xs font-bold whitespace-nowrap transition-colors shadow-xs"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Filter &amp; More
+              </button>
+            </div>
+          </div>
+        </div>
+
         {/* Actual Vendor Services Grid (4 Columns on Desktop, up to 16 cards max) */}
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
@@ -94,14 +275,14 @@ export default function PremiumServicesSection() {
               <div key={i} className="bg-gray-200 dark:bg-slate-800 rounded-xl h-72 animate-pulse" />
             ))}
           </div>
-        ) : vendorServices.length === 0 ? (
+        ) : displayedServices.length === 0 ? (
           <div className="text-center py-10 bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700">
             <Package className="w-12 h-12 mx-auto text-gray-300 dark:text-slate-600 mb-2" />
-            <p className="text-gray-500 dark:text-slate-400 text-sm font-medium">No vendor services available right now.</p>
+            <p className="text-gray-500 dark:text-slate-400 text-sm font-medium">No vendor services match your selected filter.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-            {vendorServices.map((svc) => {
+            {displayedServices.map((svc) => {
               const Icon = CATEGORY_ICONS[svc.category] || Package;
               const cardImage = svc.featuredImage || svc.images?.[0] || CATEGORY_FALLBACK_IMAGES[svc.category] || '/hero-img.jpg';
               const targetUrl = svc.slug

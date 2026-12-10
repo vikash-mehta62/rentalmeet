@@ -30,8 +30,32 @@ export default function AdminVendorCouponsPage() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(EMPTY);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [discountTypeFilter, setDiscountTypeFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+
+  const categoryOptions = Array.from(
+    new Set(
+      [...services.map((s) => s.category), ...coupons.map((c) => c.service?.category)].filter(Boolean)
+    )
+  ).sort();
+
+  const matchesCouponFilters = (c) => {
+    const expired = Boolean(c.expiryDate && new Date() > new Date(c.expiryDate));
+    if (statusFilter === 'active' && (!c.isActive || expired)) return false;
+    if (statusFilter === 'inactive' && c.isActive !== false) return false;
+    if (statusFilter === 'expired' && !expired) return false;
+    if (discountTypeFilter !== 'all' && c.discountType !== discountTypeFilter) return false;
+    if (categoryFilter !== 'all' && (c.service?.category || '').toLowerCase() !== categoryFilter.toLowerCase()) return false;
+    if (search) {
+      const hay = `${c.code || ''} ${c.service?.title || ''} ${c.serviceVendor?.name || ''} ${c.vendor?.name || ''}`.toLowerCase();
+      if (!hay.includes(search.toLowerCase())) return false;
+    }
+    return matchesDateRange(c.expiryDate || c.createdAt, startDate, endDate);
+  };
+  const filteredCoupons = coupons.filter(matchesCouponFilters);
 
   const inp = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500';
   const lbl = 'block text-xs font-semibold text-gray-600 mb-1';
@@ -150,21 +174,41 @@ export default function AdminVendorCouponsPage() {
   };
 
   return (
-    <AdminLayout title="Vendor Coupons" subtitle="Manage service coupons for vendors">
+    <AdminLayout title="Service Coupons" subtitle="Manage coupons for services">
       <PermissionGuard permission="vendorCoupons">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div className="flex flex-wrap items-center gap-2">
             <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}
               placeholder="Search code, service, vendor..."
               className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white" />
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs font-semibold bg-white">
+              <option value="all">All Status</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+              <option value="expired">Expired</option>
+            </select>
+            <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs font-semibold bg-white">
+              <option value="all">All Categories</option>
+              {categoryOptions.map((cat) => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
+            <select value={discountTypeFilter} onChange={(e) => setDiscountTypeFilter(e.target.value)}
+              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs font-semibold bg-white">
+              <option value="all">All Types</option>
+              <option value="percentage">Percentage (%)</option>
+              <option value="fixed">Fixed (₹)</option>
+            </select>
             <span className="text-xs text-gray-500">From</span>
             <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)}
               className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
             <span className="text-xs text-gray-500">To</span>
             <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
               className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
-            {(search || startDate || endDate) && (
-              <button type="button" onClick={() => { setSearch(''); setStartDate(''); setEndDate(''); }}
+            {(search || statusFilter !== 'all' || categoryFilter !== 'all' || discountTypeFilter !== 'all' || startDate || endDate) && (
+              <button type="button" onClick={() => { setSearch(''); setStatusFilter('all'); setCategoryFilter('all'); setDiscountTypeFilter('all'); setStartDate(''); setEndDate(''); }}
                 className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
                 Reset
               </button>
@@ -174,18 +218,14 @@ export default function AdminVendorCouponsPage() {
             <button
               type="button"
               onClick={() => {
-                const list = coupons.filter(c =>
-                  (!search || (String(c.code || '') + ' ' + String(c.service?.title || '') + ' ' + String(c.vendor?.name || '')).toLowerCase().includes(search.toLowerCase())) &&
-                  matchesDateRange(c.expiryDate || c.createdAt, startDate, endDate)
-                );
                 downloadCsv(
                   'admin-vendor-coupons',
                   ['Sr. No.', 'Code', 'Service', 'Vendor', 'Discount Type', 'Discount Value', 'Used', 'Max Uses', 'Expiry', 'Active'],
-                  list.map((c, i) => [
+                  filteredCoupons.map((c, i) => [
                     i + 1,
                     c.code || '',
                     c.service?.title || 'All Services',
-                    c.vendor?.name || '',
+                    c.serviceVendor?.name || c.vendor?.name || '',
                     c.discountType || '',
                     c.discountValue || 0,
                     c.usedCount || 0,
@@ -340,11 +380,12 @@ export default function AdminVendorCouponsPage() {
                 <tr>
                   <td colSpan={9} className="text-center py-12 text-gray-400">No vendor coupons yet.</td>
                 </tr>
+              ) : filteredCoupons.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="text-center py-12 text-gray-400">No coupons match your filters.</td>
+                </tr>
               ) : (
-                coupons.filter(c =>
-                  (!search || (String(c.code || '') + ' ' + String(c.service?.title || '') + ' ' + String(c.vendor?.name || '')).toLowerCase().includes(search.toLowerCase())) &&
-                  matchesDateRange(c.expiryDate || c.createdAt, startDate, endDate)
-                ).map((c, idx) => (
+                filteredCoupons.map((c, idx) => (
                   <tr key={c._id} className="hover:bg-gray-50">
                     <td className="px-4 py-3 text-xs font-semibold text-gray-500">{idx + 1}</td>
                     <td className="px-4 py-3">

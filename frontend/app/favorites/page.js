@@ -237,7 +237,7 @@ export default function FavoritesPage() {
                   const image = venue.images?.[0] || '/placeholder-venue.jpg';
                   const city = venue.location?.city || '';
                   const area = venue.location?.area || venue.location?.address || '';
-                  const displayLoc = [area, city].filter(Boolean).join(', ') || 'Bhopal, India';
+                  const displayLoc = [area, city].filter(Boolean).join(', ') || 'Location unavailable';
 
                   // Derive pricing display
                   const p = venue.pricing || {};
@@ -313,7 +313,7 @@ export default function FavoritesPage() {
                           <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white text-xs">
                             <div className="flex items-center gap-1 font-semibold">
                               <MapPin className="w-3.5 h-3.5 text-primary-400 flex-shrink-0" />
-                              <span className="truncate">{city || 'Bhopal'}</span>
+                              <span className="truncate">{city || '—'}</span>
                             </div>
                             {venue.capacity?.maximum && (
                               <div className="flex items-center gap-1 bg-black/40 px-2 py-0.5 rounded-full backdrop-blur-sm">

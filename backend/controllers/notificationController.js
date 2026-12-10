@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const Notification = require('../models/Notification');
+const PushNotificationLog = require('../models/PushNotificationLog');
 const Device = require('../models/Device');
 const NotificationTopic = require('../models/NotificationTopic');
 const User = require('../models/User');
@@ -184,39 +185,71 @@ exports.sendManualNotification = async (req, res) => {
 
     const payloadData = {
       ...(link && { link }),
-      targetType
+      targetType,
+      __skipLog: true
     };
 
     let result = { success: false, reason: 'Unknown target type' };
+    let recipientCount = 0;
 
     if (targetType === 'all') {
+      recipientCount = await Device.countDocuments();
       result = await pushService.sendPushToAll(title, body, 'system', payloadData, imageUrl);
     } else if (['vendor', 'owner', 'customer'].includes(targetType)) {
+      recipientCount = await Device.countDocuments({ role: targetType });
       result = await pushService.sendPushToRole(targetType, title, body, 'system', payloadData, imageUrl);
     } else if (targetType === 'topic') {
       if (!targetTopic) {
         return res.status(400).json({ success: false, message: 'targetTopic slug is required when targetType is topic' });
       }
+      recipientCount = await Device.countDocuments({ topics: targetTopic });
       result = await pushService.sendPushToTopic(targetTopic, title, body, payloadData, imageUrl);
     }
+
+    const senderRole = req.user?.role === 'subadmin' ? 'subadmin' : (req.user?.role || 'admin');
+    const senderName = req.user?.name || req.user?.email || (senderRole === 'subadmin' ? 'Subadmin' : 'Admin');
 
     // Save manual push notification log in DB history
     const logData = {
       targetType,
       targetTopic: targetType === 'topic' ? targetTopic : undefined,
       link,
+      senderId: req.user?._id,
+      senderName,
+      senderEmail: req.user?.email || '',
+      senderRole,
       successCount: result.successCount || 0,
       failureCount: result.failureCount || 0
     };
 
-    await Notification.create({
+    const notifDoc = await Notification.create({
       title,
       body,
       imageUrl: imageUrl || '',
       type: 'manual',
-      userId: null,
-      role: 'admin',
+      userId: req.user?._id || null,
+      role: senderRole,
       isForGuest: targetType === 'all',
+      data: logData
+    });
+
+    await pushService.recordPushLog({
+      title,
+      body,
+      imageUrl: imageUrl || '',
+      link: link || '',
+      sender: req.user?._id || null,
+      senderName,
+      senderEmail: req.user?.email || '',
+      senderRole,
+      source: 'manual',
+      targetType,
+      targetValue: targetType === 'topic' ? targetTopic : targetType,
+      targetRole: targetType,
+      recipientCount: recipientCount || result.successCount || 0,
+      pushResult: result,
+      hasInApp: true,
+      legacyNotificationId: notifDoc._id,
       data: logData
     });
 
@@ -234,12 +267,100 @@ exports.sendManualNotification = async (req, res) => {
   }
 };
 
+// Sync legacy manual/owner/remark Notification rows into PushNotificationLog idempotently
+const syncLegacyPushLogs = async () => {
+  try {
+    const legacyRows = await Notification.find({
+      $or: [
+        { type: 'manual' },
+        { role: 'owner_sent_history' },
+        { type: 'venue_remark' }
+      ]
+    })
+      .populate('userId', 'name email role')
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .lean();
+
+    if (!legacyRows.length) return;
+
+    const existing = await PushNotificationLog.find({
+      legacyNotificationId: { $in: legacyRows.map((r) => r._id) }
+    })
+      .select('legacyNotificationId')
+      .lean();
+    const existingSet = new Set(existing.map((e) => String(e.legacyNotificationId)));
+
+    const docsToInsert = [];
+    for (const row of legacyRows) {
+      if (existingSet.has(String(row._id))) continue;
+
+      const isOwner = row.role === 'owner_sent_history' || row.type === 'owner_broadcast';
+      const isRemark = row.type === 'venue_remark';
+      const inferredRole = isOwner
+        ? 'owner'
+        : isRemark
+        ? 'ambassador'
+        : row.data?.senderRole || (row.userId?.role === 'subadmin' ? 'subadmin' : 'admin');
+      const inferredName = isOwner
+        ? row.userId?.name || 'Venue Owner'
+        : isRemark
+        ? row.data?.ambassadorName || 'Ambassador'
+        : row.data?.senderName || row.userId?.name || (inferredRole === 'subadmin' ? 'Subadmin' : 'Admin');
+
+      const successCount = Number(row.data?.successCount || 0);
+      const failureCount = Number(row.data?.failureCount || 0);
+      const status = successCount > 0 && failureCount > 0 ? 'partial' : successCount > 0 ? 'sent' : 'in_app_only';
+
+      docsToInsert.push({
+        title: row.title || 'Notification',
+        body: row.body || '',
+        imageUrl: row.imageUrl || '',
+        link: row.data?.link || row.data?.actionLink || '',
+        sender: row.userId?._id || null,
+        senderName: inferredName,
+        senderEmail: row.userId?.email || row.data?.senderEmail || '',
+        senderRole: inferredRole,
+        source: isOwner ? 'owner_broadcast' : isRemark ? 'venue_remark' : 'manual',
+        targetType: isOwner
+          ? row.data?.targetAudience || 'all_customers'
+          : isRemark
+          ? 'admin'
+          : row.data?.targetType || 'all',
+        targetValue: isOwner
+          ? row.data?.venueName || row.data?.targetAudience || 'All Customers'
+          : isRemark
+          ? row.data?.sku || 'Admin'
+          : row.data?.targetTopic || row.data?.targetType || 'all',
+        targetRole: isOwner ? 'customer' : isRemark ? 'admin' : row.data?.targetType || 'all',
+        venue: row.data?.venueId || null,
+        venueName: row.data?.venueName || '',
+        recipientCount: Number(row.data?.deliveredCount || successCount || 1),
+        successCount,
+        failureCount,
+        status,
+        legacyNotificationId: row._id,
+        data: row.data || {},
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt
+      });
+    }
+
+    if (docsToInsert.length > 0) {
+      await PushNotificationLog.insertMany(docsToInsert, { ordered: false }).catch(() => {});
+    }
+  } catch (err) {
+    console.error('[PUSH LOG] Legacy sync skipped:', err.message);
+  }
+};
+
 // @desc    Get manual notification history logs
 // @route   GET /api/notifications/manual-history
 // @access  Private (Admin/Subadmin)
 exports.getManualHistory = async (req, res) => {
   try {
     const history = await Notification.find({ type: 'manual' })
+      .populate('userId', 'name email role')
       .sort({ createdAt: -1 })
       .limit(100);
 
@@ -249,6 +370,136 @@ exports.getManualHistory = async (req, res) => {
     });
   } catch (error) {
     console.error('Error fetching manual history:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get unified push notification history across Admin, SubAdmin, Owner, Vendor, Ambassador & System
+// @route   GET /api/notifications/history
+// @access  Private (Admin/Subadmin)
+exports.getPushHistory = async (req, res) => {
+  try {
+    await syncLegacyPushLogs();
+
+    const {
+      search = '',
+      senderRole = 'all',
+      source = 'all',
+      targetType = 'all',
+      status = 'all',
+      startDate = '',
+      endDate = '',
+      page = 1,
+      limit = 50
+    } = req.query;
+
+    const filter = {};
+
+    if (senderRole && senderRole !== 'all') {
+      filter.senderRole = senderRole;
+    }
+
+    if (source && source !== 'all') {
+      filter.source = source;
+    }
+
+    if (targetType && targetType !== 'all') {
+      if (targetType === 'all_devices') {
+        filter.targetType = 'all';
+      } else {
+        filter.targetType = targetType;
+      }
+    }
+
+    if (status && status !== 'all') {
+      filter.status = status;
+    }
+
+    if (startDate || endDate) {
+      filter.createdAt = {};
+      if (startDate) {
+        filter.createdAt.$gte = new Date(startDate);
+      }
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        filter.createdAt.$lte = end;
+      }
+    }
+
+    if (search && String(search).trim()) {
+      const regex = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [
+        { title: regex },
+        { body: regex },
+        { senderName: regex },
+        { senderEmail: regex },
+        { venueName: regex },
+        { bookingNumber: regex },
+        { targetValue: regex }
+      ];
+    }
+
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(500, Math.max(1, parseInt(limit, 10) || 50));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [logs, total, aggStats] = await Promise.all([
+      PushNotificationLog.find(filter)
+        .populate('sender', 'name email role')
+        .populate('venue', 'businessName sku')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
+      PushNotificationLog.countDocuments(filter),
+      PushNotificationLog.aggregate([
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            adminCount: { $sum: { $cond: [{ $eq: ['$senderRole', 'admin'] }, 1, 0] } },
+            subadminCount: { $sum: { $cond: [{ $eq: ['$senderRole', 'subadmin'] }, 1, 0] } },
+            ownerCount: { $sum: { $cond: [{ $eq: ['$senderRole', 'owner'] }, 1, 0] } },
+            vendorCount: { $sum: { $cond: [{ $eq: ['$senderRole', 'vendor'] }, 1, 0] } },
+            ambassadorCount: { $sum: { $cond: [{ $eq: ['$senderRole', 'ambassador'] }, 1, 0] } },
+            systemCount: { $sum: { $cond: [{ $eq: ['$senderRole', 'system'] }, 1, 0] } },
+            fcmSentCount: { $sum: { $cond: [{ $in: ['$status', ['sent', 'partial']] }, 1, 0] } },
+            inAppOnlyCount: { $sum: { $cond: [{ $eq: ['$status', 'in_app_only'] }, 1, 0] } },
+            totalSuccessDevices: { $sum: '$successCount' },
+            totalFailedDevices: { $sum: '$failureCount' }
+          }
+        }
+      ])
+    ]);
+
+    const stats = aggStats[0] || {
+      total: 0,
+      adminCount: 0,
+      subadminCount: 0,
+      ownerCount: 0,
+      vendorCount: 0,
+      ambassadorCount: 0,
+      systemCount: 0,
+      fcmSentCount: 0,
+      inAppOnlyCount: 0,
+      totalSuccessDevices: 0,
+      totalFailedDevices: 0
+    };
+
+    res.json({
+      success: true,
+      logs,
+      stats,
+      pagination: {
+        total,
+        page: pageNum,
+        limit: limitNum,
+        pages: Math.ceil(total / limitNum) || 1
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching unified push history:', error);
     res.status(500).json({ success: false, message: error.message });
   }
 };

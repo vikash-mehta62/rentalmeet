@@ -5,7 +5,10 @@
   "main": "server.js",
   "scripts": {
     "dev": "node swagger.js && nodemon server.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "dev:test": "node scripts/startTestServer.js",
+    "seed:test": "node scripts/seedTestData.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1069.0",

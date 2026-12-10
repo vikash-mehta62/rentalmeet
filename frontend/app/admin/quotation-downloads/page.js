@@ -4,8 +4,9 @@ import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/lib/store';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
-import { FileText, Building2, Search, Download, Printer, ChevronDown, ChevronUp, FileDown } from 'lucide-react';
+import { FileText, Building2, Search, Download, Printer, ChevronDown, ChevronUp, FileDown, RotateCcw } from 'lucide-react';
 import { matchesDateRange } from '@/lib/csvExport';
+import StateCityFilter from '@/components/common/StateCityFilter';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 
@@ -13,8 +14,13 @@ export default function AdminQuotationDownloads() {
   const { token } = useAuthStore();
   const [records, setRecords] = useState([]);
   const [venues, setVenues] = useState([]);
+  const [venueTypes, setVenueTypes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [venueFilter, setVenueFilter] = useState('');
+  const [venueTypeFilter, setVenueTypeFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
+  const [eventTypeFilter, setEventTypeFilter] = useState('all');
   const [actionFilter, setActionFilter] = useState('');
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState(null);
@@ -22,7 +28,7 @@ export default function AdminQuotationDownloads() {
   const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
-    if (token) { fetchVenues(); fetchRecords(); }
+    if (token) { fetchVenues(); fetchVenueTypes(); fetchRecords(); }
   }, [token]);
 
   useEffect(() => {
@@ -39,10 +45,18 @@ export default function AdminQuotationDownloads() {
     } catch {}
   };
 
+  const fetchVenueTypes = async () => {
+    try {
+      const res = await fetch(`${API}/venue-types`);
+      const data = await res.json();
+      if (data.success && Array.isArray(data.venueTypes)) setVenueTypes(data.venueTypes);
+    } catch {}
+  };
+
   const fetchRecords = async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ limit: 500 });
       if (venueFilter) params.set('venueId', venueFilter);
       const res = await fetch(`${API}/admin/quotation-downloads?${params}`, {
         headers: { Authorization: `Bearer ${token}` }
@@ -53,7 +67,36 @@ export default function AdminQuotationDownloads() {
     setLoading(false);
   };
 
+  const extraStates = [
+    ...venues.map(v => v.location?.state),
+    ...records.map(r => r.venueSnapshot?.state || r.venue?.location?.state),
+  ].filter(Boolean);
+
+  const extraCities = [
+    ...venues.map(v => ({ state: v.location?.state, city: v.location?.city })),
+    ...records.map(r => ({
+      state: r.venueSnapshot?.state || r.venue?.location?.state,
+      city: r.venueSnapshot?.city || r.venue?.location?.city,
+    })),
+  ].filter(x => x.city);
+
+  const eventTypeOptions = Array.from(
+    new Set(records.map(r => r.customerSnapshot?.eventType).filter(Boolean))
+  ).sort();
+
+  const matchingDropdownVenues = venues.filter(v => {
+    if (stateFilter !== 'all' && !(v.location?.state || '').toLowerCase().includes(stateFilter.toLowerCase())) return false;
+    if (cityFilter !== 'all' && !(v.location?.city || '').toLowerCase().includes(cityFilter.toLowerCase())) return false;
+    if (venueTypeFilter !== 'all' && !(v.venueType || '').toLowerCase().includes(venueTypeFilter.toLowerCase())) return false;
+    return true;
+  });
+
   const filtered = records.filter(r => {
+    const recState = (r.venueSnapshot?.state || r.venue?.location?.state || '').toLowerCase();
+    const recCity = (r.venueSnapshot?.city || r.venue?.location?.city || '').toLowerCase();
+    const recVenueType = (r.venue?.venueType || venues.find(v => String(v._id) === String(r.venue?._id || r.venue))?.venueType || '').toLowerCase();
+    const recEvent = (r.customerSnapshot?.eventType || '').toLowerCase();
+
     const matchSearch = !search ||
       r.customerSnapshot?.name?.toLowerCase().includes(search.toLowerCase()) ||
       r.customerSnapshot?.email?.toLowerCase().includes(search.toLowerCase()) ||
@@ -62,9 +105,25 @@ export default function AdminQuotationDownloads() {
       r.customerSnapshot?.eventType?.toLowerCase().includes(search.toLowerCase()) ||
       r.venueSnapshot?.businessName?.toLowerCase().includes(search.toLowerCase());
     const matchAction = !actionFilter || r.action === actionFilter;
+    const matchState = stateFilter === 'all' || recState.includes(stateFilter.toLowerCase());
+    const matchCity = cityFilter === 'all' || recCity.includes(cityFilter.toLowerCase());
+    const matchVenueType = venueTypeFilter === 'all' || recVenueType.includes(venueTypeFilter.toLowerCase());
+    const matchEventType = eventTypeFilter === 'all' || recEvent === eventTypeFilter.toLowerCase();
     const matchDate = matchesDateRange(r.downloadedAt || r.createdAt, startDate, endDate);
-    return matchSearch && matchAction && matchDate;
+    return matchSearch && matchAction && matchState && matchCity && matchVenueType && matchEventType && matchDate;
   });
+
+  const resetAllFilters = () => {
+    setSearch('');
+    setVenueFilter('');
+    setVenueTypeFilter('all');
+    setStateFilter('all');
+    setCityFilter('all');
+    setEventTypeFilter('all');
+    setActionFilter('');
+    setStartDate('');
+    setEndDate('');
+  };
 
   // Group by venue for summary
   const venueSummary = filtered.reduce((acc, r) => {
@@ -111,7 +170,7 @@ export default function AdminQuotationDownloads() {
   };
 
   return (
-    <AdminLayout title="Quotation Downloads" subtitle={`${filtered.length} records`}>
+    <AdminLayout title="Venue Quotation Downloads" subtitle={`${filtered.length} records`}>
       <PermissionGuard permission="quotations">
 
       {/* Venue-wise Summary Cards */}
@@ -136,55 +195,82 @@ export default function AdminQuotationDownloads() {
       )}
 
       {/* Filters */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-soft p-4 mb-6 flex flex-col md:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search by name, email, phone, event, venue or quotation no..."
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500"
+      <div className="bg-white rounded-xl border border-gray-100 shadow-soft p-4 mb-6 space-y-3">
+        <div className="flex flex-wrap gap-3 items-center">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+            <input
+              type="text"
+              placeholder="Search by name, email, phone, event, venue or quotation no..."
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-primary-500"
+            />
+          </div>
+
+          <StateCityFilter
+            stateValue={stateFilter}
+            cityValue={cityFilter}
+            onStateChange={(val) => { setStateFilter(val); setVenueFilter(''); }}
+            onCityChange={(val) => { setCityFilter(val); setVenueFilter(''); }}
+            extraStates={extraStates}
+            extraCities={extraCities}
           />
-        </div>
-        <div className="relative">
-          <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+
           <select
-            value={venueFilter}
-            onChange={e => setVenueFilter(e.target.value)}
-            className="pl-9 pr-8 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 bg-white min-w-[200px]"
+            value={venueTypeFilter}
+            onChange={e => { setVenueTypeFilter(e.target.value); setVenueFilter(''); }}
+            className="px-3 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 bg-white min-w-[165px]"
           >
-            <option value="">All Venues</option>
-            {venues.map(v => <option key={v._id} value={v._id}>{v.businessName}</option>)}
+            <option value="all">All Venue Types</option>
+            {venueTypes.map(vt => (
+              <option key={vt._id || vt.name} value={vt.name}>{vt.name}</option>
+            ))}
           </select>
         </div>
-        <select
-          value={actionFilter}
-          onChange={e => setActionFilter(e.target.value)}
-          className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 bg-white"
-        >
-          <option value="">All Actions</option>
-          <option value="download">PDF Download</option>
-          <option value="print">Print</option>
-        </select>
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs text-gray-500">From</span>
-          <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
-            className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
-          <span className="text-xs text-gray-500">To</span>
-          <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
-            className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
-          {(startDate || endDate) && (
-            <button type="button" onClick={() => { setStartDate(''); setEndDate(''); }}
-              className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
-              Clear
+
+        <div className="flex flex-wrap gap-3 items-center justify-between pt-2 border-t border-gray-100">
+          <div className="flex flex-wrap gap-2.5 items-center">
+            <select
+              value={eventTypeFilter}
+              onChange={e => setEventTypeFilter(e.target.value)}
+              className="px-3 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 bg-white"
+            >
+              <option value="all">All Event Types</option>
+              {eventTypeOptions.map(ev => <option key={ev} value={ev}>{ev}</option>)}
+            </select>
+
+            <select
+              value={actionFilter}
+              onChange={e => setActionFilter(e.target.value)}
+              className="px-3 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 bg-white"
+            >
+              <option value="">All Actions</option>
+              <option value="download">PDF Download</option>
+              <option value="print">Print</option>
+            </select>
+
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-gray-500">From</span>
+              <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
+                className="px-2.5 py-2 border border-gray-300 rounded-xl text-xs bg-white" />
+              <span className="text-xs text-gray-500">To</span>
+              <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
+                className="px-2.5 py-2 border border-gray-300 rounded-xl text-xs bg-white" />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={resetAllFilters}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl">
+              <RotateCcw className="w-3.5 h-3.5" /> Reset
             </button>
-          )}
+            <button onClick={handleExportCSV} disabled={filtered.length === 0}
+              className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-xl text-sm font-semibold disabled:opacity-50">
+              <FileDown className="w-4 h-4" /> CSV
+            </button>
+          </div>
         </div>
-        <button onClick={handleExportCSV} disabled={filtered.length === 0}
-          className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50">
-          <FileDown className="w-4 h-4" /> CSV
-        </button>
       </div>
 
       {/* Records */}

@@ -1,11 +1,14 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useForm } from 'react-hook-form';
 import { useVenueFormStore } from '@/lib/store';
 import toast from 'react-hot-toast';
 import { MapPin, Navigation, Building, Map, ParkingCircle, Bus, Train, Locate } from 'lucide-react';
 import StateCitySelect from '@/components/vendor/StateCitySelect';
+
+const LocationPinPicker = dynamic(() => import('@/components/map/LocationPinPicker'), { ssr: false });
 
 const parkingOptions = ['Free', 'Paid', 'Limited', 'None'];
 
@@ -220,6 +223,15 @@ export default function Step2Location() {
             <span className="mr-1">⚠️</span> {errors.googleMapLink.message}
           </p>
         )}
+        <LocationPinPicker
+          googleMapLink={watch('googleMapLink')}
+          city={selectedCity?.name || ''}
+          state={selectedState?.name || ''}
+          onPickLocation={({ googleMapLink }) => {
+            setValue('googleMapLink', googleMapLink, { shouldValidate: true, shouldDirty: true });
+          }}
+          className="mt-3"
+        />
       </div>
 
       {/* Parking Details */}

@@ -2,13 +2,27 @@ const Venue = require('../models/Venue');
 const Booking = require('../models/Booking');
 const CommissionSettings = require('../models/CommissionSettings');
 const TermsConditions = require('../models/TermsConditions');
-const { sendVenueApprovalEmail, sendVenueRejectionEmail } = require('../utils/emailService');
+const {
+  sendVenueApprovalEmail,
+  sendVenueRejectionEmail,
+  sendAmbassadorStatusEmail,
+  sendAmbassadorPayoutStatusEmail
+} = require('../utils/emailService');
 const User = require('../models/User');
 const { normalizeCustomPlatformFee, normalizeCustomGST } = require('../utils/venuePricing');
 const { logAudit, logStatusChange, extractClientIp } = require('../utils/auditLogger');
 const { encrypt } = require('../utils/encryption');
 const memoryCache = require('../utils/cache');
-const { resolveVenueTypes } = require('../utils/venueTypeHelper');
+const { resolveVenueTypes, buildVenueTypeQueryRegex } = require('../utils/venueTypeHelper');
+const {
+  startOfDayIST,
+  endOfDayIST,
+  addDaysIST,
+  startOfMonthIST,
+  endOfMonthIST,
+  startOfYearIST,
+  endOfYearIST
+} = require('../utils/istDate');
 
 // @desc    Get pending venues
 // @route   GET /api/admin/venues/pending
@@ -604,7 +618,23 @@ exports.adminQuickEditVenue = async (req, res) => {
     if (servicesAvailable !== undefined) venue.servicesAvailable = servicesAvailable;
     if (rulesAndPolicies !== undefined) venue.rulesAndPolicies = rulesAndPolicies;
     if (cancellationPolicy !== undefined) venue.cancellationPolicy = cancellationPolicy;
-    if (taxSettings !== undefined) venue.taxSettings = taxSettings;
+    if (taxSettings && typeof taxSettings === 'object') {
+      const rawType = String(taxSettings.taxType || taxSettings.gstType || '').trim();
+      const mappedType =
+        rawType === 'Not Applicable' ? 'GST Not Applicable'
+        : rawType === 'Included (Inclusive)' ? 'GST Included'
+        : rawType === 'Extra (Exclusive)' ? 'GST Extra'
+        : ['GST Included', 'GST Extra', 'GST Not Applicable'].includes(rawType) ? rawType
+        : (venue.taxSettings?.taxType || 'GST Not Applicable');
+      const nextRate = mappedType === 'GST Not Applicable'
+        ? 0
+        : (taxSettings.gstRate !== undefined && taxSettings.gstRate !== '' ? Number(taxSettings.gstRate) || 0 : (venue.taxSettings?.gstRate ?? 18));
+      venue.taxSettings = {
+        taxType: mappedType,
+        gstRate: nextRate,
+        gstin: (taxSettings.gstin !== undefined ? String(taxSettings.gstin).trim().toUpperCase() : (venue.taxSettings?.gstin || ''))
+      };
+    }
     if (socialLinks !== undefined) venue.socialLinks = socialLinks;
 
     if (venueType !== undefined || req.body.venueTypeIds !== undefined) {
@@ -653,7 +683,8 @@ exports.adminQuickEditVenue = async (req, res) => {
           carsCapacity: Number(pd.carsCapacity || pd.cars?.capacity || 0),
           twoWheelerCapacity: Number(pd.twoWheelerCapacity || pd.twoWheelers?.capacity || 0),
           carCharges: Number(pd.carCharges || pd.cars?.chargePerVehicle || 0),
-          twoWheelerCharges: Number(pd.twoWheelerCharges || pd.twoWheelers?.chargePerVehicle || 0)
+          twoWheelerCharges: Number(pd.twoWheelerCharges || pd.twoWheelers?.chargePerVehicle || 0),
+          valetAvailable: Boolean(pd.valetAvailable || pd.valetParking)
         };
       }
     }
@@ -693,6 +724,13 @@ exports.adminQuickEditVenue = async (req, res) => {
       if (pricing.perPax !== undefined) venue.pricing.perPax = pricing.perPax;
       if (pricing.customPricing !== undefined) venue.pricing.customPricing = pricing.customPricing;
       if (pricing.package !== undefined) venue.pricing.package = pricing.package;
+      if (!pricing.perHour && !pricing.halfDay && !pricing.fullDay) {
+        const { syncPricingLegacyRates } = require('../utils/venueSyncHelper');
+        syncPricingLegacyRates(venue.pricing, { overwriteExisting: true });
+      } else {
+        const { syncPricingLegacyRates } = require('../utils/venueSyncHelper');
+        syncPricingLegacyRates(venue.pricing, { overwriteExisting: false });
+      }
     }
 
     // Availability
@@ -880,10 +918,14 @@ exports.adminQuickEditVenue = async (req, res) => {
     await venue.save();
     memoryCache.delByPrefix('venues:');
 
+    const { safeDecryptBankDetails } = require('../utils/encryption');
+    const venueObj = venue.toObject ? venue.toObject() : { ...venue };
+    if (venueObj.bankDetails) venueObj.bankDetails = safeDecryptBankDetails(venueObj.bankDetails);
+
     res.json({
       success: true,
       message: 'Venue details updated successfully! ✅',
-      venue
+      venue: venueObj
     });
   } catch (error) {
     console.error('Admin quick edit venue error:', error);
@@ -951,6 +993,9 @@ exports.getPlatformSettings = async (req, res) => {
     if (!settingsObj.venueCostSlabs || settingsObj.venueCostSlabs.length === 0) {
       settingsObj.venueCostSlabs = PlatformSettings.DEFAULT_VENUE_COST_SLABS;
     }
+    if (!settingsObj.venueOwnerCostSlabs || settingsObj.venueOwnerCostSlabs.length === 0) {
+      settingsObj.venueOwnerCostSlabs = PlatformSettings.DEFAULT_VENUE_OWNER_COST_SLABS;
+    }
     
     res.json({
       success: true,
@@ -974,10 +1019,12 @@ exports.updatePlatformSettings = async (req, res) => {
     const { 
       gstRate, platformFeeType, platformFeeValue, platformFeePercentage,
       venueCGST, venueSGST, venueHSN, platformCGST, platformSGST,
-      venueCostSlabs, venueCustomMultiplierRule,
+      venueCostSlabsEnabled, venueOwnerCostSlabsEnabled,
+      venueCostSlabs, venueOwnerCostSlabs, venueCustomMultiplierRule,
       // Service fields
       serviceCGST, serviceSGST, serviceHSN, servicePlatformFee, servicePlatformCGST, servicePlatformSGST, serviceCategoryRates
     } = req.body;
+    const parseBoolFlag = (v) => v === true || v === 'true';
     
     const feeValue = platformFeeValue !== undefined ? platformFeeValue : platformFeePercentage;
     let settings = await PlatformSettings.findOne();
@@ -1002,7 +1049,10 @@ exports.updatePlatformSettings = async (req, res) => {
       if (servicePlatformCGST !== undefined) settings.servicePlatformCGST = servicePlatformCGST;
       if (servicePlatformSGST !== undefined) settings.servicePlatformSGST = servicePlatformSGST;
       if (serviceCategoryRates !== undefined) settings.serviceCategoryRates = typeof serviceCategoryRates === 'string' ? JSON.parse(serviceCategoryRates) : serviceCategoryRates;
+      if (venueCostSlabsEnabled !== undefined) settings.venueCostSlabsEnabled = parseBoolFlag(venueCostSlabsEnabled);
+      if (venueOwnerCostSlabsEnabled !== undefined) settings.venueOwnerCostSlabsEnabled = parseBoolFlag(venueOwnerCostSlabsEnabled);
       if (venueCostSlabs !== undefined) settings.venueCostSlabs = typeof venueCostSlabs === 'string' ? JSON.parse(venueCostSlabs) : venueCostSlabs;
+      if (venueOwnerCostSlabs !== undefined) settings.venueOwnerCostSlabs = typeof venueOwnerCostSlabs === 'string' ? JSON.parse(venueOwnerCostSlabs) : venueOwnerCostSlabs;
       if (venueCustomMultiplierRule !== undefined) settings.venueCustomMultiplierRule = typeof venueCustomMultiplierRule === 'string' ? JSON.parse(venueCustomMultiplierRule) : venueCustomMultiplierRule;
       
       if (req.files) {
@@ -1019,16 +1069,19 @@ exports.updatePlatformSettings = async (req, res) => {
       await settings.save();
     } else {
       const newSettings = {
-        gstRate: gstRate || 18, platformFeeType: platformFeeType || 'percentage',
-        platformFeeValue: feeValue || 5,
-        platformFeePercentage: (platformFeeType || 'percentage') === 'percentage' ? (feeValue || 5) : 0,
-        venueCGST: venueCGST || 9, venueSGST: venueSGST || 9, venueHSN: venueHSN || '',
-        platformCGST: platformCGST || 9, platformSGST: platformSGST || 9,
-        serviceCGST: serviceCGST || 9, serviceSGST: serviceSGST || 9,
-        serviceHSN: serviceHSN || '', servicePlatformFee: servicePlatformFee || 5,
-        servicePlatformCGST: servicePlatformCGST || 9, servicePlatformSGST: servicePlatformSGST || 9,
+        gstRate: gstRate ?? 18, platformFeeType: platformFeeType || 'percentage',
+        platformFeeValue: feeValue ?? 5,
+        platformFeePercentage: (platformFeeType || 'percentage') === 'percentage' ? (feeValue ?? 5) : 0,
+        venueCGST: venueCGST ?? 9, venueSGST: venueSGST ?? 9, venueHSN: venueHSN || '',
+        platformCGST: platformCGST ?? 9, platformSGST: platformSGST ?? 9,
+        serviceCGST: serviceCGST ?? 9, serviceSGST: serviceSGST ?? 9,
+        serviceHSN: serviceHSN || '', servicePlatformFee: servicePlatformFee ?? 5,
+        servicePlatformCGST: servicePlatformCGST ?? 9, servicePlatformSGST: servicePlatformSGST ?? 9,
         serviceCategoryRates: serviceCategoryRates ? (typeof serviceCategoryRates === 'string' ? JSON.parse(serviceCategoryRates) : serviceCategoryRates) : [],
+        venueCostSlabsEnabled: venueCostSlabsEnabled !== undefined ? parseBoolFlag(venueCostSlabsEnabled) : true,
+        venueOwnerCostSlabsEnabled: venueOwnerCostSlabsEnabled !== undefined ? parseBoolFlag(venueOwnerCostSlabsEnabled) : true,
         venueCostSlabs: venueCostSlabs ? (typeof venueCostSlabs === 'string' ? JSON.parse(venueCostSlabs) : venueCostSlabs) : PlatformSettings.DEFAULT_VENUE_COST_SLABS,
+        venueOwnerCostSlabs: venueOwnerCostSlabs ? (typeof venueOwnerCostSlabs === 'string' ? JSON.parse(venueOwnerCostSlabs) : venueOwnerCostSlabs) : PlatformSettings.DEFAULT_VENUE_OWNER_COST_SLABS,
         venueCustomMultiplierRule: venueCustomMultiplierRule ? (typeof venueCustomMultiplierRule === 'string' ? JSON.parse(venueCustomMultiplierRule) : venueCustomMultiplierRule) : undefined,
         updatedBy: req.user.id
       };
@@ -1044,7 +1097,8 @@ exports.updatePlatformSettings = async (req, res) => {
       }
       settings = await PlatformSettings.create(newSettings);
     }
-    
+
+    memoryCache.del('public:service-platform-settings');
     res.json({ success: true, message: 'Platform settings updated successfully', settings });
   } catch (error) {
     console.error('Platform settings update error:', error);
@@ -1093,6 +1147,8 @@ exports.getDashboardStats = async (req, res) => {
     const totalVenues = await Venue.countDocuments();
     const pendingVenues = await Venue.countDocuments({ status: 'pending' });
     const approvedVenues = await Venue.countDocuments({ status: 'approved' });
+    const rejectedVenues = await Venue.countDocuments({ status: 'rejected' });
+    const suspendedVenues = await Venue.countDocuments({ status: 'suspended' });
 
     // Exclude admin/subadmin from user counts
     const nonAdminFilter = { role: { $nin: ['admin', 'subadmin'] } };
@@ -1256,7 +1312,7 @@ exports.getDashboardStats = async (req, res) => {
     res.json({
       success: true,
       stats: {
-        totalVenues, pendingVenues, approvedVenues,
+        totalVenues, pendingVenues, approvedVenues, rejectedVenues, suspendedVenues,
         totalUsers, totalOwners, totalCustomers, totalVendors,
         totalBookings, pendingBookings, confirmedBookings, completedBookings, cancelledBookings, cancelledServiceBookings,
         totalRevenue, totalQuotationDownloads, totalServiceQuotationDownloads,
@@ -1274,11 +1330,13 @@ exports.getDashboardStats = async (req, res) => {
 // @route   GET /api/admin/users
 exports.getAllUsers = async (req, res) => {
   try {
-    const { role, status, search, startDate, endDate, page = 1, limit = 12, export: isExport } = req.query;
+    const { role, status, state, city, search, startDate, endDate, page = 1, limit = 12, export: isExport } = req.query;
     const query = {};
     if (role && role !== 'all') query.role = role;
     if (status === 'active') query.isActive = true;
     else if (status === 'inactive') query.isActive = false;
+    if (state && state !== 'all') query.state = { $regex: String(state).trim(), $options: 'i' };
+    if (city && city !== 'all') query.city = { $regex: String(city).trim(), $options: 'i' };
     if (startDate || endDate) {
       query.createdAt = {};
       if (startDate) query.createdAt.$gte = new Date(startDate);
@@ -1567,6 +1625,10 @@ exports.getAllBookings = async (req, res) => {
       search,
       statsVenue, // Separate venue filter for stats
       venueType, // Venue type filter
+      state,
+      city,
+      startDate,
+      endDate,
       source, // 'all' | 'owner' | 'ambassador'
       listingSource,
       ambassador,
@@ -1579,10 +1641,32 @@ exports.getAllBookings = async (req, res) => {
     if (status && status !== 'all') {
       query.status = status;
     }
+
+    if (startDate || endDate) {
+      query.createdAt = {};
+      if (startDate) {
+        query.createdAt.$gte = startOfDayIST(startDate);
+      }
+      if (endDate) {
+        query.createdAt.$lte = endOfDayIST(endDate);
+      }
+    }
     
     if (venue && venue !== 'all') {
       query.venue = venue;
     }
+
+    const intersectVenueIds = (ids) => {
+      if (query.venue && query.venue.$in) {
+        const set = new Set(ids.map(String));
+        query.venue = { $in: query.venue.$in.filter(id => set.has(String(id))) };
+      } else if (query.venue && typeof query.venue === 'string') {
+        const set = new Set(ids.map(String));
+        query.venue = set.has(String(query.venue)) ? query.venue : { $in: [] };
+      } else {
+        query.venue = { $in: ids };
+      }
+    };
     
     // Source filter (ambassador vs direct owner)
     const sourceFilter = source || listingSource;
@@ -1590,47 +1674,28 @@ exports.getAllBookings = async (req, res) => {
       const ambVenues = await Venue.find({
         $or: [{ listingSource: 'ambassador' }, { ambassador: { $exists: true, $ne: null } }]
       }).select('_id');
-      const ambIds = ambVenues.map(v => v._id);
-      if (query.venue) {
-        query.venue = { $in: ambIds, $eq: query.venue };
-      } else {
-        query.venue = { $in: ambIds };
-      }
+      intersectVenueIds(ambVenues.map(v => v._id));
     } else if (sourceFilter === 'owner') {
       const ownerVenues = await Venue.find({
         listingSource: { $ne: 'ambassador' },
         ambassador: null
       }).select('_id');
-      const ownerIds = ownerVenues.map(v => v._id);
-      if (query.venue) {
-        query.venue = { $in: ownerIds, $eq: query.venue };
-      } else {
-        query.venue = { $in: ownerIds };
-      }
+      intersectVenueIds(ownerVenues.map(v => v._id));
     }
 
     if (ambassador) {
       const ambVenues = await Venue.find({ ambassador }).select('_id');
-      const ambIds = ambVenues.map(v => v._id);
-      if (query.venue) {
-        query.venue = { $in: ambIds, $eq: query.venue };
-      } else {
-        query.venue = { $in: ambIds };
-      }
+      intersectVenueIds(ambVenues.map(v => v._id));
     }
     
-    // Venue type filter
-    if (venueType && venueType !== 'all') {
-      const venuesWithType = await Venue.find({
-        venueType: venueType
-      }).select('_id');
-      
-      if (query.venue) {
-        // If venue is already filtered, combine with venue type
-        query.venue = { $in: venuesWithType.map(v => v._id), $eq: query.venue };
-      } else {
-        query.venue = { $in: venuesWithType.map(v => v._id) };
-      }
+    // Venue type & Location (State -> City) filters
+    if ((venueType && venueType !== 'all') || (state && state !== 'all') || (city && city !== 'all')) {
+      const vQuery = {};
+      if (venueType && venueType !== 'all') vQuery.venueType = buildVenueTypeQueryRegex(venueType);
+      if (state && state !== 'all') vQuery['location.state'] = { $regex: String(state).trim(), $options: 'i' };
+      if (city && city !== 'all') vQuery['location.city'] = { $regex: String(city).trim(), $options: 'i' };
+      const matchedVenues = await Venue.find(vQuery).select('_id');
+      intersectVenueIds(matchedVenues.map(v => v._id));
     }
     
     if (search) {
@@ -1768,32 +1833,27 @@ exports.getBooking = async (req, res) => {
 // @route   GET /api/admin/payments?status=&dateFilter=&from=&to=&fyYear=&year=&search=
 exports.getAllPayments = async (req, res) => {
   try {
-    const { status, dateFilter, from, to, fyYear, year, search, page = 1, limit = 10, export: isExport } = req.query;
+    const { status, type = 'all', excludeType = '', dateFilter, from, to, fyYear, year, search, page = 1, limit = 10, export: isExport } = req.query;
 
-    // ── Build date range ──────────────────────────────────────────────────────
+    // ── Build date range (strictly in IST / Asia/Kolkata) ─────────────────────
     let dateMatch = {};
     const now = new Date();
 
     if (dateFilter === 'today') {
-      const start = new Date(now); start.setHours(0, 0, 0, 0);
-      const end   = new Date(now); end.setHours(23, 59, 59, 999);
-      dateMatch = { createdAt: { $gte: start, $lte: end } };
+      dateMatch = { createdAt: { $gte: startOfDayIST(now), $lte: endOfDayIST(now) } };
     } else if (dateFilter === 'week') {
-      const start = new Date(now); start.setDate(now.getDate() - 7); start.setHours(0,0,0,0);
-      dateMatch = { createdAt: { $gte: start } };
+      dateMatch = { createdAt: { $gte: startOfDayIST(addDaysIST(now, -7)) } };
     } else if (dateFilter === 'month') {
-      const start = new Date(now.getFullYear(), now.getMonth(), 1);
-      const end   = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-      dateMatch = { createdAt: { $gte: start, $lte: end } };
+      dateMatch = { createdAt: { $gte: startOfMonthIST(now), $lte: endOfMonthIST(now) } };
     } else if (dateFilter === 'year' && year) {
       const y = parseInt(year);
-      dateMatch = { createdAt: { $gte: new Date(`${y}-01-01T00:00:00`), $lte: new Date(`${y}-12-31T23:59:59`) } };
+      dateMatch = { createdAt: { $gte: startOfDayIST(`${y}-01-01`), $lte: endOfDayIST(`${y}-12-31`) } };
     } else if (dateFilter === 'fy' && fyYear) {
       // fyYear = "2025" means Apr 2025 – Mar 2026
       const y = parseInt(fyYear);
-      dateMatch = { createdAt: { $gte: new Date(`${y}-04-01T00:00:00`), $lte: new Date(`${y + 1}-03-31T23:59:59`) } };
+      dateMatch = { createdAt: { $gte: startOfDayIST(`${y}-04-01`), $lte: endOfDayIST(`${y + 1}-03-31`) } };
     } else if (dateFilter === 'custom' && from && to) {
-      dateMatch = { createdAt: { $gte: new Date(from + 'T00:00:00'), $lte: new Date(to + 'T23:59:59') } };
+      dateMatch = { createdAt: { $gte: startOfDayIST(from), $lte: endOfDayIST(to) } };
     }
 
     // ── Build filter (fetch all matching date range to compute global stats) ──
@@ -1807,8 +1867,11 @@ exports.getAllPayments = async (req, res) => {
       .sort('-createdAt')
       .lean();
 
-    // Add type field to venue bookings
-    venuePayments = venuePayments.map(p => ({ ...p, bookingType: 'venue' }));
+    venuePayments = venuePayments.map(p => ({
+      ...p,
+      bookingType: 'venue',
+      commission: Number(p.commission ?? p.priceBreakdown?.platformFeeTotal ?? p.platformInvoice?.total ?? 0)
+    }));
 
     // ── Fetch Vendor Service Bookings ─────────────────────────────────────────
     const ServiceBooking = require('../models/ServiceBooking');
@@ -1819,11 +1882,102 @@ exports.getAllPayments = async (req, res) => {
       .sort('-createdAt')
       .lean();
 
-    // Add type field to service bookings
-    servicePayments = servicePayments.map(p => ({ ...p, bookingType: 'service' }));
+    servicePayments = servicePayments.map(p => {
+      const vendorGets = Number(
+        p.vendorEarnings ??
+        p.paymentMeta?.vendorPayout ??
+        p.pricing?.vendorPayout ??
+        Math.max(0, Number(p.pricing?.subtotal || 0) - Number(p.coupon?.discountAmount || 0))
+      );
+      const serviceFeeTotal = Number(p.pricing?.platformFee || 0) + Number(p.pricing?.platformFeeGST || 0);
+      return {
+        ...p,
+        bookingType: 'service',
+        bookingDate: p.bookingDate || p.eventDate,
+        ownerEarnings: vendorGets,
+        vendorEarnings: vendorGets,
+        commission: serviceFeeTotal
+      };
+    });
 
-    // ── Combine both payment arrays ───────────────────────────────────────────
-    let payments = [...venuePayments, ...servicePayments];
+    // ── Fetch Paid/Pending Subscription Payments ──────────────────────────────
+    const Subscription = require('../models/Subscription');
+    const subFilter = {
+      ...dateMatch,
+      $or: [{ totalAmount: { $gt: 0 } }, { amount: { $gt: 0 } }, { paymentStatus: { $in: ['paid', 'pending', 'failed'] } }]
+    };
+    const rawSubs = await Subscription.find(subFilter)
+      .populate('owner', 'name email phone userId companyName')
+      .sort('-createdAt')
+      .lean();
+    const subscriptionPayments = rawSubs.map((s) => {
+      const subRef = s.subscriptionId || `SUB-${String(s._id).slice(-6).toUpperCase()}`;
+      const payId =
+        s.paymentDetails?.razorpay_payment_id ||
+        (s.paymentStatus === 'paid' ? `PAY-${subRef}` : '');
+      const ordId =
+        s.paymentDetails?.razorpay_order_id ||
+        s.razorpaySubscriptionId ||
+        (s.paymentStatus === 'paid' ? `ORD-${subRef}` : '');
+      const baseAmt = Number(s.amount || 0);
+      const taxAmt = Number(s.taxAmount ?? Math.round(baseAmt * 0.18));
+      const totAmt = Number(s.totalAmount || (baseAmt + taxAmt) || 0);
+      return {
+        _id: s._id,
+        bookingType: 'subscription',
+        bookingNumber: subRef,
+        subscriptionId: subRef,
+        plan: s.plan,
+        planName: s.planName || `${String(s.plan || 'Pro').toUpperCase()} Plan Subscription`,
+        billingCycle: s.billingCycle || 'monthly',
+        customVenuesCount: s.customVenuesCount || null,
+        startDate: s.startDate || s.createdAt,
+        expiryDate: s.expiryDate || null,
+        source: s.source || 'razorpay',
+        adminNote: s.adminNote || '',
+        cancelReason: s.cancelReason || '',
+        razorpaySubscriptionId: s.razorpaySubscriptionId || null,
+        owner: s.owner || null,
+        customer: s.owner
+          ? { _id: s.owner._id, name: s.owner.name, email: s.owner.email, phone: s.owner.phone, userId: s.owner.userId, companyName: s.owner.companyName }
+          : null,
+        venue: {
+          businessName: s.planName || `${String(s.plan || 'Pro').toUpperCase()} Plan Subscription`,
+          location: { city: s.billingCycle || 'monthly' }
+        },
+        subBaseAmount: baseAmt,
+        taxAmount: taxAmt,
+        totalAmount: totAmt,
+        amount: totAmt,
+        ownerEarnings: 0,
+        commission: totAmt,
+        status: s.status || 'active',
+        settlementStatus: 'not_applicable',
+        paymentStatus: s.paymentStatus === 'free' ? 'paid' : (s.paymentStatus || 'pending'),
+        paymentDetails: {
+          razorpay_payment_id: payId,
+          razorpay_order_id: ordId,
+          razorpay_signature: s.paymentDetails?.razorpay_signature || '',
+          paidAt: s.paymentDetails?.paidAt || s.startDate || s.createdAt
+        },
+        priceBreakdown: {
+          basePrice: baseAmt,
+          gst: taxAmt,
+          platformFee: baseAmt,
+          platformFeeGST: taxAmt,
+          platformFeeTotal: totAmt,
+        },
+        createdAt: s.createdAt,
+      };
+    });
+
+    // ── Combine payment arrays ────────────────────────────────────────────────
+    const excludedTypes = String(excludeType || '').split(',').map(s => s.trim()).filter(Boolean);
+    let payments = [
+      ...(excludedTypes.includes('venue') ? [] : venuePayments),
+      ...(excludedTypes.includes('service') ? [] : servicePayments),
+      ...(excludedTypes.includes('subscription') ? [] : subscriptionPayments)
+    ];
     
     // Sort combined array by createdAt
     payments.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -1834,6 +1988,8 @@ exports.getAllPayments = async (req, res) => {
       payments = payments.filter(p =>
         p.paymentDetails?.razorpay_payment_id?.toLowerCase().includes(q) ||
         p.paymentDetails?.razorpay_order_id?.toLowerCase().includes(q) ||
+        p.subscriptionId?.toLowerCase().includes(q) ||
+        p.plan?.toLowerCase().includes(q) ||
         p.customer?.name?.toLowerCase().includes(q) ||
         p.customer?.email?.toLowerCase().includes(q) ||
         (p.customerInfo?.name?.toLowerCase().includes(q)) ||
@@ -1841,55 +1997,72 @@ exports.getAllPayments = async (req, res) => {
         p.venue?.businessName?.toLowerCase().includes(q) ||
         p.service?.title?.toLowerCase().includes(q) ||
         p.service?.companyName?.toLowerCase().includes(q) ||
+        p.vendor?.name?.toLowerCase().includes(q) ||
         p.bookingNumber?.toLowerCase().includes(q)
       );
     }
 
+    const typeCounts = {
+      all: payments.length,
+      venue: payments.filter(p => p.bookingType === 'venue').length,
+      service: payments.filter(p => p.bookingType === 'service').length,
+      subscription: payments.filter(p => p.bookingType === 'subscription').length,
+    };
+
+    if (type && type !== 'all') {
+      payments = payments.filter(p => p.bookingType === type);
+    }
+
     // ── Compute stats from filtered set ──────────────────────────────────────
     const paidPayments = payments.filter(p => p.paymentStatus === 'paid');
-    
+    const refundedPayments = payments.filter(p => p.paymentStatus === 'refunded');
+    const pendingPayments = payments.filter(p => p.paymentStatus === 'pending');
+    const failedPayments = payments.filter(p => p.paymentStatus === 'failed');
+    const otherPayments = payments.filter(p => !['paid', 'refunded', 'pending', 'failed'].includes(p.paymentStatus));
+    const cancelledBookings = payments.filter(p => p.status === 'cancelled');
+
     const stats = {
-      total:         payments.length,
-      paid:          paidPayments.length,
-      pending:       payments.filter(p => p.paymentStatus === 'pending').length,
-      failed:        payments.filter(p => p.paymentStatus === 'failed').length,
-      refunded:      payments.filter(p => p.paymentStatus === 'refunded').length,
-      totalRevenue:  paidPayments.reduce((s, p) => s + (p.amount || 0), 0),
-      ownerEarnings: paidPayments.reduce((s, p) => s + (p.ownerEarnings || 0), 0),
+      total:          payments.length,
+      typeCounts,
+      paid:           paidPayments.length,
+      pending:        pendingPayments.length,
+      failed:         failedPayments.length,
+      refunded:       refundedPayments.length,
+      other:          otherPayments.length,
+      cancelled:      cancelledBookings.length,
+      totalRevenue:   paidPayments.reduce((s, p) => s + (p.amount || 0), 0),
+      refundedAmount: refundedPayments.reduce((s, p) => s + (p.refundDetails?.refundAmount || p.amount || 0), 0),
+      pendingAmount:  pendingPayments.reduce((s, p) => s + (p.amount || 0), 0),
+      cancelledAmount: cancelledBookings.reduce((s, p) => s + (p.amount || 0), 0),
+      ownerEarnings:  paidPayments.reduce((s, p) => s + (p.ownerEarnings || 0), 0),
       totalPlatformFee: paidPayments.reduce((s, p) => {
-        // For venue bookings
-        if (p.bookingType === 'venue') {
+        if (p.bookingType === 'venue' || p.bookingType === 'subscription') {
           return s + (p.priceBreakdown?.platformFee || p.platformInvoice?.platformFee || 0);
         }
-        // For service bookings
         return s + (p.pricing?.platformFee || 0);
       }, 0),
       totalPlatformGST: paidPayments.reduce((s, p) => {
-        // For venue bookings
-        if (p.bookingType === 'venue') {
+        if (p.bookingType === 'venue' || p.bookingType === 'subscription') {
           return s + (p.priceBreakdown?.platformFeeGST || (p.platformInvoice ? (p.platformInvoice.cgst || 0) + (p.platformInvoice.sgst || 0) : 0) || 0);
         }
-        // For service bookings
         return s + (p.pricing?.platformFeeGST || 0);
       }, 0),
       totalPlatformRevenue: paidPayments.reduce((s, p) => {
-        // For venue bookings
-        if (p.bookingType === 'venue') {
+        if (p.bookingType === 'venue' || p.bookingType === 'subscription') {
           return s + (p.priceBreakdown?.platformFeeTotal || p.platformInvoice?.total || 0);
         }
-        // For service bookings
         const platformFee = p.pricing?.platformFee || 0;
         const platformGST = p.pricing?.platformFeeGST || 0;
         return s + (platformFee + platformGST);
       }, 0),
     };
 
-    // ── Filter display payments by status (defaulting to completed 'paid' and 'refunded') ──
-    let displayPayments = payments.filter(p => p.paymentDetails?.razorpay_payment_id && p.status === 'completed');
-    if (status && status !== 'all') {
+    // ── Filter display payments (show all statuses on 'all', incl. cancelled & refunded) ──
+    let displayPayments = payments;
+    if (status === 'cancelled') {
+      displayPayments = displayPayments.filter(p => p.status === 'cancelled');
+    } else if (status && status !== 'all') {
       displayPayments = displayPayments.filter(p => p.paymentStatus === status);
-    } else {
-      displayPayments = displayPayments.filter(p => p.paymentStatus === 'paid');
     }
 
     if (isExport === 'true') {
@@ -2277,6 +2450,125 @@ exports.getReports = async (req, res) => {
       if (s === 'refunded') { paymentGroups.refunded++; paymentGroups.refundedAmt += (b.refundDetails?.refundAmount || a); }
     });
 
+    // ── Subscriptions, Expenses, Direct Liabilities & Tax (P&L / CA View) ─────
+    const Subscription = require('../models/Subscription');
+    const Expense = require('../models/Expense');
+    const Liability = require('../models/Liability');
+    const AmbassadorPayout = require('../models/AmbassadorPayout');
+
+    const expenseDateFilter = { expenseDate: { $gte: queryStartDate, $lte: queryEndDate } };
+    const [paidSubs, periodExpenses, periodLiabs, periodAmbPayouts] = await Promise.all([
+      Subscription.find({ ...dateFilter, paymentStatus: 'paid' }).populate('owner', 'name email').lean(),
+      Expense.find(expenseDateFilter).lean(),
+      Liability.find(dateFilter).lean(),
+      AmbassadorPayout.find({ ...dateFilter, status: { $ne: 'rejected' } }).lean(),
+    ]);
+
+    const subscriptionBase = paidSubs.reduce((s, x) => s + Number(x.amount || 0), 0);
+    const subscriptionGST = paidSubs.reduce((s, x) => s + Number(x.taxAmount || 0), 0);
+    const subscriptionRevenue = paidSubs.reduce((s, x) => s + Number(x.totalAmount ?? x.amount ?? 0), 0);
+
+    const subPlanMap = {};
+    paidSubs.forEach((s) => {
+      const planKey = s.plan || 'pro';
+      if (!subPlanMap[planKey]) subPlanMap[planKey] = { plan: planKey, count: 0, revenue: 0 };
+      subPlanMap[planKey].count += 1;
+      subPlanMap[planKey].revenue += Number(s.totalAmount ?? s.amount ?? 0);
+    });
+    const subscriptionsByPlan = Object.values(subPlanMap).sort((a, b) => b.revenue - a.revenue);
+
+    const totalExpenses = periodExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+    const expenseGSTInput = periodExpenses.reduce((s, e) => s + Number(e.gstAmount || 0), 0);
+    const directLiabilities =
+      periodLiabs.reduce((s, l) => s + Number(l.totalAmount || 0), 0) +
+      periodAmbPayouts.reduce((s, a) => s + Number(a.amount || 0), 0);
+
+    const totalPlatformIncome = Math.round(totalPlatformFee + subscriptionRevenue);
+    const netProfit = Math.round(totalPlatformIncome - totalExpenses - directLiabilities);
+    const profitMarginPct = totalPlatformIncome > 0 ? Number(((netProfit / totalPlatformIncome) * 100).toFixed(1)) : 0;
+
+    // Platform fee GST (separate from Booking/Venue GST)
+    const platformFeeGST =
+      paidBookings.reduce((s, b) => s + Number(b.priceBreakdown?.platformFeeGST || 0), 0) +
+      paidSvcBookings.reduce((s, b) => s + Number(b.pricing?.platformFeeGST || 0), 0);
+
+    // City-wise revenue & bookings breakdown
+    const cityMap = {};
+    paidBookings.forEach((b) => {
+      const city = b.venue?.location?.city || 'Other';
+      if (!cityMap[city]) cityMap[city] = { city, bookings: 0, gmv: 0, platformFee: 0 };
+      cityMap[city].bookings += 1;
+      cityMap[city].gmv += Number(b.amount || 0);
+      cityMap[city].platformFee += Number(b.priceBreakdown?.platformFeeTotal || 0);
+    });
+    const cityBreakdown = Object.values(cityMap).sort((a, b) => b.gmv - a.gmv).slice(0, 8);
+
+    // Monthly Trend (GMV vs Platform Income vs Expenses vs Net)
+    const monthBuckets = {};
+    const addMonthBucket = (dt) => {
+      const d = new Date(dt);
+      if (Number.isNaN(d.getTime())) return null;
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      if (!monthBuckets[key]) {
+        monthBuckets[key] = {
+          key,
+          label: d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }),
+          gmv: 0,
+          platformIncome: 0,
+          expenses: 0,
+          bookings: 0,
+        };
+      }
+      return monthBuckets[key];
+    };
+    paidBookings.forEach((b) => {
+      const m = addMonthBucket(b.createdAt);
+      if (!m) return;
+      m.gmv += Number(b.amount || 0);
+      m.platformIncome += Number(b.priceBreakdown?.platformFeeTotal || 0);
+      m.bookings += 1;
+    });
+    paidSvcBookings.forEach((b) => {
+      const m = addMonthBucket(b.createdAt);
+      if (!m) return;
+      m.gmv += Number(b.amount || 0);
+      m.platformIncome += Number(b.pricing?.platformFee || 0) + Number(b.pricing?.platformFeeGST || 0);
+      m.bookings += 1;
+    });
+    paidSubs.forEach((s) => {
+      const m = addMonthBucket(s.createdAt);
+      if (!m) return;
+      m.platformIncome += Number(s.totalAmount ?? s.amount ?? 0);
+    });
+    periodExpenses.forEach((e) => {
+      const m = addMonthBucket(e.expenseDate || e.createdAt);
+      if (!m) return;
+      m.expenses += Number(e.amount || 0);
+    });
+    const monthlyTrend = Object.values(monthBuckets)
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .slice(-12)
+      .map((m) => ({
+        ...m,
+        gmv: Math.round(m.gmv),
+        platformIncome: Math.round(m.platformIncome),
+        expenses: Math.round(m.expenses),
+        net: Math.round(m.platformIncome - m.expenses),
+      }));
+
+    // Settlement Aging Buckets (0-7d, 8-30d, 30+d overdue)
+    const nowMs = Date.now();
+    const aging = { d0_7Count: 0, d0_7Amount: 0, d8_30Count: 0, d8_30Amount: 0, d30PlusCount: 0, d30PlusAmount: 0 };
+    [...pendingVenueBookings.map((b) => ({ amt: b.ownerEarnings || 0, dt: b.createdAt })), ...pendingSvcBookings.map((b) => ({ amt: getSvcPayout(b), dt: b.createdAt }))].forEach((p) => {
+      const days = Math.floor((nowMs - new Date(p.dt).getTime()) / (1000 * 60 * 60 * 24));
+      if (days <= 7) { aging.d0_7Count += 1; aging.d0_7Amount += p.amt; }
+      else if (days <= 30) { aging.d8_30Count += 1; aging.d8_30Amount += p.amt; }
+      else { aging.d30PlusCount += 1; aging.d30PlusAmount += p.amt; }
+    });
+
+    const ambPending = periodAmbPayouts.filter((a) => ['pending', 'processing'].includes(a.status)).reduce((s, a) => s + Number(a.amount || 0), 0);
+    const ambPaid = periodAmbPayouts.filter((a) => a.status === 'completed').reduce((s, a) => s + Number(a.amount || 0), 0);
+
     res.json({
       success: true,
       reports: {
@@ -2285,15 +2577,41 @@ exports.getReports = async (req, res) => {
           platformFee: Math.round(totalPlatformFee),
           venuePlatformFee: Math.round(venuePlatformFeeTotal),
           servicePlatformFee: Math.round(svcPlatformFeeTotal),
+          subscriptionRevenue: Math.round(subscriptionRevenue),
+          subscriptionBase: Math.round(subscriptionBase),
+          subscriptionGST: Math.round(subscriptionGST),
+          subscriptionCount: paidSubs.length,
+          subscriptionsByPlan,
+          totalPlatformIncome,
           ownerEarnings: Math.round(ownerEarnings),
           vendorEarnings: Math.round(vendorEarnings),
           venueGST: Math.round(venueGSTTotal),
           serviceGST: Math.round(serviceGSTTotal),
           discountGiven: Math.round(discountTotal),
           serviceRevenue: svcRevenue,
-          grandTotal: totalRevenue + svcRevenue,
+          grandTotal: Math.round(totalRevenue + svcRevenue + subscriptionRevenue),
           average: paidBookings.length > 0 ? Math.round(totalRevenue / paidBookings.length) : 0
         },
+        profitLoss: {
+          totalPlatformIncome,
+          bookingFeeIncome: Math.round(totalPlatformFee),
+          subscriptionIncome: Math.round(subscriptionRevenue),
+          totalExpenses: Math.round(totalExpenses),
+          directLiabilities: Math.round(directLiabilities),
+          netProfit,
+          profitMarginPct,
+        },
+        taxSummary: {
+          platformFeeGST: Math.round(platformFeeGST),
+          subscriptionGST: Math.round(subscriptionGST),
+          venueBookingGST: Math.round(venueGSTTotal),
+          serviceBookingGST: Math.round(serviceGSTTotal),
+          totalOutputGST: Math.round(platformFeeGST + subscriptionGST),
+          expenseGSTInput: Math.round(expenseGSTInput),
+          netGstPayableEstimate: Math.round(Math.max(0, platformFeeGST + subscriptionGST - expenseGSTInput)),
+        },
+        monthlyTrend,
+        cityBreakdown,
         bookings: {
           total: allBookings.length,
           completed: allBookings.filter(b => b.status === 'completed').length,
@@ -2331,6 +2649,13 @@ exports.getReports = async (req, res) => {
           servicePending: Math.round(servicePending),
           venueFailedCount: allBookings.filter(b => b.settlementStatus === 'failed').length,
           serviceFailedCount: allSvcBookings.filter(b => b.settlementStatus === 'failed').length,
+          ambassadorPaid: Math.round(ambPaid),
+          ambassadorPending: Math.round(ambPending),
+          aging: {
+            d0_7Count: aging.d0_7Count, d0_7Amount: Math.round(aging.d0_7Amount),
+            d8_30Count: aging.d8_30Count, d8_30Amount: Math.round(aging.d8_30Amount),
+            d30PlusCount: aging.d30PlusCount, d30PlusAmount: Math.round(aging.d30PlusAmount),
+          },
           records: settlementRecords
         }
       }
@@ -2816,7 +3141,15 @@ exports.getAllEmployees = async (req, res) => {
       })
       .sort({ createdAt: -1 });
 
-    const employeesWithEarnings = employees.map(emp => {
+    const employeesWithEarnings = await Promise.all(employees.map(async (emp) => {
+      if (!emp.employeeDetails) emp.employeeDetails = {};
+      if (!emp.employeeDetails.photo) {
+        emp.employeeDetails.photo = '/images/employee-placeholder.svg';
+        await User.updateOne(
+          { _id: emp._id, $or: [{ 'employeeDetails.photo': { $exists: false } }, { 'employeeDetails.photo': '' }, { 'employeeDetails.photo': null }] },
+          { $set: { 'employeeDetails.photo': '/images/employee-placeholder.svg' } }
+        ).catch(() => {});
+      }
       const obj = emp.toObject();
       const details = obj.employeeDetails || {};
       if (details.employmentType === 'Permanent') {
@@ -2825,7 +3158,7 @@ exports.getAllEmployees = async (req, res) => {
         obj.earning = details.contractDetails?.amount || 0;
       }
       return obj;
-    });
+    }));
 
     res.json({
       success: true,
@@ -2845,6 +3178,14 @@ exports.getAllEmployees = async (req, res) => {
 exports.createEmployee = async (req, res) => {
   try {
     const { name, email, phone, alternatePhone, address, city, state, pincode, password, employeeDetails } = req.body;
+
+    const photoUrl = String(employeeDetails?.photo || '').trim();
+    if (!photoUrl || photoUrl === '/images/employee-placeholder.svg') {
+      return res.status(400).json({
+        success: false,
+        message: 'Employee profile photo is mandatory'
+      });
+    }
 
     // Check if user already exists
     const existingUser = await User.findOne({ $or: [{ email }, { phone }] });
@@ -2917,6 +3258,14 @@ exports.updateEmployee = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: 'Employee not found'
+      });
+    }
+
+    const updatedPhoto = String(employeeDetails?.photo || employee.employeeDetails?.photo || '').trim();
+    if (!updatedPhoto || updatedPhoto === '/images/employee-placeholder.svg') {
+      return res.status(400).json({
+        success: false,
+        message: 'Employee profile photo is mandatory when updating'
       });
     }
 
@@ -3252,21 +3601,17 @@ exports.getVenueAnalytics = async (req, res) => {
   try {
     const { period = 'all' } = req.query;
 
-    // Build date filter
+    // Build date filter (strictly in IST / Asia/Kolkata)
     let dateMatch = {};
     const now = new Date();
     if (period === 'today') {
-      const start = new Date(now); start.setHours(0,0,0,0);
-      dateMatch = { createdAt: { $gte: start } };
+      dateMatch = { createdAt: { $gte: startOfDayIST(now) } };
     } else if (period === 'week') {
-      const start = new Date(now); start.setDate(now.getDate() - 7);
-      dateMatch = { createdAt: { $gte: start } };
+      dateMatch = { createdAt: { $gte: startOfDayIST(addDaysIST(now, -7)) } };
     } else if (period === 'month') {
-      const start = new Date(now.getFullYear(), now.getMonth(), 1);
-      dateMatch = { createdAt: { $gte: start } };
+      dateMatch = { createdAt: { $gte: startOfMonthIST(now) } };
     } else if (period === 'year') {
-      const start = new Date(now.getFullYear(), 0, 1);
-      dateMatch = { createdAt: { $gte: start } };
+      dateMatch = { createdAt: { $gte: startOfYearIST(now) } };
     }
 
     const topVenues = await Booking.aggregate([
@@ -3419,9 +3764,24 @@ exports.getAllAmbassadors = async (req, res) => {
   try {
     const AmbassadorProfile = require('../models/AmbassadorProfile');
     const User = require('../models/User');
-    const { status, level, activity, search, page = 1, limit = 15 } = req.query;
+    const { status, level, activity, state, city, startDate, endDate, search, page = 1, limit = 15 } = req.query;
 
     const query = {};
+    if (state && state !== 'all') {
+      query['addressDetails.state'] = { $regex: String(state).trim(), $options: 'i' };
+    }
+    if (city && city !== 'all') {
+      query['addressDetails.city'] = { $regex: String(city).trim(), $options: 'i' };
+    }
+    if (startDate || endDate) {
+      query.createdAt = {};
+      if (startDate) {
+        query.createdAt.$gte = startOfDayIST(startDate);
+      }
+      if (endDate) {
+        query.createdAt.$lte = endOfDayIST(endDate);
+      }
+    }
     if (status && status !== 'all') {
       query.$or = [
         { applicationStatus: status },
@@ -3766,6 +4126,23 @@ exports.updateAmbassadorStatus = async (req, res) => {
 
     await profile.save({ validateBeforeSave: false });
 
+    const shouldNotifyAmbStatus =
+      (targetStatus && targetStatus !== previousState.applicationStatus && ['approved', 'rejected'].includes(targetStatus)) ||
+      (isActive !== undefined && Boolean(isActive) === false && previousState.isActive !== false);
+    if (shouldNotifyAmbStatus) {
+      const ambUser = profile.user ? await User.findById(profile.user).select('name email').lean().catch(() => null) : null;
+      sendAmbassadorStatusEmail({
+        email: profile.personalInfo?.email || ambUser?.email,
+        name: profile.personalInfo?.fullName || ambUser?.name,
+        ambassadorId: profile.ambassadorId,
+        status: profile.applicationStatus,
+        level: profile.assignedLevel || profile.level,
+        badge: profile.badge,
+        reason: profile.deactivationReason || rejectionReason,
+        isActive: profile.isActive
+      }).catch(() => {});
+    }
+
     // Global audit log entry
     logStatusChange(req, {
       category: 'AMBASSADOR',
@@ -3848,6 +4225,7 @@ exports.updateAmbassadorPayoutStatus = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Payout request not found' });
     }
 
+    const prevStatus = payout.status;
     payout.status = status;
     payout.processedBy = req.user._id;
     payout.processedAt = new Date();
@@ -3857,11 +4235,24 @@ exports.updateAmbassadorPayoutStatus = async (req, res) => {
 
     await payout.save();
 
-    // If rejected, refund the amount back to ambassador's wallet
-    if (status === 'rejected') {
+    // If rejected (and wasn't already rejected), refund the amount back to ambassador's wallet once
+    if (status === 'rejected' && prevStatus !== 'rejected') {
       await AmbassadorProfile.findByIdAndUpdate(payout.profile, {
         $inc: { walletBalance: payout.amount }
       });
+    }
+
+    if (['completed', 'rejected'].includes(status)) {
+      const AmbassadorProfile = require('../models/AmbassadorProfile');
+      AmbassadorProfile.findById(payout.profile)
+        .populate('user', 'name email')
+        .lean()
+        .then((prof) => {
+          const email = prof?.personalInfo?.email || prof?.user?.email;
+          const name = prof?.personalInfo?.fullName || prof?.user?.name;
+          return sendAmbassadorPayoutStatusEmail({ email, name, payout, eventType: status });
+        })
+        .catch(() => {});
     }
 
     res.json({

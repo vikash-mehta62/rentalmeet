@@ -10,7 +10,7 @@ import {
   LayoutDashboard, Building2, Users, BookOpen, Settings,
   LogOut, Menu, X, IndianRupee, Shield, BarChart3, Bell, 
   Grid3x3, MessageSquare, Image as ImageIcon, ChevronLeft, ChevronRight, Tag, FileText, HelpCircle, Briefcase, Package, Wallet, Home, Award, PlusCircle, ClipboardList,
-  Crown, Camera
+  Crown, Camera, Mail
 } from 'lucide-react';
 
 export default function AdminLayout({ children, title, subtitle }) {
@@ -46,20 +46,20 @@ export default function AdminLayout({ children, title, subtitle }) {
     { name: 'Venues', href: '/admin/venues', icon: Building2, permission: 'venues', section: 'Venues' },
     { name: '+ Add New Venue', href: '/admin/venues/add', icon: PlusCircle, permission: 'addVenue', section: 'Venues' },
     { name: 'Venue Types', href: '/admin/venue-types', icon: Grid3x3, permission: 'venueTypes', section: 'Venues' },
-    { name: 'Online Bookings', href: '/admin/bookings', icon: BookOpen, permission: 'bookings', section: 'Venues' },
-    { name: 'Offline Bookings', href: '/admin/offline-bookings', icon: ClipboardList, permission: 'bookings', section: 'Venues' },
-    { name: 'Payments', href: '/admin/payments', icon: IndianRupee, permission: 'payments', section: 'Venues' },
-    { name: 'Coupons', href: '/admin/coupons', icon: Tag, permission: 'coupons', section: 'Venues' },
-    { name: 'Quotations', href: '/admin/quotation-downloads', icon: FileText, permission: 'quotations', section: 'Venues' },
-    { name: 'Subscriptions', href: '/admin/subscriptions', icon: Crown, permission: 'subscriptions', section: 'Venues' },
-    { name: 'Media Posts', href: '/admin/media-posts', icon: Camera, permission: 'mediaPosts', section: 'Venues' },
+    { name: 'Venue Online Bookings', href: '/admin/bookings', icon: BookOpen, permission: 'bookings', section: 'Venues' },
+    { name: 'Venue Offline Bookings', href: '/admin/offline-bookings', icon: ClipboardList, permission: 'bookings', section: 'Venues' },
+    { name: 'Venue Payments', href: '/admin/payments', icon: IndianRupee, permission: 'payments', section: 'Venues' },
+    { name: 'Venue Coupons', href: '/admin/coupons', icon: Tag, permission: 'coupons', section: 'Venues' },
+    { name: 'Venue Quotations', href: '/admin/quotation-downloads', icon: FileText, permission: 'quotations', section: 'Venues' },
+    { name: 'Venue Subscriptions', href: '/admin/subscriptions', icon: Crown, permission: 'subscriptions', section: 'Venues' },
+    { name: 'Venue Media Posts', href: '/admin/media-posts', icon: Camera, permission: 'mediaPosts', section: 'Venues' },
 
-    { name: 'Vendor Services', href: '/admin/vendor-services', icon: Package, permission: 'vendorServices', section: 'Vendors' },
-    { name: '+ Add Service', href: '/admin/vendor-services/add', icon: PlusCircle, permission: 'addVendorService', section: 'Vendors' },
-    { name: 'Vendor Payments', href: '/admin/vendor-payments', icon: IndianRupee, permission: 'vendorPayments', section: 'Vendors' },
-    { name: 'Vendor Coupons', href: '/admin/vendor-coupons', icon: Tag, permission: 'vendorCoupons', section: 'Vendors' },
-    { name: 'Service Bookings', href: '/admin/service-bookings', icon: Package, permission: 'serviceBookings', section: 'Vendors' },
-    { name: 'Service Quotations', href: '/admin/service-quotation-downloads', icon: Package, permission: 'serviceQuotations', section: 'Vendors' },
+    { name: 'Services', href: '/admin/vendor-services', icon: Package, permission: 'vendorServices', section: 'Services' },
+    { name: '+ Add Service', href: '/admin/vendor-services/add', icon: PlusCircle, permission: 'addVendorService', section: 'Services' },
+    { name: 'Service Payments', href: '/admin/vendor-payments', icon: IndianRupee, permission: 'vendorPayments', section: 'Services' },
+    { name: 'Service Coupons', href: '/admin/vendor-coupons', icon: Tag, permission: 'vendorCoupons', section: 'Services' },
+    { name: 'Service Bookings', href: '/admin/service-bookings', icon: Package, permission: 'serviceBookings', section: 'Services' },
+    { name: 'Service Quotations', href: '/admin/service-quotation-downloads', icon: Package, permission: 'serviceQuotations', section: 'Services' },
 
     { name: 'Users', href: '/admin/users', icon: Users, permission: 'users', section: 'System' },
     { name: 'Ambassadors', href: '/admin/ambassadors', icon: Award, permission: 'ambassadors', section: 'System' },
@@ -73,6 +73,7 @@ export default function AdminLayout({ children, title, subtitle }) {
     { name: 'Reviews', href: '/admin/reviews', icon: MessageSquare, permission: 'reviews', section: 'System' },
     { name: 'Platform Fee', href: '/admin/platform-settings', icon: Settings, permission: 'platformSettings', section: 'System' },
     { name: 'Push Notifications', href: '/admin/push-notifications', icon: Bell, permission: 'notifications', section: 'System' },
+    { name: 'Email Marketing', href: '/admin/email-marketing', icon: Mail, permission: 'notifications', section: 'System' },
     { name: 'Settings', href: '/admin/settings', icon: Settings, permission: 'settings', section: 'System' },
   ];
 
@@ -94,7 +95,7 @@ export default function AdminLayout({ children, title, subtitle }) {
         return Boolean(user?.permissions?.[item.permission]);
       });
 
-  const sectionOrder = ['Overview', 'Venues', 'Vendors', 'System'];
+  const sectionOrder = ['Overview', 'Venues', 'Services', 'System'];
   const groupedNavigation = sectionOrder
     .map(section => ({
       section,

@@ -157,6 +157,11 @@ export default function EmployeeForm({ employee, onClose, onSuccess, token }) {
   };
 
   const handleSubmit = async () => {
+    if (!uploadedUrls.photo || uploadedUrls.photo === '/images/employee-placeholder.svg') {
+      toast.error('Employee profile photo is mandatory');
+      setCurrentStep(1);
+      return;
+    }
     setLoading(true);
     try {
       // All files already uploaded on select — use uploadedUrls directly
@@ -363,15 +368,27 @@ export default function EmployeeForm({ employee, onClose, onSuccess, token }) {
               </div>
 
               <div className="border-t pt-5">
-                <h3 className="text-base font-semibold text-gray-900 mb-4">Photo</h3>
+                <h3 className="text-base font-semibold text-gray-900 mb-1">
+                  Profile Photo <span className="text-red-500">*</span>
+                </h3>
+                <p className="text-xs text-gray-500 mb-3">
+                  Mandatory for creating or updating employee profile (JPG/PNG/Image).
+                </p>
                 <div className="flex items-center gap-4">
-                  {uploadedUrls.photo && (
-                    <img src={uploadedUrls.photo} alt="Photo" className="w-16 h-16 rounded-full object-cover border-2 border-primary-300" />
-                  )}
+                  <img
+                    src={uploadedUrls.photo || '/images/employee-placeholder.svg'}
+                    alt="Photo"
+                    className="w-16 h-16 rounded-full object-cover border-2 border-primary-300 bg-amber-50"
+                  />
                   <div className="flex-1">
                     <input type="file" accept="image/*" onChange={(e) => handleFileChange(e, 'photo')} className={inputCls} />
                     {uploading.photo && <p className="text-xs text-blue-600 mt-1 flex items-center gap-1"><span className="animate-spin">⏳</span> Uploading...</p>}
-                    {uploadedUrls.photo && !uploading.photo && <p className="text-xs text-green-600 mt-1">✓ Uploaded successfully</p>}
+                    {uploadedUrls.photo && uploadedUrls.photo !== '/images/employee-placeholder.svg' && !uploading.photo && (
+                      <p className="text-xs text-green-600 mt-1">✓ Photo uploaded</p>
+                    )}
+                    {(!uploadedUrls.photo || uploadedUrls.photo === '/images/employee-placeholder.svg') && !uploading.photo && (
+                      <p className="text-xs text-amber-600 mt-1">Please upload an employee profile photo</p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -610,7 +627,13 @@ export default function EmployeeForm({ employee, onClose, onSuccess, token }) {
             {currentStep < steps.length ? (
               <button
                 type="button"
-                onClick={() => setCurrentStep(s => s + 1)}
+                onClick={() => {
+                  if (currentStep === 1 && (!uploadedUrls.photo || uploadedUrls.photo === '/images/employee-placeholder.svg')) {
+                    toast.error('Please upload employee profile photo first');
+                    return;
+                  }
+                  setCurrentStep(s => s + 1);
+                }}
                 className="px-6 py-2.5 bg-primary-500 text-white rounded-lg hover:bg-primary-600 font-medium text-sm transition-colors"
               >
                 Next

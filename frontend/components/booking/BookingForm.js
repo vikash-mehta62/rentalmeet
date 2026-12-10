@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuthStore } from '@/lib/store';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
@@ -49,25 +49,16 @@ export default function BookingForm({
     platformCGST: 9,
     platformSGST: 9,
     platformFeeType: 'percentage',
-    platformFeeValue: 5
+    platformFeeValue: 5,
+    venueCostSlabs: [],
+    venueCustomMultiplierRule: null
   });
   
   // Fetch terms and conditions and platform settings
   useEffect(() => {
     fetchTerms();
     fetchPlatformSettings();
-    if (venue?.sku) fetchBookedDates();
   }, []);
-
-  const fetchBookedDates = async () => {
-    try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/bookings/booked-dates/${venue.sku}`);
-      const data = await res.json();
-      if (data.success && data.dates) {
-        setBookedDates(data.dates.map(d => new Date(d)));
-      }
-    } catch (e) { /* silently fail */ }
-  };
 
   const fetchTerms = async () => {
     try {
@@ -92,14 +83,17 @@ export default function BookingForm({
           5
         );
         setPlatformSettings({
-          gstRate: parseFloat(data.settings.gstRate) || 18,
-          venueCGST: parseFloat(data.settings.venueCGST) || 9,
-          venueSGST: parseFloat(data.settings.venueSGST) || 9,
+          ...data.settings,
+          gstRate: numberOr(data.settings.gstRate, 18),
+          venueCGST: numberOr(data.settings.venueCGST, 9),
+          venueSGST: numberOr(data.settings.venueSGST, 9),
           venueHSN: data.settings.venueHSN || '9973',
-          platformCGST: parseFloat(data.settings.platformCGST) || 9,
-          platformSGST: parseFloat(data.settings.platformSGST) || 9,
+          platformCGST: numberOr(data.settings.platformCGST, 9),
+          platformSGST: numberOr(data.settings.platformSGST, 9),
           platformFeeType: feeType,
-          platformFeeValue: feeValue
+          platformFeeValue: feeValue,
+          venueCostSlabs: Array.isArray(data.settings.venueCostSlabs) ? data.settings.venueCostSlabs : [],
+          venueCustomMultiplierRule: data.settings.venueCustomMultiplierRule || null
         });
       }
     } catch (error) {
@@ -188,14 +182,44 @@ export default function BookingForm({
     specialRequirements: initialEnquiryData?.customerDetails?.specialRequirements || initialEnquiryData?.notes || '',
     pricingModel: initialData?.pricingModel || venue?.pricing?.selectedPricingModels?.[0] || 'Rent with Amenities',
     perPaxPackage: initialData?.perPaxPackage || 'withoutFood',
+    selectedSpace: initialData?.selectedSpace || (Array.isArray(venue?.pricing?.customPricing?.packages) && venue.pricing.customPricing.packages.length > 0 ? venue.pricing.customPricing.packages[0] : null),
     parkingCars: initialData?.parkingCars || 0,
     parkingTwoWheelers: initialData?.parkingTwoWheelers || 0,
     acceptTerms: false
   });
 
-  // Keep formData in sync if initialEnquiryData or initialData loads after mount
+  const buildBookedDatesQuery = (space) => {
+    const sp = space || formData.selectedSpace;
+    const params = new URLSearchParams();
+    if (sp?.spaceId || sp?._id) params.set('spaceId', String(sp.spaceId || sp._id));
+    if (sp?.name) params.set('spaceName', String(sp.name));
+    const qs = params.toString();
+    return qs ? `?${qs}` : '';
+  };
+
+  const fetchBookedDates = async (space = formData.selectedSpace) => {
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/bookings/booked-dates/${venue.sku}${buildBookedDatesQuery(space)}`);
+      const data = await res.json();
+      if (data.success && data.dates) {
+        setBookedDates(data.dates.map(d => new Date(d)));
+      }
+    } catch (e) { /* silently fail */ }
+  };
+
+  useEffect(() => {
+    if (venue?.sku) fetchBookedDates(formData.selectedSpace);
+  }, [venue?.sku, formData.selectedSpace?.spaceId, formData.selectedSpace?.name]);
+
+  const syncedEnquiryIdRef = useRef(null);
+  const syncedInitialRef = useRef(false);
+
+  // Keep formData in sync only on initial mount or when an enquiry ID actually changes
   useEffect(() => {
     if (initialEnquiryData) {
+      const enqKey = initialEnquiryData._id || 'enquiry';
+      if (syncedEnquiryIdRef.current === enqKey) return;
+      syncedEnquiryIdRef.current = enqKey;
       const bd = initialEnquiryData.bookingDetails || {};
       const cd = initialEnquiryData.customerDetails || {};
       const rawDate = bd.bookingDate || bd.date;
@@ -219,7 +243,8 @@ export default function BookingForm({
         pricingModel: bd.pricingModel || initialEnquiryData?.priceBreakdown?.pricingModel || prev.pricingModel,
         perPaxPackage: bd.perPaxPackage || initialEnquiryData?.priceBreakdown?.perPaxPackage || prev.perPaxPackage
       }));
-    } else if (initialData?.date || initialData?.startTime) {
+    } else if (!syncedInitialRef.current && (initialData?.date || initialData?.startTime || initialData?.selectedSpace)) {
+      syncedInitialRef.current = true;
       setFormData(prev => ({
         ...prev,
         bookingDate: formatDateForInput(initialData.date) || prev.bookingDate,
@@ -230,6 +255,7 @@ export default function BookingForm({
         isWeekend: isWeekendDate(initialData.date),
         pricingModel: initialData.pricingModel || prev.pricingModel,
         perPaxPackage: initialData.perPaxPackage || prev.perPaxPackage,
+        selectedSpace: initialData.selectedSpace !== undefined ? initialData.selectedSpace : prev.selectedSpace,
         parkingCars: initialData.parkingCars || prev.parkingCars,
         parkingTwoWheelers: initialData.parkingTwoWheelers || prev.parkingTwoWheelers
       }));
@@ -237,15 +263,15 @@ export default function BookingForm({
   }, [initialEnquiryData, initialData]);
 
   // Use amenities and quantities passed from parent (venue details page)
-  // Ensure all categories exist with default empty arrays
-  const selectedAmenities = {
-    basic: initialAmenities.basic || [],
-    beverages: initialAmenities.beverages || [],
-    refreshmentFood: initialAmenities.refreshmentFood || [],
-    lunchThalis: initialAmenities.lunchThalis || [],
-    additional: initialAmenities.additional || []
-  };
-  const quantities = initialQuantities || {};
+  // Memoize to prevent recreating references on every render (which caused calculatePrice loop)
+  const selectedAmenities = useMemo(() => ({
+    basic: initialAmenities?.basic || [],
+    beverages: initialAmenities?.beverages || [],
+    refreshmentFood: initialAmenities?.refreshmentFood || [],
+    lunchThalis: initialAmenities?.lunchThalis || [],
+    additional: initialAmenities?.additional || []
+  }), [initialAmenities]);
+  const quantities = useMemo(() => initialQuantities || {}, [initialQuantities]);
 
   const [calculatedPrice, setCalculatedPrice] = useState({
     basePrice: 0,
@@ -270,12 +296,14 @@ export default function BookingForm({
       return getVenueMultiDayBasePrice(venue, duration, formData.bookingDate, formData.endDate, {
         pricingModel: formData.pricingModel,
         perPaxPackage: formData.perPaxPackage,
+        selectedSpace: formData.selectedSpace,
         guestCount: formData.guestCount
       });
     }
     return getVenueDurationBasePrice(venue, duration, formData.bookingDate, {
       pricingModel: formData.pricingModel,
       perPaxPackage: formData.perPaxPackage,
+      selectedSpace: formData.selectedSpace,
       guestCount: formData.guestCount
     });
   };
@@ -408,7 +436,8 @@ export default function BookingForm({
       const platformFee = calculatePlatformFee(
         subtotal,
         pricingMeta.platformFeeType,
-        pricingMeta.platformFeeValue
+        pricingMeta.platformFeeValue,
+        pricingMeta.platformMultiplierRule
       );
 
       // Platform Fee GST (CGST + SGST on platform fee)
@@ -421,6 +450,32 @@ export default function BookingForm({
 
       const rawTotal = venuePayable + platformFeeTotal;
       const total = roundMoney(rawTotal);
+
+      let couponDiscount = 0;
+      let couponMinNotMetReason = null;
+      if (appliedCoupon) {
+        const minReq = Number(appliedCoupon.minBookingAmount || 0);
+        if (minReq > 0 && total < minReq) {
+          couponDiscount = 0;
+          couponMinNotMetReason = `Min ₹${minReq.toLocaleString('en-IN')} required`;
+        } else if (appliedCoupon.discountType) {
+          const appliesTo = appliedCoupon.appliesTo || 'total';
+          let applicableAmount = total;
+          if (appliesTo === 'platformFee') applicableAmount = platformFeeTotal;
+          else if (appliesTo === 'amenities') applicableAmount = amenitiesTotal;
+          else if (appliesTo === 'baseAmount') applicableAmount = basePrice;
+
+          let rawDiscount = appliedCoupon.discountType === 'percentage'
+            ? (applicableAmount * Number(appliedCoupon.discountValue || 0)) / 100
+            : Math.min(Number(appliedCoupon.discountValue || 0), applicableAmount);
+          if (appliedCoupon.discountType === 'percentage' && appliedCoupon.maxDiscount) {
+            rawDiscount = Math.min(rawDiscount, Number(appliedCoupon.maxDiscount));
+          }
+          couponDiscount = Math.round(rawDiscount);
+        } else {
+          couponDiscount = Number(appliedCoupon.discountAmount || 0);
+        }
+      }
 
       setCalculatedPrice({
         basePrice,
@@ -458,13 +513,15 @@ export default function BookingForm({
         platformSGSTRate,
         pricingModel: formData.pricingModel,
         perPaxPackage: formData.perPaxPackage,
+        selectedSpace: formData.selectedSpace || null,
         guestCount: Number(formData.guestCount || 1),
-        discount: appliedCoupon ? appliedCoupon.discountAmount : 0,
-        couponCode: appliedCoupon?.code || null,
-        total: appliedCoupon ? Math.max(0, total - appliedCoupon.discountAmount) : total
+        discount: couponDiscount,
+        couponCode: couponDiscount > 0 ? (appliedCoupon?.code || null) : null,
+        couponMinNotMetReason,
+        total: couponDiscount > 0 ? Math.max(1, roundMoney(total - couponDiscount)) : total
       });
     }
-  }, [formData.bookingType, formData.duration, formData.isWeekend, formData.bookingDate, formData.endDate, formData.pricingModel, formData.perPaxPackage, formData.guestCount, formData.parkingCars, formData.parkingTwoWheelers, selectedAmenities, quantities, platformSettings, venue, appliedCoupon]);
+  }, [formData.bookingType, formData.duration, formData.isWeekend, formData.bookingDate, formData.endDate, formData.pricingModel, formData.perPaxPackage, formData.selectedSpace, formData.guestCount, formData.parkingCars, formData.parkingTwoWheelers, selectedAmenities, quantities, platformSettings, venue, appliedCoupon]);
 
   const checkIfWeekend = (dateString) => {
     return isWeekendDate(dateString);
@@ -526,7 +583,7 @@ export default function BookingForm({
   const applyCoupon = async () => {
     if (!couponInput.trim()) return;
     if (!venue._id) return;
-    const baseTotal = calculatedPrice.subtotal + calculatedPrice.gst + calculatedPrice.platformFeeTotal;
+    const baseTotal = (calculatedPrice.venuePayable ?? (calculatedPrice.isTaxIncluded || calculatedPrice.isTaxNotApplicable ? calculatedPrice.subtotal : calculatedPrice.subtotal + calculatedPrice.gst)) + calculatedPrice.platformFeeTotal;
     setCouponLoading(true);
     try {
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/coupons/validate`, {
@@ -602,8 +659,8 @@ export default function BookingForm({
       const orderData = await orderResponse.json();
 
       if (!orderData.success) {
-        toast.error('Failed to create payment order');
-        trackCustomEvent('payment_failed', { venueId: venue._id, amount, reason: 'order_creation_failed' }, 'conversion');
+        toast.error(orderData.message || 'Failed to create payment order');
+        trackCustomEvent('payment_failed', { venueId: venue._id, amount, reason: orderData.code || 'order_creation_failed' }, 'conversion');
         return;
       }
 
@@ -812,9 +869,10 @@ export default function BookingForm({
         bookingType: formData.pricingModel === 'Per Pax' ? 'perpax' : formData.bookingType,
         pricingModel: formData.pricingModel,
         perPaxPackage: formData.perPaxPackage,
+        selectedSpace: formData.selectedSpace || null,
         guestCount: Number(formData.guestCount),
         // Send pre-coupon total — backend will apply coupon and compute finalAmount
-        amount: calculatedPrice.subtotal + calculatedPrice.gst + calculatedPrice.platformFeeTotal,
+        amount: (calculatedPrice.venuePayable ?? (calculatedPrice.isTaxIncluded || calculatedPrice.isTaxNotApplicable ? calculatedPrice.subtotal : calculatedPrice.subtotal + calculatedPrice.gst)) + calculatedPrice.platformFeeTotal,
         amenitiesTotal: calculatedPrice.amenitiesTotal,
         selectedAmenities: amenitiesWithDetails,
         priceBreakdown: {
@@ -822,12 +880,13 @@ export default function BookingForm({
           parkingCharges: calculatedPrice.parkingCharges || 0,
           pricingModel: formData.pricingModel,
           perPaxPackage: formData.perPaxPackage,
+          selectedSpace: formData.selectedSpace || null,
           guestCount: Number(formData.guestCount),
           // Store the actual discount and final total for reference
           discount: calculatedPrice.discount || 0,
           total: calculatedPrice.total
         },
-        couponCode: appliedCoupon?.code || null,
+        couponCode: calculatedPrice.discount > 0 ? (appliedCoupon?.code || null) : null,
         customerDetails: {
           name: formData.customerName,
           email: formData.customerEmail,
@@ -902,8 +961,8 @@ export default function BookingForm({
         return;
       }
 
-      // Check slot availability pre-check
-      const bookedDatesRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/bookings/booked-dates/${venue.sku}`);
+      // Check slot availability pre-check (area-aware for multi-area venues)
+      const bookedDatesRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/bookings/booked-dates/${venue.sku}${buildBookedDatesQuery(formData.selectedSpace)}`);
       const bookedDatesData = await bookedDatesRes.json();
       if (bookedDatesData.success && bookedDatesData.dates) {
         const rangeDates = getBookingDateList(formData.bookingDate, resolvedEndDate);
@@ -915,8 +974,27 @@ export default function BookingForm({
             date.getDate() === rd.getDate()
           );
         });
-        if (isBooked) {
-          toast.error('This venue is already booked on one or more of the selected dates! Please pick another range.');
+        const toMin = (s) => {
+          const [hh, mm] = String(s || '').split(':').map(Number);
+          return Number.isFinite(hh) ? hh * 60 + (mm || 0) : null;
+        };
+        const hasHourlyOverlap = formData.bookingType === 'hourly' && Array.isArray(bookedDatesData.hourlySlots) && rangeDates.some((rd) => {
+          const rdKey = `${rd.getFullYear()}-${String(rd.getMonth() + 1).padStart(2, '0')}-${String(rd.getDate()).padStart(2, '0')}`;
+          const reqStart = toMin(formData.startTime);
+          let reqEnd = toMin(formData.endTime);
+          if (reqStart === null || reqEnd === null) return false;
+          if (reqEnd <= reqStart) reqEnd += 1440;
+          return bookedDatesData.hourlySlots.some((sl) => {
+            if (sl.dateKey !== rdKey) return false;
+            const sStart = toMin(sl.startTime);
+            let sEnd = toMin(sl.endTime);
+            if (sStart === null || sEnd === null) return true;
+            if (sEnd <= sStart) sEnd += 1440;
+            return reqStart < (sEnd + 30) && sStart < (reqEnd + 30);
+          });
+        });
+        if (isBooked || hasHourlyOverlap) {
+          toast.error('This venue is already booked or reserved for the selected date/time slot! Please pick another date or time.');
           setSubmitting(false);
           return;
         }
@@ -1098,10 +1176,27 @@ export default function BookingForm({
 
           {/* Pricing Model Selector (if multiple available or perPax offered) */}
           {(() => {
-            const rawModels = venue.pricing?.selectedPricingModels || [];
+            const customModelLabel = venue.pricing?.customPricing?.name || 'Custom Price Model';
+            const normalizeModel = (m) => {
+              const k = String(m || '').toLowerCase().replace(/[\s_()\-]+/g, '');
+              if (k === 'onlyrent') return 'Only Rent';
+              if (k === 'rentwithamenities' || k === 'rentincludedamenities' || k.includes('amenities')) return 'Rent with Amenities';
+              if (k === 'perpax') return 'Per Pax';
+              if (k === 'custompricing' || k === 'custompricemodel' || k === 'custom' || (venue.pricing?.customPricing?.name && m?.toLowerCase() === venue.pricing.customPricing.name.toLowerCase())) {
+                return customModelLabel;
+              }
+              return m;
+            };
+            const rawModels = (venue.pricing?.selectedPricingModels || []).map(normalizeModel);
             const hasPerPaxRates = Object.values(venue.pricing?.perPax || {}).some(pkg => Number(pkg?.rate) > 0);
-            const models = [...new Set([...rawModels, ...(hasPerPaxRates ? ['Per Pax'] : [])])];
+            const hasCustomRates =
+              Number(venue.pricing?.customPricing?.hourly?.rate) > 0 ||
+              Number(venue.pricing?.customPricing?.halfDay?.rate) > 0 ||
+              Number(venue.pricing?.customPricing?.fullDay?.rate) > 0 ||
+              (Array.isArray(venue.pricing?.customPricing?.packages) && venue.pricing.customPricing.packages.some(sp => Number(sp?.hourlyRate) > 0 || Number(sp?.halfDayRate) > 0 || Number(sp?.fullDayRate) > 0));
+            const models = [...new Set([...rawModels, ...(hasPerPaxRates ? ['Per Pax'] : []), ...(hasCustomRates ? [customModelLabel] : [])])];
             if (models.length <= 1) return null;
+            const currentModelNorm = normalizeModel(formData.pricingModel);
             return (
               <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200 dark:border-slate-700">
                 <label className="block text-sm font-semibold text-dark-700 dark:text-slate-200 mb-2">
@@ -1112,20 +1207,102 @@ export default function BookingForm({
                     <button
                       key={model}
                       type="button"
-                      onClick={() => setFormData(prev => ({ ...prev, pricingModel: model }))}
+                      onClick={() => setFormData(prev => {
+                        const pkgs = Array.isArray(venue.pricing?.customPricing?.packages) ? venue.pricing.customPricing.packages : [];
+                        const nextSpace = model === customModelLabel
+                          ? (prev.selectedSpace || (pkgs.length > 0 ? { ...pkgs[0], spaceId: pkgs[0]._id || '0' } : null))
+                          : prev.selectedSpace;
+                        return { ...prev, pricingModel: model, selectedSpace: nextSpace };
+                      })}
                       className={`px-3.5 py-2.5 rounded-lg text-xs md:text-sm font-semibold border-2 transition-all text-center ${
-                        formData.pricingModel === model
+                        currentModelNorm === model
                           ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-950/40 dark:text-primary-300'
                           : 'border-slate-200 dark:border-slate-700 hover:border-primary-200 text-slate-700 dark:text-slate-300'
                       }`}
                     >
-                      {model === 'Custom Price Model' && venue.pricing?.customPricing?.name ? venue.pricing.customPricing.name : model}
+                      {model}
                     </button>
                   ))}
                 </div>
               </div>
             );
           })()}
+
+          {/* Custom Area Selector (for multi-area Custom Price Model) */}
+          {(formData.pricingModel === 'Custom Price Model' ||
+            (venue.pricing?.customPricing?.name && formData.pricingModel === venue.pricing.customPricing.name)) &&
+            Array.isArray(venue.pricing?.customPricing?.packages) &&
+            venue.pricing.customPricing.packages.length > 0 && (
+              <div className="bg-purple-50/60 dark:bg-slate-800/40 p-4 rounded-xl border border-purple-200 dark:border-slate-700 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="block text-sm font-bold text-purple-950 dark:text-purple-200">
+                      Select Bookable Area *
+                    </label>
+                    <p className="text-xs text-purple-700 dark:text-purple-400">
+                      Choose the area you want to book (price updates automatically)
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800">
+                    {venue.pricing.customPricing.packages.length} Areas Available
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {venue.pricing.customPricing.packages.map((sp, spIdx) => {
+                    const isSelected =
+                      formData.selectedSpace &&
+                      ((sp._id && formData.selectedSpace._id === sp._id) ||
+                        (sp.name && formData.selectedSpace.name === sp.name));
+                    return (
+                      <button
+                        key={sp._id || spIdx}
+                        type="button"
+                        onClick={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            selectedSpace: { ...sp, spaceId: sp._id || String(spIdx) }
+                          }))
+                        }
+                        className={`flex items-start gap-3 p-3 rounded-xl border-2 text-left transition-all ${
+                          isSelected
+                            ? 'border-purple-600 bg-white dark:bg-slate-900 ring-2 ring-purple-500/20 shadow-sm'
+                            : 'border-purple-200/70 dark:border-slate-700 bg-white/80 dark:bg-slate-900/60 hover:border-purple-400'
+                        }`}
+                      >
+                        {sp.photo && (
+                          <img
+                            src={sp.photo}
+                            alt={sp.name || 'Space'}
+                            className="w-16 h-16 rounded-lg object-cover border border-purple-100 flex-shrink-0"
+                          />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-bold text-xs text-slate-900 dark:text-white truncate">
+                              {sp.name || `Area #${spIdx + 1}`}
+                            </span>
+                            {isSelected && (
+                              <span className="text-[10px] font-bold text-purple-600 bg-purple-100 px-1.5 py-0.5 rounded">✓ Selected</span>
+                            )}
+                          </div>
+                          {sp.capacity && (
+                            <span className="text-[10px] font-semibold text-slate-500 block">Capacity: {sp.capacity}</span>
+                          )}
+                          {sp.description && (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">{sp.description}</p>
+                          )}
+                          <div className="flex flex-wrap gap-2 mt-1.5 text-[10px] font-bold text-primary-700 dark:text-primary-400">
+                            {Number(sp.hourlyRate) > 0 && <span>Hr: ₹{Number(sp.hourlyRate).toLocaleString('en-IN')}</span>}
+                            {Number(sp.halfDayRate) > 0 && <span>Half: ₹{Number(sp.halfDayRate).toLocaleString('en-IN')}</span>}
+                            {Number(sp.fullDayRate) > 0 && <span>Full: ₹{Number(sp.fullDayRate).toLocaleString('en-IN')}</span>}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
           {/* If Per Pax is active, show Meal Package selection */}
           {formData.pricingModel === 'Per Pax' ? (
@@ -1454,7 +1631,13 @@ export default function BookingForm({
             <h3 className="text-base font-bold mb-4 text-slate-900 dark:text-slate-100">Price Summary</h3>
             <div className="space-y-2 text-sm mb-4 text-slate-900 dark:text-slate-200">
               <div className="flex justify-between">
-                <span>{formData.pricingModel === 'Per Pax' ? 'Package Booking (Per Pax):' : 'Venue Rental:'}</span>
+                <span>
+                  {formData.pricingModel === 'Per Pax'
+                    ? 'Package Booking (Per Pax):'
+                    : formData.selectedSpace?.name
+                    ? `Venue Rental (${formData.selectedSpace.name}):`
+                    : 'Venue Rental:'}
+                </span>
                 <span className="font-semibold">₹{calculatedPrice.basePrice.toLocaleString()}</span>
               </div>
               {calculatedPrice.amenitiesTotal > 0 && (
@@ -1525,7 +1708,11 @@ export default function BookingForm({
                     appliedCoupon.appliesTo === 'amenities' ? 'Amenities' :
                     appliedCoupon.appliesTo === 'baseAmount' ? 'Base Amount' : ''
                   }` : ''}:</span>
-                  <span className="font-semibold">-₹{appliedCoupon.discountAmount.toLocaleString()}</span>
+                  <span className="font-semibold">
+                    {calculatedPrice.couponMinNotMetReason
+                      ? `₹0 (${calculatedPrice.couponMinNotMetReason})`
+                      : `-₹${(calculatedPrice.discount || 0).toLocaleString()}`}
+                  </span>
                 </div>
               )}
             </div>
@@ -1534,8 +1721,12 @@ export default function BookingForm({
             {token && !isEnquiryMode && (
               <div className="mb-4">
                 {appliedCoupon ? (
-                  <div className="flex items-center justify-between bg-green-50 border border-green-200 rounded-lg px-3 py-2">
-                    <span className="text-sm text-green-700 font-semibold">🎉 {appliedCoupon.code} applied</span>
+                  <div className={`flex items-center justify-between border rounded-lg px-3 py-2 ${calculatedPrice.couponMinNotMetReason ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200'}`}>
+                    <span className={`text-sm font-semibold ${calculatedPrice.couponMinNotMetReason ? 'text-amber-700' : 'text-green-700'}`}>
+                      {calculatedPrice.couponMinNotMetReason
+                        ? `⚠️ ${appliedCoupon.code}: ${calculatedPrice.couponMinNotMetReason}`
+                        : `🎉 ${appliedCoupon.code} applied`}
+                    </span>
                     <button onClick={removeCoupon} className="text-xs text-red-500 hover:text-red-700 font-medium">Remove</button>
                   </div>
                 ) : (

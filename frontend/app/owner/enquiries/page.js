@@ -6,20 +6,27 @@ import { useAuthStore } from '@/lib/store';
 import OwnerLayout from '@/components/owner/OwnerLayout';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import EnquiryDetailModal from '@/components/enquiry/EnquiryDetailModal';
+import StateCityFilter from '@/components/common/StateCityFilter';
+import { getMergedVenueTypeOptions, matchesVenueTypeFilter, useVenueTypes } from '@/lib/venueCategories';
 import {
   Calendar, CheckCircle2, Clock, MapPin, IndianRupee,
   Search, Building2, Send, Phone, Mail, MessageSquare,
-  Users, AlertCircle, XCircle, Check
+  Users, AlertCircle, XCircle, Check, RotateCcw
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function OwnerEnquiries() {
   const router = useRouter();
   const { user, token } = useAuthStore();
+  const { names: dynamicVenueTypes } = useVenueTypes();
   const [enquiries, setEnquiries] = useState([]);
   const [filteredEnquiries, setFilteredEnquiries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
+  const [venueTypeFilter, setVenueTypeFilter] = useState('all');
+  const [venueFilter, setVenueFilter] = useState('all');
   const [searchInput, setSearchInput] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -52,11 +59,39 @@ export default function OwnerEnquiries() {
     }
   };
 
+  const venueTypeOptions = getMergedVenueTypeOptions(dynamicVenueTypes, enquiries, (e) => e.venue);
+
+  const venueOptions = Array.from(
+    new Map(
+      enquiries
+        .filter(e => {
+          if (!e.venue?._id) return false;
+          if (stateFilter !== 'all' && !(e.venue.location?.state || '').toLowerCase().includes(stateFilter.toLowerCase())) return false;
+          if (cityFilter !== 'all' && !(e.venue.location?.city || '').toLowerCase().includes(cityFilter.toLowerCase())) return false;
+          if (!matchesVenueTypeFilter(e.venue, venueTypeFilter)) return false;
+          return true;
+        })
+        .map(e => [String(e.venue._id), e.venue])
+    ).values()
+  );
+
   // Filter & Search
   useEffect(() => {
     let list = [...enquiries];
     if (filterStatus !== 'all') {
       list = list.filter(e => e.status === filterStatus);
+    }
+    if (stateFilter !== 'all') {
+      list = list.filter(e => (e.venue?.location?.state || '').toLowerCase().includes(stateFilter.toLowerCase()));
+    }
+    if (cityFilter !== 'all') {
+      list = list.filter(e => (e.venue?.location?.city || '').toLowerCase().includes(cityFilter.toLowerCase()));
+    }
+    if (venueTypeFilter !== 'all') {
+      list = list.filter(e => matchesVenueTypeFilter(e.venue, venueTypeFilter));
+    }
+    if (venueFilter !== 'all') {
+      list = list.filter(e => String(e.venue?._id) === String(venueFilter));
     }
     if (searchInput.trim()) {
       const q = searchInput.toLowerCase();
@@ -71,7 +106,7 @@ export default function OwnerEnquiries() {
       list = list.filter(e => matchesDateRange(e.createdAt, startDate, endDate));
     }
     setFilteredEnquiries(list);
-  }, [filterStatus, searchInput, startDate, endDate, enquiries]);
+  }, [filterStatus, stateFilter, cityFilter, venueTypeFilter, venueFilter, searchInput, startDate, endDate, enquiries]);
 
   const handleStatusUpdate = async (id, newStatus) => {
     setUpdatingId(id);
@@ -130,57 +165,102 @@ export default function OwnerEnquiries() {
       <div className="p-4 sm:p-6 lg:p-8 space-y-6">
 
         {/* Top Filters & Search */}
-        <div className="bg-white rounded-2xl shadow-soft border border-gray-100 p-5 flex flex-col md:flex-row gap-4">
-          <div className="flex-1">
-            <input
-              type="text"
-              placeholder="Search by customer name, phone, enquiry no..."
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              className="w-full px-4 py-2.5 text-sm border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none"
-            />
-          </div>
-          <div className="flex gap-2 flex-wrap">
-            {['all', 'pending', 'contacted', 'converted', 'cancelled'].map((st) => (
-              <button
-                key={st}
-                onClick={() => setFilterStatus(st)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold capitalize transition-all ${
-                  filterStatus === st
-                    ? 'bg-primary-500 text-white shadow-md'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                }`}
-              >
-                {st}
-              </button>
-            ))}
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 border border-gray-200 rounded-xl bg-gray-50">
-              <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="bg-transparent text-xs outline-none" title="From Date" />
-              <span className="text-xs text-gray-400">to</span>
-              <input type="date" value={endDate} min={startDate || undefined} onChange={e => setEndDate(e.target.value)} className="bg-transparent text-xs outline-none" title="To Date" />
+        <div className="bg-white rounded-2xl shadow-soft border border-gray-100 p-5 space-y-3">
+          <div className="flex flex-wrap gap-3 items-center">
+            <div className="flex-1 min-w-[200px]">
+              <input
+                type="text"
+                placeholder="Search by customer name, phone, venue, enquiry no..."
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                className="w-full px-4 py-2 text-sm border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none"
+              />
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                downloadCsv(
-                  `owner-enquiries-${new Date().toISOString().split('T')[0]}.csv`,
-                  ['Sr. No.', 'Enquiry #', 'Customer', 'Phone', 'Venue', 'Status', 'Created At'],
-                  filteredEnquiries.map((e, i) => [
-                    i + 1,
-                    e.enquiryNumber || '',
-                    e.customerDetails?.name || '',
-                    e.customerDetails?.phone || '',
-                    e.venue?.businessName || '',
-                    e.status || 'pending',
-                    e.createdAt ? new Date(e.createdAt).toLocaleDateString('en-IN') : ''
-                  ])
-                );
-                toast.success('Enquiries exported to CSV');
-              }}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+
+            <StateCityFilter
+              stateValue={stateFilter}
+              cityValue={cityFilter}
+              onStateChange={(v) => { setStateFilter(v); setVenueFilter('all'); }}
+              onCityChange={(v) => { setCityFilter(v); setVenueFilter('all'); }}
+              extraStates={enquiries.map(e => e.venue?.location?.state).filter(Boolean)}
+              extraCities={enquiries.map(e => ({ state: e.venue?.location?.state, city: e.venue?.location?.city })).filter(x => x.city)}
+            />
+
+            <select
+              value={venueTypeFilter}
+              onChange={(e) => { setVenueTypeFilter(e.target.value); setVenueFilter('all'); }}
+              className="px-3 py-2 text-sm border border-gray-200 rounded-xl bg-white focus:ring-2 focus:ring-primary-500 outline-none"
             >
-              Export CSV
-            </button>
+              <option value="all">All Venue Types</option>
+              {venueTypeOptions.map(vt => <option key={vt} value={vt}>{vt}</option>)}
+            </select>
+
+            <select
+              value={venueFilter}
+              onChange={(e) => setVenueFilter(e.target.value)}
+              className="px-3 py-2 text-sm border border-gray-200 rounded-xl bg-white focus:ring-2 focus:ring-primary-500 outline-none min-w-[175px]"
+            >
+              <option value="all">All Venues ({venueOptions.length})</option>
+              {venueOptions.map(v => <option key={v._id} value={v._id}>{v.businessName}</option>)}
+            </select>
+          </div>
+
+          <div className="flex gap-2 flex-wrap items-center justify-between pt-2 border-t border-gray-100">
+            <div className="flex gap-2 flex-wrap items-center">
+              {['all', 'pending', 'contacted', 'converted', 'cancelled'].map((st) => (
+                <button
+                  key={st}
+                  onClick={() => setFilterStatus(st)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold capitalize transition-all ${
+                    filterStatus === st
+                      ? 'bg-primary-500 text-white shadow-md'
+                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 border border-gray-200 rounded-xl bg-gray-50">
+                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="bg-transparent text-xs outline-none" title="From Date" />
+                <span className="text-xs text-gray-400">to</span>
+                <input type="date" value={endDate} min={startDate || undefined} onChange={e => setEndDate(e.target.value)} className="bg-transparent text-xs outline-none" title="To Date" />
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput(''); setFilterStatus('all'); setStateFilter('all'); setCityFilter('all'); setVenueTypeFilter('all'); setVenueFilter('all'); setStartDate(''); setEndDate('');
+                }}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-gray-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadCsv(
+                    `owner-enquiries-${new Date().toISOString().split('T')[0]}.csv`,
+                    ['Sr. No.', 'Enquiry #', 'Customer', 'Phone', 'Venue', 'City', 'State', 'Status', 'Created At'],
+                    filteredEnquiries.map((e, i) => [
+                      i + 1,
+                      e.enquiryNumber || '',
+                      e.customerDetails?.name || '',
+                      e.customerDetails?.phone || '',
+                      e.venue?.businessName || '',
+                      e.venue?.location?.city || '',
+                      e.venue?.location?.state || '',
+                      e.status || 'pending',
+                      e.createdAt ? new Date(e.createdAt).toLocaleDateString('en-IN') : ''
+                    ])
+                  );
+                  toast.success('Enquiries exported to CSV');
+                }}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                Export CSV
+              </button>
+            </div>
           </div>
         </div>
 

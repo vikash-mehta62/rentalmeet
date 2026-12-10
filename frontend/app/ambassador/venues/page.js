@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
 import ListFilterBar from '@/components/common/ListFilterBar';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
+import VenueDetailsModal from '@/components/venue/VenueDetailsModal';
+import toast from 'react-hot-toast';
 import {
   Building2,
   PlusCircle,
@@ -19,7 +21,8 @@ import {
   CalendarCheck,
   Coins,
   TrendingUp,
-  Sparkles
+  Sparkles,
+  MessageSquare
 } from 'lucide-react';
 
 export default function AmbassadorVenuesPage() {
@@ -30,8 +33,38 @@ export default function AmbassadorVenuesPage() {
   const [filterStatus, setFilterStatus] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRejection, setSelectedRejection] = useState(null);
+  const [selectedVenue, setSelectedVenue] = useState(null);
+  const [remarkModalVenue, setRemarkModalVenue] = useState(null);
+  const [remarkText, setRemarkText] = useState('');
+  const [savingRemark, setSavingRemark] = useState(false);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+
+  const handleSaveRemark = async (e) => {
+    e.preventDefault();
+    if (!remarkModalVenue || !remarkText.trim()) return toast.error('Please enter a remark');
+    setSavingRemark(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/ambassador/venues/${remarkModalVenue._id}/remark`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ remark: remarkText.trim() })
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success('Remark sent to Admin!');
+        setRemarkModalVenue(null);
+        setRemarkText('');
+        fetchVenues();
+      } else {
+        toast.error(data.message || 'Failed to save remark');
+      }
+    } catch {
+      toast.error('Error saving remark');
+    } finally {
+      setSavingRemark(false);
+    }
+  };
 
   const fetchVenues = async () => {
     setLoading(true);
@@ -246,6 +279,11 @@ export default function AmbassadorVenuesPage() {
                       <div className="text-[11px] text-slate-400 font-mono mt-0.5">
                         SKU: {v.sku || 'N/A'}
                       </div>
+                      {v.ambassadorRemark && (
+                        <div className="mt-1.5 px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[10px] text-amber-800 dark:text-amber-300 max-w-xs">
+                          <strong>Remark:</strong> {v.ambassadorRemark}
+                        </div>
+                      )}
                     </td>
 
                     <td className="p-4">
@@ -307,20 +345,84 @@ export default function AmbassadorVenuesPage() {
                       </div>
                     </td>
 
-                    <td className="p-4 text-right">
-                      <Link
-                        href={`/venues/${v.sku || v._id}`}
-                        target="_blank"
-                        className="p-2 inline-flex items-center gap-1 text-slate-500 hover:text-primary-600 text-xs font-semibold"
+                    <td className="p-4 text-right space-x-1 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => { setRemarkModalVenue(v); setRemarkText(v.ambassadorRemark || ''); }}
+                        className="px-2.5 py-1.5 inline-flex items-center gap-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold"
+                        title="Add or edit remark for Admin"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" /> {v.ambassadorRemark ? 'Edit Remark' : 'Add Remark'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setSelectedVenue(v);
+                          try {
+                            const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/ambassador/venues/${v._id}`, {
+                              headers: { Authorization: `Bearer ${token}` }
+                            });
+                            const d = await res.json();
+                            if (d.success && d.venue) {
+                              setSelectedVenue(prev => (prev && prev._id === d.venue._id ? { ...prev, ...d.venue } : prev));
+                            }
+                          } catch (_) {}
+                        }}
+                        className="px-2.5 py-1.5 inline-flex items-center gap-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold"
+                        title="View Full Venue Details"
                       >
                         <Eye className="w-3.5 h-3.5" /> View
-                      </Link>
+                      </button>
+                      {v.status === 'approved' && (
+                        <Link
+                          href={`/venues/${v.sku || v._id}`}
+                          target="_blank"
+                          className="p-2 inline-flex items-center gap-1 text-slate-500 hover:text-primary-600 text-xs font-semibold"
+                          title="Open Public Listing"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </Link>
+                      )}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* Ambassador Remark Modal */}
+      {remarkModalVenue && (
+        <div className="fixed inset-0 bg-slate-900/60 z-50 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleSaveRemark} className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
+            <div className="flex justify-between items-center">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-amber-500" />
+                Venue Remark for Admin
+              </h3>
+              <button type="button" onClick={() => setRemarkModalVenue(null)} className="p-1 text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Venue: <strong className="text-slate-800 dark:text-slate-200">{remarkModalVenue.businessName}</strong>
+            </p>
+            <textarea
+              rows={3}
+              required
+              value={remarkText}
+              onChange={(e) => setRemarkText(e.target.value)}
+              placeholder="Write what needs Admin attention (e.g. verification help, custom area pricing update, urgent check)..."
+              className="w-full px-3.5 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl text-xs bg-white dark:bg-slate-800 focus:ring-2 focus:ring-amber-400 outline-none"
+            />
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setRemarkModalVenue(null)} className="flex-1 py-2.5 border border-slate-200 rounded-xl text-xs font-bold text-slate-700">Cancel</button>
+              <button type="submit" disabled={savingRemark} className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold disabled:opacity-50">
+                {savingRemark ? 'Sending...' : 'Save & Notify Admin'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -355,6 +457,15 @@ export default function AmbassadorVenuesPage() {
             </button>
           </div>
         </div>
+      )}
+      {/* Ambassador Role-Scoped Venue View Modal */}
+      {selectedVenue && (
+        <VenueDetailsModal
+          venue={selectedVenue}
+          viewerRole="ambassador"
+          showActions={false}
+          onClose={() => setSelectedVenue(null)}
+        />
       )}
     </div>
   );

@@ -29,6 +29,8 @@ export default function OwnerPushNotificationsPage() {
   const [sending, setSending] = useState(false);
   const [requiresUpgrade, setRequiresUpgrade] = useState(false);
   const [currentPlan, setCurrentPlan] = useState('starter');
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyAudienceFilter, setHistoryAudienceFilter] = useState('all');
 
   const [form, setForm] = useState({
     title: '',
@@ -329,21 +331,50 @@ export default function OwnerPushNotificationsPage() {
 
         {/* Sent Notifications History */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+          <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <History className="w-4 h-4 text-slate-500" />
               <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
                 Broadcast History
               </h4>
             </div>
-            <span className="text-xs text-slate-400">{history.length} sent</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Search title or message..."
+                className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg outline-none focus:ring-2 focus:ring-primary-500"
+              />
+              <select
+                value={historyAudienceFilter}
+                onChange={(e) => setHistoryAudienceFilter(e.target.value)}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg outline-none"
+              >
+                <option value="all">All Audiences</option>
+                <option value="all_customers">All Past Customers</option>
+                <option value="active_bookings">Upcoming Bookings</option>
+                <option value="followers">Followers</option>
+              </select>
+              <span className="text-xs text-slate-400">{history.length} sent</span>
+            </div>
           </div>
 
           {loading ? (
             <div className="p-8 text-center text-xs text-slate-400">Loading history...</div>
-          ) : history.length === 0 ? (
+          ) : (() => {
+            const q = historySearch.trim().toLowerCase();
+            const filteredHistory = history.filter((h) => {
+              const aud = h.data?.targetAudience || 'all_customers';
+              if (historyAudienceFilter !== 'all' && aud !== historyAudienceFilter) return false;
+              if (q && !`${h.title || ''} ${h.body || ''} ${h.data?.venueName || ''}`.toLowerCase().includes(q)) return false;
+              return true;
+            });
+            return filteredHistory.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-400">
-              No notifications broadcasted yet. Create your first announcement above!
+              {history.length === 0
+                ? 'No notifications broadcasted yet. Create your first announcement above!'
+                : 'No push logs match your filter.'}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -360,7 +391,7 @@ export default function OwnerPushNotificationsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {history.map((h, idx) => (
+                  {filteredHistory.map((h, idx) => (
                     <tr key={h._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                       <td className="py-3 px-4 font-semibold text-slate-500">{idx + 1}</td>
                       <td className="py-3 px-4 font-bold text-slate-900 dark:text-white max-w-[200px] truncate">
@@ -374,6 +405,9 @@ export default function OwnerPushNotificationsPage() {
                       </td>
                       <td className="py-3 px-4 text-center font-bold text-emerald-600">
                         {h.data?.deliveredCount || 0}
+                        {Number(h.data?.successCount || 0) > 0 && (
+                          <span className="block text-[10px] text-green-600 font-semibold">✓ {h.data.successCount} FCM</span>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-slate-400 text-[11px]">
                         {new Date(h.createdAt).toLocaleDateString('en-IN', {
@@ -393,7 +427,7 @@ export default function OwnerPushNotificationsPage() {
                 </tbody>
               </table>
             </div>
-          )}
+          ); })()}
         </div>
         </>
         )}

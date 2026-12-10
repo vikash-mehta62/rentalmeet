@@ -562,7 +562,14 @@ export default function ServiceDetailPage() {
       });
       const data = await res.json();
       if (data.success) {
-        setCouponApplied({ code: data.coupon.code, discountAmount: data.discountAmount });
+        setCouponApplied({
+          code: data.coupon.code,
+          discountType: data.coupon.discountType,
+          discountValue: data.coupon.discountValue,
+          maxDiscount: data.coupon.maxDiscount ?? null,
+          minBookingAmount: data.coupon.minBookingAmount ?? 0,
+          discountAmount: data.discountAmount
+        });
         toast.success(`Coupon applied! ₹${data.discountAmount} off`);
       } else toast.error(data.message);
     } catch { toast.error('Failed to validate coupon'); }
@@ -570,7 +577,22 @@ export default function ServiceDetailPage() {
   };
   const handleApplyCoupon = async () => applyCouponByCode(couponCode);
 
-  const finalTotal = couponApplied ? Math.max(0, total - couponApplied.discountAmount) : total;
+  const computedCouponDiscount = (() => {
+    if (!couponApplied) return 0;
+    const minReq = Number(couponApplied.minBookingAmount || 0);
+    if (minReq > 0 && total < minReq) return 0;
+    if (!couponApplied.discountType) return Number(couponApplied.discountAmount || 0);
+    let d = couponApplied.discountType === 'percentage'
+      ? (total * Number(couponApplied.discountValue || 0)) / 100
+      : Math.min(Number(couponApplied.discountValue || 0), total);
+    if (couponApplied.discountType === 'percentage' && couponApplied.maxDiscount) {
+      d = Math.min(d, Number(couponApplied.maxDiscount));
+    }
+    return Math.round(d);
+  })();
+  const finalTotal = couponApplied && computedCouponDiscount > 0
+    ? Math.max(1, total - computedCouponDiscount)
+    : total;
   const availDays = (svc.availability || []).filter(a => a.isAvailable);
   const visibleCoupons = (availableCoupons || []).filter(c => !c.minBookingAmount || total >= c.minBookingAmount);
 
@@ -1062,7 +1084,7 @@ export default function ServiceDetailPage() {
                         <div className="flex justify-between text-gray-500"><span>Service GST</span><span className="text-gray-400">₹0 (Unregistered)</span></div>
                       )}
                       <div className="flex justify-between text-gray-500"><span>Platform Fee ({platformFeePct}%) + GST</span><span>₹{(platformFee + platformFeeGst).toLocaleString()}</span></div>
-                      {couponApplied && <div className="flex justify-between text-green-600 font-semibold"><span>Coupon ({couponApplied.code})</span><span>- ₹{couponApplied.discountAmount.toLocaleString()}</span></div>}
+                      {couponApplied && <div className="flex justify-between text-green-600 font-semibold"><span>Coupon ({couponApplied.code})</span><span>{computedCouponDiscount > 0 ? `- ₹${computedCouponDiscount.toLocaleString()}` : `Min ₹${Number(couponApplied.minBookingAmount || 0).toLocaleString()} req.`}</span></div>}
                       <div className="flex justify-between font-bold text-gray-900 text-sm pt-1 border-t border-gray-200"><span>Total</span><span className="text-primary-600">₹{finalTotal.toLocaleString()}</span></div>
                     </div>
 

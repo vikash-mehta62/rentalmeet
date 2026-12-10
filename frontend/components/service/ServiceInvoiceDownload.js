@@ -19,20 +19,20 @@ export default function ServiceInvoiceDownload({ booking: b, userRole = 'custome
   const fmtDT = (d) => d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
 
   const p          = b.pricing || {};
-  const subtotal   = p.subtotal   || 0;
-  const svcCGST    = p.serviceCGST || 0;
-  const svcSGST    = p.serviceSGST || 0;
-  const svcCGSTRate = p.cgstPct   || 9;
-  const svcSGSTRate = p.sgstPct   || 9;
+  const subtotal   = p.subtotal   ?? 0;
+  const svcCGST    = p.serviceCGST ?? p.serviceCgst ?? 0;
+  const svcSGST    = p.serviceSGST ?? p.serviceSgst ?? 0;
   const isVendorRegistered = Boolean(b.serviceSnapshot?.gstNumber || b.vendorSnapshot?.gstNumber || b.vendor?.gstNumber || (svcCGST > 0 || svcSGST > 0));
+  const svcCGSTRate = p.cgstPct   ?? (isVendorRegistered ? 9 : 0);
+  const svcSGSTRate = p.sgstPct   ?? (isVendorRegistered ? 9 : 0);
   const svcTotal   = subtotal + (isVendorRegistered ? (svcCGST + svcSGST) : 0);
-  const pfee       = p.platformFee || 0;
-  const pfRate     = p.platformFeePct || 5;
-  const pfGST      = p.platformFeeGST || 0;
+  const pfee       = p.platformFee ?? 0;
+  const pfRate     = p.platformFeePct ?? 5;
+  const pfGST      = p.platformFeeGST ?? p.platformFeeGst ?? 0;
   const pfCGST     = pfGST / 2;
   const pfSGST     = pfGST / 2;
-  const pfCGSTRate = 9;
-  const pfSGSTRate = 9;
+  const pfCGSTRate = p.platformCgstPct ?? p.platformCGSTRate ?? 9;
+  const pfSGSTRate = p.platformSgstPct ?? p.platformSGSTRate ?? 9;
   const pfTotal    = pfee + pfGST;
   const discount   = b.coupon?.discountAmount || 0;
   const grandTotal = b.pricing?.total || 0;
@@ -93,11 +93,16 @@ export default function ServiceInvoiceDownload({ booking: b, userRole = 'custome
       else { setFont('bold', 16, [245, 158, 11]); doc.text('RentalMeet', M, y + 8); }
 
       // Invoice type + meta
-      setFont('bold', 15, accentColor);
-      right(type === 'service' ? 'SERVICE INVOICE' : 'PLATFORM INVOICE', W - M, y + 5);
+      const svcInvNo = b.serviceInvoiceNumber || (String(bookingRef).toUpperCase().startsWith('SVC-ORD-')
+        ? String(bookingRef).replace(/^SVC-ORD-/i, 'SVC-INV-')
+        : (String(bookingRef).toUpperCase().startsWith('SVC-INV-') ? bookingRef : 'SVC-INV-' + bookingRef));
+      const pltInvNo = b.platformInvoiceNumber || ('PLT-INV-' + bookingRef);
+      const displayInvNo = type === 'service' ? svcInvNo : pltInvNo;
+      setFont('bold', type === 'service' ? 12.5 : 15, accentColor);
+      right(type === 'service' ? 'TAX INVOICE (SERVICE VENDOR)' : 'PLATFORM INVOICE', W - M, y + 5);
       setFont('normal', 8, [107, 114, 128]);
-      right('Invoice No: ' + bookingRef, W - M, y + 10);
-      right('Date: ' + fmtD(b.createdAt), W - M, y + 14);
+      right('Invoice No: ' + displayInvNo, W - M, y + 10);
+      right('Order Ref: ' + bookingRef + '  |  Date: ' + fmtD(b.createdAt), W - M, y + 14);
 
       // Badge
       const status = (b.paymentStatus || 'pending').toUpperCase();
@@ -124,7 +129,8 @@ export default function ServiceInvoiceDownload({ booking: b, userRole = 'custome
       const leftCardRows = 3 + (custCompany ? 1 : 0) + (custGST ? 1 : 0) + (eventType ? 1 : 0);
       
       // Right card rows calculation
-      const vendorGST = b.serviceSnapshot?.gstNumber || b.vendorSnapshot?.gstNumber || '';
+      const vendorGST = b.serviceSnapshot?.gstNumber || b.vendorSnapshot?.gstNumber || b.vendor?.gstNumber || '';
+      const hasVendorGST = Boolean(vendorGST || b.serviceSnapshot?.hasGST || (svcCGST > 0 || svcSGST > 0));
       const city = b.vendorSnapshot?.city || b.vendor?.address?.city || '';
       const rightCardRows = type === 'service' 
         ? (3 + (city ? 1 : 0) + (vendorGST ? 1 : 0))
@@ -163,9 +169,6 @@ export default function ServiceInvoiceDownload({ booking: b, userRole = 'custome
         const svcName    = b.service?.title || b.vendorSnapshot?.title || b.serviceName || 'N/A';
         const vendorName = b.vendorSnapshot?.companyName || b.vendor?.companyName || b.vendor?.name || 'N/A';
         const category   = b.service?.category || b.vendorSnapshot?.category || '';
-        const city       = b.vendorSnapshot?.city || b.vendor?.address?.city || '';
-        const vendorGST  = b.serviceSnapshot?.gstNumber || b.vendorSnapshot?.gstNumber || b.vendor?.gstNumber || '';
-        const hasVendorGST = Boolean(vendorGST || b.serviceSnapshot?.hasGST || (svcCGST > 0 || svcSGST > 0));
         kv('Service',  svcName,    rx, ry); ry += 4.5;
         kv('Category', category,   rx, ry); ry += 4.5;
         kv('Vendor',   vendorName, rx, ry); ry += 4.5;
@@ -233,10 +236,10 @@ export default function ServiceInvoiceDownload({ booking: b, userRole = 'custome
           ['Service Amount (Subtotal)', 'Rs.' + fmt(subtotal)],
           ...(hasVendorGST && (svcCGST > 0 || svcSGST > 0) ? [
             ['CGST @ ' + svcCGSTRate + '%', 'Rs.' + fmt(svcCGST)],
-            ] : [
-            ['GST (Unregistered / 0%)', 'Rs.0.00']
+            ['SGST @ ' + svcSGSTRate + '%', 'Rs.' + fmt(svcSGST)],
+          ] : [
+            ['GST (Unregistered / 0%)', 'Rs.0.00'],
           ]),
-          ['SGST @ ' + svcSGSTRate + '%', 'Rs.' + fmt(svcSGST)],
         ];
         if (discount > 0) totLines.push(['Coupon Discount' + (b.coupon?.code ? ' (' + b.coupon.code + ')' : ''), '- Rs.' + fmt(discount)]);
         const totH = totLines.length * 6 + 10;

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuthStore } from '@/lib/store';
 import ListFilterBar from '@/components/common/ListFilterBar';
+import { buildStateFilterOptions, buildCityFilterOptions } from '@/components/common/StateCityFilter';
 import { downloadCsv } from '@/lib/csvExport';
 import VendorLayout from '@/components/vendor/VendorLayout';
 import toast from 'react-hot-toast';
@@ -195,6 +196,9 @@ export default function VendorPayments() {
   const [stats, setStats] = useState({ totalRevenue: 0, paid: 0, pending: 0, failed: 0 });
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -235,32 +239,43 @@ export default function VendorPayments() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  const filtered = search
-    ? bookings.filter(b =>
-        b.bookingNumber?.toLowerCase().includes(search.toLowerCase()) ||
-        b.customerInfo?.name?.toLowerCase().includes(search.toLowerCase()) ||
-        b.serviceSnapshot?.title?.toLowerCase().includes(search.toLowerCase())
-      )
-    : bookings;
+  const filtered = bookings.filter(b => {
+    const cat = (b.serviceSnapshot?.category || b.service?.category || '').toLowerCase();
+    const st = (b.service?.state || b.eventState || '').toLowerCase();
+    const ct = (b.service?.city || b.eventCity || '').toLowerCase();
+    if (categoryFilter !== 'all' && cat !== categoryFilter.toLowerCase()) return false;
+    if (stateFilter !== 'all' && !st.includes(stateFilter.toLowerCase())) return false;
+    if (cityFilter !== 'all' && !ct.includes(cityFilter.toLowerCase())) return false;
+    if (!search) return true;
+    const q = search.toLowerCase();
+    return (
+      b.bookingNumber?.toLowerCase().includes(q) ||
+      b.customerInfo?.name?.toLowerCase().includes(q) ||
+      b.serviceSnapshot?.title?.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <>
       <VendorLayout title="Payments" subtitle="Service booking payment history">
 
         {/* Stats */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 mb-6">
           {[
-            { label: 'Total Revenue', value: `₹${stats.totalRevenue?.toLocaleString('en-IN')}`, icon: TrendingUp, cls: 'bg-green-50 border-green-200 text-green-700' },
-            { label: 'Paid',          value: stats.paid,    icon: IndianRupee, cls: 'bg-white border-gray-100 text-gray-800' },
-            { label: 'Pending',       value: stats.pending, icon: Clock,       cls: 'bg-yellow-50 border-yellow-200 text-yellow-700' },
-            { label: 'Failed',        value: stats.failed,  icon: XCircle,     cls: 'bg-red-50 border-red-200 text-red-700' },
+            { label: 'Total',         value: stats.total ?? ((stats.paid || 0) + (stats.pending || 0) + (stats.failed || 0) + (stats.refunded || 0)), icon: Eye, cls: 'bg-white border-gray-200 text-gray-800' },
+            { label: 'Total Revenue', value: `₹${(stats.totalRevenue || 0).toLocaleString('en-IN')}`, icon: TrendingUp, cls: 'bg-green-50 border-green-200 text-green-700' },
+            { label: 'Paid',          value: stats.paid || 0,     icon: IndianRupee, cls: 'bg-emerald-50 border-emerald-200 text-emerald-700' },
+            { label: 'Refunded',      value: stats.refunded || 0, icon: Calendar,    cls: 'bg-indigo-50 border-indigo-200 text-indigo-700' },
+            { label: 'Pending',       value: stats.pending || 0,  icon: Clock,       cls: 'bg-yellow-50 border-yellow-200 text-yellow-700' },
+            { label: 'Failed',        value: stats.failed || 0,   icon: XCircle,     cls: 'bg-red-50 border-red-200 text-red-700' },
+            { label: 'Cancelled',     value: stats.cancelled || 0, icon: XCircle,    cls: 'bg-orange-50 border-orange-200 text-orange-800' },
           ].map(({ label, value, icon: Icon, cls }) => (
-            <div key={label} className={`rounded-2xl border shadow-sm p-5 ${cls}`}>
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">{label}</p>
+            <div key={label} className={`rounded-2xl border shadow-sm p-4 ${cls}`}>
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">{label}</p>
                 <Icon className="w-4 h-4 opacity-60" />
               </div>
-              <p className="text-2xl font-black">{value}</p>
+              <p className="text-xl font-black">{value}</p>
             </div>
           ))}
         </div>
@@ -278,16 +293,42 @@ export default function VendorPayments() {
               options: [
                 { value: 'all', label: 'All Payments' },
                 { value: 'paid', label: 'Paid' },
+                { value: 'refunded', label: 'Refunded' },
                 { value: 'pending', label: 'Pending' },
                 { value: 'failed', label: 'Failed' },
+                { value: 'cancelled', label: 'Cancelled Bookings' },
               ],
+            },
+            {
+              key: 'category',
+              label: 'Category',
+              value: categoryFilter,
+              onChange: setCategoryFilter,
+              options: [
+                { value: 'all', label: 'All Categories' },
+                ...Array.from(new Set(bookings.map(b => b.serviceSnapshot?.category || b.service?.category).filter(Boolean))).sort().map(c => ({ value: c, label: c })),
+              ],
+            },
+            {
+              key: 'state',
+              label: 'State',
+              value: stateFilter,
+              onChange: (v) => { setStateFilter(v); setCityFilter('all'); },
+              options: buildStateFilterOptions(bookings.map(b => b.service?.state || b.eventState).filter(Boolean)),
+            },
+            {
+              key: 'city',
+              label: 'City',
+              value: cityFilter,
+              onChange: setCityFilter,
+              options: buildCityFilterOptions(stateFilter, bookings.map(b => ({ state: b.service?.state || b.eventState, city: b.service?.city || b.eventCity })).filter(x => x.city)),
             },
           ]}
           startDate={startDate}
           endDate={endDate}
           onStartDateChange={setStartDate}
           onEndDateChange={setEndDate}
-          onReset={() => { setSearchInput(''); setSearch(''); setStatusFilter('all'); setStartDate(''); setEndDate(''); }}
+          onReset={() => { setSearchInput(''); setSearch(''); setStatusFilter('all'); setCategoryFilter('all'); setStateFilter('all'); setCityFilter('all'); setStartDate(''); setEndDate(''); }}
           onExportCsv={() => downloadCsv(
             'vendor-payments',
             ['Sr. No.', 'Booking #', 'Customer', 'Phone', 'Service', 'Event Date', 'Amount', 'Payment Status', 'Booking Status', 'Settlement'],

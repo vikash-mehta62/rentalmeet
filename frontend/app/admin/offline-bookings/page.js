@@ -9,12 +9,15 @@ import {
   FileText, Printer, ArrowRight, CreditCard, Check, AlertTriangle, History, X
 } from 'lucide-react';
 import AdminLayout from '@/components/admin/AdminLayout';
+import StateCityFilter from '@/components/common/StateCityFilter';
+import { getMergedVenueTypeOptions, matchesVenueTypeFilter, useVenueTypes } from '@/lib/venueCategories';
 import toast from 'react-hot-toast';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 
 export default function AdminOfflineBookingsPage() {
   const { token } = useAuthStore();
+  const { names: dynamicVenueTypes } = useVenueTypes();
   const [loading, setLoading] = useState(true);
   const [bookings, setBookings] = useState([]);
   const [venues, setVenues] = useState([]);
@@ -24,6 +27,9 @@ export default function AdminOfflineBookingsPage() {
   // Filters state
   const [search, setSearch] = useState('');
   const [selectedVenue, setSelectedVenue] = useState('');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
+  const [venueTypeFilter, setVenueTypeFilter] = useState('all');
   const [bookingStatusFilter, setBookingStatusFilter] = useState('all');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState('all');
   const [paymentModeFilter, setPaymentModeFilter] = useState('all');
@@ -64,7 +70,7 @@ export default function AdminOfflineBookingsPage() {
     if (token) {
       fetchBookings(1);
     }
-  }, [selectedVenue, bookingStatusFilter, paymentStatusFilter, paymentModeFilter, eventTypeFilter, eventSlotFilter, minAmount, maxAmount, balanceOnly, sortBy, dateFilter, startDate, endDate]);
+  }, [selectedVenue, stateFilter, cityFilter, venueTypeFilter, bookingStatusFilter, paymentStatusFilter, paymentModeFilter, eventTypeFilter, eventSlotFilter, minAmount, maxAmount, balanceOnly, sortBy, dateFilter, startDate, endDate]);
 
   useEffect(() => {
     if (!token) return;
@@ -112,6 +118,9 @@ export default function AdminOfflineBookingsPage() {
 
       if (search.trim()) params.append('search', search.trim());
       if (selectedVenue) params.append('venue', selectedVenue);
+      if (stateFilter !== 'all') params.append('state', stateFilter);
+      if (cityFilter !== 'all') params.append('city', cityFilter);
+      if (venueTypeFilter !== 'all') params.append('venueType', venueTypeFilter);
       if (bookingStatusFilter !== 'all') params.append('bookingStatus', bookingStatusFilter);
       if (paymentStatusFilter !== 'all') params.append('paymentStatus', paymentStatusFilter);
       if (paymentModeFilter !== 'all') params.append('paymentMode', paymentModeFilter);
@@ -215,7 +224,7 @@ export default function AdminOfflineBookingsPage() {
   };
 
   return (
-    <AdminLayout title="Offline Bookings" subtitle="Admin overview of direct & walk-in bookings across all venues">
+    <AdminLayout title="Venue Offline Bookings" subtitle="Admin overview of direct & walk-in bookings across all venues">
       <style jsx global>{`
         @media print {
           body * {
@@ -268,41 +277,90 @@ export default function AdminOfflineBookingsPage() {
           </button>
         </div>
 
-        {/* ── STATS CARDS ─────────────────────────────────────────────────── */}
+        {/* ── BOOKING STATUS STRIP (5 LIFECYCLE CARDS) ────────────────────── */}
         {stats && (
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
-            <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Total Bookings</p>
-              <p className="text-2xl font-bold text-gray-900 mt-2">{stats.totalBookings}</p>
-              <div className="text-xs text-gray-500 mt-1">
-                Today: <strong>{stats.todayBookings}</strong> • Month: <strong>{stats.thisMonthBookings}</strong>
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+              <button
+                type="button"
+                onClick={() => setBookingStatusFilter('all')}
+                className={`text-left bg-white p-4 rounded-xl border shadow-sm hover:shadow-md transition-all ${bookingStatusFilter === 'all' ? 'border-purple-400 ring-2 ring-purple-200' : 'border-gray-200'}`}
+              >
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Total Bookings</p>
+                <p className="text-2xl font-bold text-gray-900 mt-1.5">{stats.totalBookings || 0}</p>
+                <p className="text-xs text-gray-500 mt-1">Today: <strong>{stats.todayBookings || 0}</strong> • Month: <strong>{stats.thisMonthBookings || 0}</strong></p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBookingStatusFilter('Tentative')}
+                className={`text-left bg-amber-50 p-4 rounded-xl border shadow-sm hover:shadow-md transition-all ${bookingStatusFilter === 'Tentative' ? 'border-amber-500 ring-2 ring-amber-200' : 'border-amber-200'}`}
+              >
+                <p className="text-xs font-semibold text-amber-800 uppercase tracking-wider">Pending for Confirmation</p>
+                <p className="text-2xl font-bold text-amber-700 mt-1.5">{stats.tentativeBookings || 0}</p>
+                <p className="text-xs text-amber-700/80 mt-1">Tentative holds</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBookingStatusFilter('Confirmed')}
+                className={`text-left bg-emerald-50 p-4 rounded-xl border shadow-sm hover:shadow-md transition-all ${bookingStatusFilter === 'Confirmed' ? 'border-emerald-500 ring-2 ring-emerald-200' : 'border-emerald-200'}`}
+              >
+                <p className="text-xs font-semibold text-emerald-800 uppercase tracking-wider">Confirmed Booking</p>
+                <p className="text-2xl font-bold text-emerald-700 mt-1.5">{stats.confirmedBookings || 0}</p>
+                <p className="text-xs text-emerald-700/80 mt-1">Confirmed offline</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBookingStatusFilter('Completed')}
+                className={`text-left bg-sky-50 p-4 rounded-xl border shadow-sm hover:shadow-md transition-all ${bookingStatusFilter === 'Completed' ? 'border-sky-500 ring-2 ring-sky-200' : 'border-sky-200'}`}
+              >
+                <p className="text-xs font-semibold text-sky-800 uppercase tracking-wider">Completed Booking</p>
+                <p className="text-2xl font-bold text-sky-700 mt-1.5">{stats.completedEvents || 0}</p>
+                <p className="text-xs text-sky-700/80 mt-1">Events completed</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBookingStatusFilter('Cancelled')}
+                className={`col-span-2 sm:col-span-1 text-left bg-rose-50 p-4 rounded-xl border shadow-sm hover:shadow-md transition-all ${bookingStatusFilter === 'Cancelled' ? 'border-rose-500 ring-2 ring-rose-200' : 'border-rose-200'}`}
+              >
+                <p className="text-xs font-semibold text-rose-800 uppercase tracking-wider">Cancel Booking</p>
+                <p className="text-2xl font-bold text-rose-700 mt-1.5">{stats.cancelledBookings || 0}</p>
+                <p className="text-xs text-rose-700/80 mt-1">Cancelled offline</p>
+              </button>
+            </div>
+
+            {/* Financial Summary Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
+                <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Total Value</p>
+                <p className="text-2xl font-bold text-gray-900 mt-1.5">₹{stats.totalBookingValue?.toLocaleString('en-IN')}</p>
+                <p className="text-xs text-gray-500 mt-1">Non-cancelled bookings</p>
               </div>
-            </div>
 
-            <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Total Value</p>
-              <p className="text-2xl font-bold text-gray-900 mt-2">₹{stats.totalBookingValue?.toLocaleString('en-IN')}</p>
-              <p className="text-xs text-gray-500 mt-1">Non-cancelled bookings</p>
-            </div>
+              <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
+                <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Collected</p>
+                <p className="text-2xl font-bold text-emerald-600 mt-1.5">₹{stats.totalAmountCollected?.toLocaleString('en-IN')}</p>
+                <p className="text-xs text-gray-500 mt-1">
+                  Upcoming Booking Advance: ₹{(stats.upcomingAdvanceAmount ?? 0).toLocaleString('en-IN')}
+                </p>
+              </div>
 
-            <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Collected</p>
-              <p className="text-2xl font-bold text-emerald-600 mt-2">₹{stats.totalAmountCollected?.toLocaleString('en-IN')}</p>
-              <p className="text-xs text-gray-500 mt-1">Advance: ₹{stats.totalAdvanceCollected?.toLocaleString('en-IN')}</p>
-            </div>
+              <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
+                <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Outstanding Dues</p>
+                <p className="text-2xl font-bold text-amber-600 mt-1.5">₹{stats.totalBalanceDue?.toLocaleString('en-IN')}</p>
+                <p className="text-xs text-gray-500 mt-1">Pending collection</p>
+              </div>
 
-            <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Outstanding Dues</p>
-              <p className="text-2xl font-bold text-amber-600 mt-2">₹{stats.totalBalanceDue?.toLocaleString('en-IN')}</p>
-              <p className="text-xs text-gray-500 mt-1">Pending collection</p>
-            </div>
-
-            <div className="col-span-2 md:col-span-4 lg:col-span-1 bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Overdue Balance</p>
-              <p className={`text-2xl font-bold mt-2 ${stats.overdueAmount > 0 ? 'text-red-600' : 'text-gray-900'}`}>
-                ₹{stats.overdueAmount?.toLocaleString('en-IN')}
-              </p>
-              <p className="text-xs text-gray-500 mt-1">{stats.overdueCount} booking(s) overdue</p>
+              <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
+                <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Overdue Balance</p>
+                <p className={`text-2xl font-bold mt-1.5 ${stats.overdueAmount > 0 ? 'text-red-600' : 'text-gray-900'}`}>
+                  ₹{stats.overdueAmount?.toLocaleString('en-IN')}
+                </p>
+                <p className="text-xs text-gray-500 mt-1">{stats.overdueCount} booking(s) overdue</p>
+              </div>
             </div>
           </div>
         )}
@@ -329,9 +387,15 @@ export default function AdminOfflineBookingsPage() {
                 className="w-full px-3 py-2 text-sm border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 outline-none bg-white"
               >
                 <option value="">All Venues</option>
-                {venues.map(v => (
-                  <option key={v._id} value={v._id}>{v.businessName}</option>
-                ))}
+                {venues
+                  .filter(v =>
+                    (stateFilter === 'all' || (v.location?.state || '').toLowerCase().includes(stateFilter.toLowerCase())) &&
+                    (cityFilter === 'all' || (v.location?.city || '').toLowerCase().includes(cityFilter.toLowerCase())) &&
+                    matchesVenueTypeFilter(v, venueTypeFilter)
+                  )
+                  .map(v => (
+                    <option key={v._id} value={v._id}>{v.businessName}</option>
+                  ))}
               </select>
             </div>
 
@@ -362,6 +426,27 @@ export default function AdminOfflineBookingsPage() {
                 <option value="Cancelled">Cancelled</option>
               </select>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-gray-100">
+            <StateCityFilter
+              stateValue={stateFilter}
+              cityValue={cityFilter}
+              onStateChange={(v) => { setStateFilter(v); setSelectedVenue(''); }}
+              onCityChange={(v) => { setCityFilter(v); setSelectedVenue(''); }}
+              extraStates={venues.map(v => v.location?.state).filter(Boolean)}
+              extraCities={venues.map(v => ({ state: v.location?.state, city: v.location?.city })).filter(x => x.city)}
+            />
+            <select
+              value={venueTypeFilter}
+              onChange={e => { setVenueTypeFilter(e.target.value); setSelectedVenue(''); }}
+              className="px-3 py-2 text-sm border border-gray-300 rounded-xl bg-white"
+            >
+              <option value="all">All Venue Types</option>
+              {getMergedVenueTypeOptions(dynamicVenueTypes, venues).map(vt => (
+                <option key={vt} value={vt}>{vt}</option>
+              ))}
+            </select>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-gray-100 text-xs font-medium">

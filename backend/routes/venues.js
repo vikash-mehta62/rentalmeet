@@ -9,10 +9,12 @@ const {
   deleteVenue,
   uploadImages,
   getMyVenues,
+  getMapPins,
   getLocations,
+  getPopularCities,
   getPublicPlatformSettings
 } = require('../controllers/venueController');
-const { protect, authorize, optionalAuth } = require('../middleware/auth');
+const { protect, authorize, optionalAuth, resolveOwnerScope } = require('../middleware/auth');
 const { upload } = require('../middleware/upload');
 const { getVenueCoupons } = require('../controllers/couponController');
 
@@ -20,12 +22,14 @@ const router = express.Router();
 
 router.route('/')
   .get(getVenues)
-  .post(protect, authorize('owner', 'ambassador', 'admin', 'subadmin'), createVenue);
+  .post(protect, authorize('owner', 'ambassador', 'admin', 'subadmin'), resolveOwnerScope, createVenue);
 
-router.get('/my-venues', protect, authorize('owner', 'ambassador'), getMyVenues);
+router.get('/my-venues', protect, authorize('owner', 'ambassador'), resolveOwnerScope, getMyVenues);
 
-// Locations endpoint
+// Locations & Popular Cities endpoints
+router.get('/map-pins', getMapPins);
 router.get('/locations/all', getLocations);
+router.get('/popular-cities', getPopularCities);
 
 // Public platform settings endpoint (for booking calculations)
 router.get('/platform-settings/public', getPublicPlatformSettings);
@@ -51,12 +55,12 @@ router.get('/generate-quotation-number', async (req, res) => {
 router.get('/:id/coupons', getVenueCoupons);
 
 // Edit route — full data with decrypted bank details (owner/admin only)
-router.get('/:id/edit', protect, getVenueForEdit);
+router.get('/:id/edit', protect, resolveOwnerScope, getVenueForEdit);
 
 router.route('/:id')
   .get(getVenue)
-  .put(protect, authorize('owner', 'ambassador', 'admin'), updateVenue)
-  .delete(protect, authorize('owner', 'admin'), deleteVenue);
+  .put(protect, authorize('owner', 'ambassador', 'admin'), resolveOwnerScope, updateVenue)
+  .delete(protect, authorize('owner', 'admin'), resolveOwnerScope, deleteVenue);
 
 router.post('/:id/images', 
   protect, 

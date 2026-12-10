@@ -28,6 +28,22 @@ exports.protect = async (req, res, next) => {
     
     // Add user.id for consistency
     req.user.id = req.user._id.toString();
+
+    if (req.user.role === 'owner_staff') {
+      if (req.user.isDeleted || req.user.isActive === false || !req.user.staffOwner) {
+        return res.status(403).json({
+          success: false,
+          message: 'Your staff account is deactivated. Please contact your Venue Owner.'
+        });
+      }
+      req.isOwnerStaff = true;
+      req.staffUser = req.user;
+      req.ownerPermissions = req.user.permissions || {};
+      req.ownerId = req.user.staffOwner;
+    } else {
+      req.isOwnerStaff = false;
+      req.ownerId = req.user._id;
+    }
     
     next();
   } catch (error) {
@@ -61,9 +77,13 @@ exports.optionalAuth = async (req, res, next) => {
 exports.authorize = (...roles) => {
   return (req, res, next) => {
     // If admin is in allowed roles, also allow subadmin
+    // If owner is in allowed roles, also allow owner_staff
     const allowedRoles = [...roles];
     if (roles.includes('admin') && !roles.includes('subadmin')) {
       allowedRoles.push('subadmin');
+    }
+    if (roles.includes('owner') && !roles.includes('owner_staff')) {
+      allowedRoles.push('owner_staff');
     }
     
     if (!allowedRoles.includes(req.user.role)) {
@@ -74,6 +94,35 @@ exports.authorize = (...roles) => {
     }
     next();
   };
+};
+
+// Check if owner_staff has specific owner-portal page permission
+exports.checkOwnerPermission = (permission) => {
+  return (req, res, next) => {
+    if (!req.isOwnerStaff) {
+      return next();
+    }
+    const perms = req.ownerPermissions || req.staffUser?.permissions || req.user.permissions || {};
+    const required = Array.isArray(permission) ? permission : [permission];
+    const hasPerm = required.some((perm) => perms[perm] === true);
+    if (!hasPerm) {
+      return res.status(403).json({
+        success: false,
+        message: `You don't have permission to access this resource`
+      });
+    }
+    return next();
+  };
+};
+
+// Resolve in-memory req.user to parent owner for owner-scoped queries while preserving req.staffUser
+exports.resolveOwnerScope = (req, res, next) => {
+  if (req.isOwnerStaff && req.ownerId) {
+    req.user._id = req.ownerId;
+    req.user.id = String(req.ownerId);
+    req.user.role = 'owner';
+  }
+  next();
 };
 
 // Check if subadmin has specific permission
@@ -87,9 +136,12 @@ exports.checkPermission = (permission) => {
     // Check if subadmin has the required permission
     if (req.user.role === 'subadmin') {
       const perms = req.user.permissions || {};
-      const hasPerm = permission === 'addVenue'
-        ? (typeof perms.addVenue === 'boolean' ? perms.addVenue : perms.venues === true)
-        : perms[permission] === true;
+      const required = Array.isArray(permission) ? permission : [permission];
+      const hasPerm = required.some((perm) => (
+        perm === 'addVenue'
+          ? (typeof perms.addVenue === 'boolean' ? perms.addVenue : perms.venues === true)
+          : perms[perm] === true
+      ));
 
       if (!hasPerm) {
         return res.status(403).json({

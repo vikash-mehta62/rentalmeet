@@ -1,5 +1,6 @@
 const Device = require('../models/Device');
 const Notification = require('../models/Notification');
+const PushNotificationLog = require('../models/PushNotificationLog');
 const firebase = require('../config/firebase');
 
 /**
@@ -116,11 +117,88 @@ const createInAppNotification = async ({ userId, role, isForGuest, title, body, 
   }
 };
 
+const deriveLogStatus = (pushResult, hasInApp = true) => {
+  const successCount = Number(pushResult?.successCount || 0);
+  const failureCount = Number(pushResult?.failureCount || 0);
+  if (successCount > 0 && failureCount > 0) return 'partial';
+  if (successCount > 0 || pushResult?.success === true) return 'sent';
+  if (hasInApp) return 'in_app_only';
+  return 'failed';
+};
+
+/**
+ * Record push notification delivery & audit log across all senders (Admin, SubAdmin, Owner, Vendor, System)
+ */
+const recordPushLog = async ({
+  title,
+  body,
+  imageUrl = '',
+  link = '',
+  sender = null,
+  senderName = 'System',
+  senderEmail = '',
+  senderRole = 'system',
+  source = 'system',
+  targetType = 'user',
+  targetValue = '',
+  targetRole = '',
+  venue = null,
+  venueName = '',
+  bookingNumber = '',
+  recipientCount = 1,
+  pushResult = {},
+  hasInApp = true,
+  legacyNotificationId = null,
+  data = {}
+}) => {
+  try {
+    if (!title || !body) return null;
+    const successCount = Number(pushResult?.successCount || (pushResult?.success === true && targetType === 'topic' ? 1 : 0));
+    const failureCount = Number(pushResult?.failureCount || 0);
+    const status = deriveLogStatus(pushResult, hasInApp);
+    return await PushNotificationLog.create({
+      title,
+      body,
+      imageUrl: imageUrl || '',
+      link: link || data?.link || '',
+      sender: sender || null,
+      senderName: senderName || 'System',
+      senderEmail: senderEmail || '',
+      senderRole: senderRole || 'system',
+      source: source || 'system',
+      targetType: targetType || 'user',
+      targetValue: targetValue || '',
+      targetRole: targetRole || '',
+      venue: venue || null,
+      venueName: venueName || '',
+      bookingNumber: bookingNumber || data?.bookingNumber || '',
+      recipientCount: Number(recipientCount || 1),
+      successCount,
+      failureCount,
+      status,
+      ...(legacyNotificationId ? { legacyNotificationId } : {}),
+      data
+    });
+  } catch (error) {
+    console.error('[PUSH LOG] Failed to record push notification log:', error.message);
+    return null;
+  }
+};
+
+const stripInternalLogFields = (data = {}) => {
+  if (!data || typeof data !== 'object') return {};
+  const { __skipLog, __logMeta, ...rest } = data;
+  return rest;
+};
+
 /**
  * Send push & save in-app notification to a specific user
  */
 const sendPushToUser = async (userId, title, body, type = 'system', data = {}, imageUrl = '') => {
   try {
+    const cleanData = stripInternalLogFields(data);
+    const meta = data?.__logMeta || {};
+
     // 1. Create In-App Notification
     await createInAppNotification({
       userId,
@@ -128,19 +206,46 @@ const sendPushToUser = async (userId, title, body, type = 'system', data = {}, i
       body,
       imageUrl,
       type,
-      data
+      data: cleanData
     });
 
     // 2. Fetch User's Devices
     const devices = await Device.find({ userId });
     const tokens = devices.map(d => d.fcmToken).filter(Boolean);
 
+    let result;
     if (tokens.length > 0) {
-      return await firebase.sendToTokens(tokens, { title, body, imageUrl, data });
+      result = await firebase.sendToTokens(tokens, { title, body, imageUrl, data: cleanData });
     } else {
       console.log(`[PUSH SERVICE] No active device tokens found for user ${userId}`);
-      return { success: false, reason: 'No tokens found' };
+      result = { success: false, successCount: 0, failureCount: 0, reason: 'No tokens found' };
     }
+
+    if (!data?.__skipLog) {
+      await recordPushLog({
+        title,
+        body,
+        imageUrl,
+        link: cleanData?.link || '',
+        sender: meta.sender || null,
+        senderName: meta.senderName || 'System',
+        senderEmail: meta.senderEmail || '',
+        senderRole: meta.senderRole || 'system',
+        source: meta.source || type || 'system',
+        targetType: meta.targetType || 'user',
+        targetValue: meta.targetValue || String(userId),
+        targetRole: meta.targetRole || '',
+        venue: meta.venue || null,
+        venueName: meta.venueName || '',
+        bookingNumber: meta.bookingNumber || cleanData?.bookingNumber || '',
+        recipientCount: 1,
+        pushResult: result,
+        hasInApp: true,
+        data: cleanData
+      });
+    }
+
+    return result;
   } catch (error) {
     console.error(`[PUSH SERVICE] Error sending push to user ${userId}:`, error.message);
     return { success: false, error: error.message };
@@ -152,6 +257,9 @@ const sendPushToUser = async (userId, title, body, type = 'system', data = {}, i
  */
 const sendPushToRole = async (role, title, body, type = 'system', data = {}, imageUrl = '') => {
   try {
+    const cleanData = stripInternalLogFields(data);
+    const meta = data?.__logMeta || {};
+
     // 1. Create In-App Notification for tracking (broad role level)
     await createInAppNotification({
       role,
@@ -159,19 +267,43 @@ const sendPushToRole = async (role, title, body, type = 'system', data = {}, ima
       body,
       imageUrl,
       type,
-      data
+      data: cleanData
     });
 
     // 2. Fetch Devices registered under this role
     const devices = await Device.find({ role });
     const tokens = devices.map(d => d.fcmToken).filter(Boolean);
 
+    let result;
     if (tokens.length > 0) {
-      return await firebase.sendToTokens(tokens, { title, body, imageUrl, data });
+      result = await firebase.sendToTokens(tokens, { title, body, imageUrl, data: cleanData });
     } else {
       console.log(`[PUSH SERVICE] No active device tokens found for role ${role}`);
-      return { success: false, reason: 'No tokens found' };
+      result = { success: false, successCount: 0, failureCount: 0, reason: 'No tokens found' };
     }
+
+    if (!data?.__skipLog) {
+      await recordPushLog({
+        title,
+        body,
+        imageUrl,
+        link: cleanData?.link || '',
+        sender: meta.sender || null,
+        senderName: meta.senderName || 'System',
+        senderEmail: meta.senderEmail || '',
+        senderRole: meta.senderRole || 'system',
+        source: meta.source || type || 'system',
+        targetType: role,
+        targetValue: role,
+        targetRole: role,
+        recipientCount: devices.length,
+        pushResult: result,
+        hasInApp: true,
+        data: cleanData
+      });
+    }
+
+    return result;
   } catch (error) {
     console.error(`[PUSH SERVICE] Error sending push to role ${role}:`, error.message);
     return { success: false, error: error.message };
@@ -183,24 +315,51 @@ const sendPushToRole = async (role, title, body, type = 'system', data = {}, ima
  */
 const sendPushToGuests = async (title, body, type = 'system', data = {}, imageUrl = '') => {
   try {
+    const cleanData = stripInternalLogFields(data);
+    const meta = data?.__logMeta || {};
+
     await createInAppNotification({
       isForGuest: true,
       title,
       body,
       imageUrl,
       type,
-      data
+      data: cleanData
     });
 
     const devices = await Device.find({ isGuest: true });
     const tokens = devices.map(d => d.fcmToken).filter(Boolean);
 
+    let result;
     if (tokens.length > 0) {
-      return await firebase.sendToTokens(tokens, { title, body, imageUrl, data });
+      result = await firebase.sendToTokens(tokens, { title, body, imageUrl, data: cleanData });
     } else {
       console.log('[PUSH SERVICE] No active guest tokens found');
-      return { success: false, reason: 'No tokens found' };
+      result = { success: false, successCount: 0, failureCount: 0, reason: 'No tokens found' };
     }
+
+    if (!data?.__skipLog) {
+      await recordPushLog({
+        title,
+        body,
+        imageUrl,
+        link: cleanData?.link || '',
+        sender: meta.sender || null,
+        senderName: meta.senderName || 'System',
+        senderEmail: meta.senderEmail || '',
+        senderRole: meta.senderRole || 'system',
+        source: meta.source || type || 'system',
+        targetType: 'guests',
+        targetValue: 'Guests',
+        targetRole: 'guest',
+        recipientCount: devices.length,
+        pushResult: result,
+        hasInApp: true,
+        data: cleanData
+      });
+    }
+
+    return result;
   } catch (error) {
     console.error('[PUSH SERVICE] Error sending push to guests:', error.message);
     return { success: false, error: error.message };
@@ -212,24 +371,51 @@ const sendPushToGuests = async (title, body, type = 'system', data = {}, imageUr
  */
 const sendPushToAll = async (title, body, type = 'system', data = {}, imageUrl = '') => {
   try {
+    const cleanData = stripInternalLogFields(data);
+    const meta = data?.__logMeta || {};
+
     await createInAppNotification({
       role: 'all',
       title,
       body,
       imageUrl,
       type,
-      data
+      data: cleanData
     });
 
     const devices = await Device.find({});
     const tokens = devices.map(d => d.fcmToken).filter(Boolean);
 
+    let result;
     if (tokens.length > 0) {
-      return await firebase.sendToTokens(tokens, { title, body, imageUrl, data });
+      result = await firebase.sendToTokens(tokens, { title, body, imageUrl, data: cleanData });
     } else {
       console.log('[PUSH SERVICE] No active device tokens found in system');
-      return { success: false, reason: 'No tokens found' };
+      result = { success: false, successCount: 0, failureCount: 0, reason: 'No tokens found' };
     }
+
+    if (!data?.__skipLog) {
+      await recordPushLog({
+        title,
+        body,
+        imageUrl,
+        link: cleanData?.link || '',
+        sender: meta.sender || null,
+        senderName: meta.senderName || 'System',
+        senderEmail: meta.senderEmail || '',
+        senderRole: meta.senderRole || 'system',
+        source: meta.source || type || 'system',
+        targetType: 'all',
+        targetValue: 'All Devices',
+        targetRole: 'all',
+        recipientCount: devices.length,
+        pushResult: result,
+        hasInApp: true,
+        data: cleanData
+      });
+    }
+
+    return result;
   } catch (error) {
     console.error('[PUSH SERVICE] Error sending push to all:', error.message);
     return { success: false, error: error.message };
@@ -241,16 +427,42 @@ const sendPushToAll = async (title, body, type = 'system', data = {}, imageUrl =
  */
 const sendPushToTopic = async (topicSlug, title, body, data = {}, imageUrl = '') => {
   try {
+    const cleanData = stripInternalLogFields(data);
+    const meta = data?.__logMeta || {};
+
     await createInAppNotification({
       role: `topic:${topicSlug}`,
       title,
       body,
       imageUrl,
       type: 'system',
-      data
+      data: cleanData
     });
 
-    return await firebase.sendToTopic(topicSlug, { title, body, imageUrl, data });
+    const result = await firebase.sendToTopic(topicSlug, { title, body, imageUrl, data: cleanData });
+
+    if (!data?.__skipLog) {
+      await recordPushLog({
+        title,
+        body,
+        imageUrl,
+        link: cleanData?.link || '',
+        sender: meta.sender || null,
+        senderName: meta.senderName || 'System',
+        senderEmail: meta.senderEmail || '',
+        senderRole: meta.senderRole || 'system',
+        source: meta.source || 'topic',
+        targetType: 'topic',
+        targetValue: topicSlug,
+        targetRole: 'topic',
+        recipientCount: 1,
+        pushResult: result,
+        hasInApp: true,
+        data: cleanData
+      });
+    }
+
+    return result;
   } catch (error) {
     console.error(`[PUSH SERVICE] Error sending push to topic ${topicSlug}:`, error.message);
     return { success: false, error: error.message };
@@ -306,7 +518,7 @@ const unsubscribeUsersFromTopic = async (userIds, topicSlug) => {
 /**
  * Send push notifications for booking status change events
  */
-const sendBookingPushNotification = async (booking, event) => {
+const sendBookingPushNotification = async (booking, event, actor = null) => {
   try {
     if (!booking) return;
 
@@ -321,15 +533,30 @@ const sendBookingPushNotification = async (booking, event) => {
       : (booking.venue?.businessName || 'Venue');
     const reviewerLabel = isServiceBooking ? 'vendor' : 'owner';
 
+    const actorRole = actor?.role || (event === 'created' || event === 'enquiry' ? 'system' : (isServiceBooking ? 'vendor' : 'owner'));
+    const actorName = actor?.name || (actorRole === 'system' ? 'System' : businessName);
+    const baseLogMeta = {
+      sender: actor?._id || null,
+      senderName: actorName,
+      senderEmail: actor?.email || '',
+      senderRole: ['admin', 'subadmin', 'owner', 'vendor'].includes(actorRole) ? actorRole : 'system',
+      source: isServiceBooking ? 'service_booking' : 'booking',
+      venue: booking.venue?._id || booking.venue || null,
+      venueName: businessName,
+      bookingNumber: bookingNum
+    };
+
     const payloadData = {
       bookingId: booking._id.toString(),
       bookingNumber: bookingNum,
       type: isServiceBooking ? 'service' : 'venue',
-      link: isServiceBooking ? '/customer/service-bookings' : '/customer/bookings'
+      link: isServiceBooking ? '/customer/service-bookings' : '/customer/bookings',
+      __logMeta: { ...baseLogMeta, targetRole: 'customer', targetValue: booking.customer?.name || 'Customer' }
     };
     const providerPayloadData = {
       ...payloadData,
-      link: isServiceBooking ? '/vendor/bookings' : '/owner/bookings'
+      link: isServiceBooking ? '/vendor/bookings' : '/owner/bookings',
+      __logMeta: { ...baseLogMeta, targetRole: reviewerLabel, targetValue: businessName }
     };
 
     const notifyCustomer = async (title, body) => {
@@ -454,7 +681,17 @@ const sendSettlementPushNotification = async (booking, type, isSuccess, details 
     const payloadData = {
       bookingId: booking._id.toString(),
       bookingNumber: bookingNum,
-      settlementStatus: isSuccess ? 'settled' : 'failed'
+      settlementStatus: isSuccess ? 'settled' : 'failed',
+      __logMeta: {
+        senderName: 'System Settlement',
+        senderRole: 'system',
+        source: 'settlement',
+        venue: booking.venue?._id || booking.venue || null,
+        venueName: businessName,
+        bookingNumber: bookingNum,
+        targetRole: type === 'service' ? 'vendor' : 'owner',
+        targetValue: businessName
+      }
     };
 
     if (isSuccess) {
@@ -484,6 +721,7 @@ module.exports = {
   migrateGuestTokenToUser,
   logoutDevice,
   createInAppNotification,
+  recordPushLog,
   sendPushToUser,
   sendPushToRole,
   sendPushToGuests,

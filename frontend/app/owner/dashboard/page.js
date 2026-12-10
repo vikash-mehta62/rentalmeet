@@ -18,6 +18,7 @@ import DashboardCustomizer, {
 
 const OWNER_DASHBOARD_SECTIONS = [
   { id: 'overview', label: 'Overview Summary', description: 'Total venues, approved, total bookings & total earnings' },
+  { id: 'owner_fee_slabs', label: 'Venue Fee Slabs (Payout Deduction)', description: 'Booking amount slabs deducted from owner wallet payout' },
   { id: 'online_bookings', label: 'Online Bookings Status', description: 'Confirmed, Pending, Completed & Cancelled online booking cards' },
   { id: 'offline_bookings', label: 'Offline Bookings Status', description: 'Confirmed, Tentative, Completed & Cancelled offline booking cards' },
   { id: 'customers', label: 'Customer Insights', description: 'Total customers, Repeat customers (>1 booking) & New customers' },
@@ -34,6 +35,7 @@ export default function OwnerDashboard() {
   const [subStatus, setSubStatus] = useState(null);
   const [venues, setVenues] = useState([]);
   const [bookings, setBookings] = useState([]);
+  const [venueOwnerCostSlabs, setVenueOwnerCostSlabs] = useState([]);
   const [deletingVenueId, setDeletingVenueId] = useState(null);
   const [expandedHistory, setExpandedHistory] = useState({});
   const [draggedId, setDraggedId] = useState(null);
@@ -74,6 +76,9 @@ export default function OwnerDashboard() {
         setStats(data.stats);
         setVenues(data.recentVenues || []);
         setBookings(data.recentBookings || []);
+        if (Array.isArray(data.venueOwnerCostSlabs)) {
+          setVenueOwnerCostSlabs(data.venueOwnerCostSlabs);
+        }
       }
       if (subData?.success) {
         setSubStatus(subData);
@@ -204,17 +209,90 @@ export default function OwnerDashboard() {
           onClick={() => router.push('/owner/payments')}
           className="text-left bg-white rounded-2xl p-6 shadow-soft border border-gray-100 hover:border-purple-300 hover:shadow-md transition-all cursor-pointer group"
         >
-          <div className="flex items-center justify-between mb-4">
-            <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center">
+          <div className="flex items-center justify-between gap-3 mb-4 min-w-0">
+            <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center shrink-0">
               <IndianRupee className="w-6 h-6 text-purple-600" />
             </div>
-            <span className="text-3xl font-bold text-dark-800">₹{stats?.totalEarnings?.toLocaleString('en-IN') || 0}</span>
+            <span className="text-xl xl:text-2xl font-bold text-dark-800 truncate">₹{stats?.totalEarnings?.toLocaleString('en-IN') || 0}</span>
           </div>
           <div className="flex items-center justify-between">
             <h3 className="text-gray-600 font-medium">Total Earnings</h3>
             <ArrowRight className="w-4 h-4 text-gray-400 group-hover:text-purple-600" />
           </div>
         </button>
+      </div>
+    ),
+
+    owner_fee_slabs: () => (
+      <div className="bg-white rounded-2xl border border-amber-200/80 p-5 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4 pb-3 border-b border-amber-100">
+          <div>
+            <h3 className="text-base font-bold text-dark-800 flex items-center gap-2">
+              <IndianRupee className="w-4 h-4 text-amber-600" />
+              Venue Platform Fee Slabs (Wallet Payout Deduction)
+            </h3>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Booking subtotal ke hisaab se ye platform fee aapke payout / wallet me credit hone se pehle deduct hoti hai — apni venue pricing isi slab ke according set karein.
+            </p>
+          </div>
+          <Link
+            href="/owner/venues"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold whitespace-nowrap transition-colors self-start"
+          >
+            <span>Update Venue Pricing</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
+        {venueOwnerCostSlabs.length === 0 ? (
+          <p className="text-xs text-gray-400 py-4 text-center">Abhi koi venue platform fee slab active nahi hai (0% deduction).</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-amber-50/70 text-amber-950 font-bold uppercase text-[11px] border-b border-amber-100">
+                  <th className="py-2.5 px-3">Booking Amount Slab</th>
+                  <th className="py-2.5 px-3">Range</th>
+                  <th className="py-2.5 px-3 text-right">Venue Platform Fee</th>
+                  <th className="py-2.5 px-3 text-right">GST on Fee</th>
+                  <th className="py-2.5 px-3 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {[...venueOwnerCostSlabs]
+                  .sort((a, b) => Number(a.minCost || 0) - Number(b.minCost || 0))
+                  .map((slab, idx) => {
+                    const feeVal = Number(slab.feeValue || 0);
+                    const gstTotalPct = Number(slab.cgst || 0) + Number(slab.sgst || 0);
+                    const rangeText = slab.maxCost
+                      ? `₹${Number(slab.minCost || 0).toLocaleString('en-IN')} – ₹${Number(slab.maxCost).toLocaleString('en-IN')}`
+                      : `₹${Number(slab.minCost || 0).toLocaleString('en-IN')}+`;
+                    return (
+                      <tr key={idx} className="hover:bg-amber-50/30">
+                        <td className="py-2.5 px-3 font-semibold text-gray-900">{slab.label || rangeText}</td>
+                        <td className="py-2.5 px-3 text-gray-500">{rangeText}</td>
+                        <td className="py-2.5 px-3 text-right font-bold text-amber-700">
+                          {feeVal <= 0
+                            ? '0% (No Deduction)'
+                            : slab.feeType === 'fixed'
+                            ? `₹${feeVal.toLocaleString('en-IN')} Fixed`
+                            : `${feeVal}%`}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-gray-600">
+                          {feeVal <= 0 ? '—' : `${gstTotalPct}% (${slab.cgst || 0}% + ${slab.sgst || 0}%)`}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${feeVal > 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'}`}>
+                            {feeVal > 0 ? 'Active Deduction' : '0% Free'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     ),
 
@@ -546,7 +624,10 @@ export default function OwnerDashboard() {
   };
 
   const sectionLabelMap = Object.fromEntries(OWNER_DASHBOARD_SECTIONS.map((s) => [s.id, s.label]));
-  const visibleOrder = prefs.order.filter((id) => isVisible(id) && sectionRenderers[id]);
+  const baseOrder = prefs.order.includes('owner_fee_slabs')
+    ? prefs.order
+    : [prefs.order[0] || 'overview', 'owner_fee_slabs', ...prefs.order.slice(1)];
+  const visibleOrder = baseOrder.filter((id) => (id === 'owner_fee_slabs' ? !prefs.hidden?.includes?.('owner_fee_slabs') : isVisible(id)) && sectionRenderers[id]);
 
   const activePlanName = subStatus?.subscription?.details?.name || subStatus?.planName || 'Free Forever Starter Plan';
   const activePlanStatus = subStatus?.subscription?.status || subStatus?.status || 'active';

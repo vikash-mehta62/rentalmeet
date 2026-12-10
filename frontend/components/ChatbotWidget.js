@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { MessageCircle, X, Send, Bot, Phone, ChevronDown } from 'lucide-react';
 
 function getBotResponse(msg) {
@@ -35,8 +36,11 @@ const DEFAULT_QUICK_REPLIES = [
 ];
 
 export default function ChatbotWidget() {
+  const pathname = usePathname() || '';
   const [isEnabled, setIsEnabled] = useState(true);
   const [open, setOpen] = useState(false);
+
+  const isDashboardOrAuthRoute = /^\/(admin|owner|vendor|employee|ambassador|login|register)/.test(pathname);
   const [messages, setMessages] = useState([
     { id: 1, from: 'bot', text: "Hello! I'm your RentalMeet booking assistant. How can I help you today?" },
   ]);
@@ -88,14 +92,14 @@ export default function ChatbotWidget() {
     setInput('');
   };
 
-  if (!isEnabled) return null;
+  if (!isEnabled || isDashboardOrAuthRoute) return null;
 
   return (
     <>
       {/* ── Chat Window ── */}
       {open && (
         <div
-          className="fixed bottom-[88px] right-4 z-[201] w-[320px] sm:w-[360px] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-slate-700 flex flex-col overflow-hidden animate-scale-up"
+          className="fixed bottom-[82px] right-4 z-[45] w-[320px] sm:w-[360px] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-slate-700 flex flex-col overflow-hidden animate-scale-up"
           style={{ height: 'min(480px, calc(100svh - 110px))' }}
         >
           {/* Header */}
@@ -201,17 +205,17 @@ export default function ChatbotWidget() {
 
       {/* ── Tooltip ── */}
       {!open && showTooltip && (
-        <div className="fixed bottom-[92px] right-20 z-[200] bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl shadow-lg px-3 py-2 text-xs text-gray-700 dark:text-slate-200 whitespace-nowrap pointer-events-none">
+        <div className="fixed bottom-[86px] right-20 z-[44] bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl shadow-lg px-3 py-2 text-xs text-gray-700 dark:text-slate-200 whitespace-nowrap pointer-events-none">
           <span className="font-semibold">Need help?</span>
           <span className="text-gray-400 ml-1">Chat with us!</span>
           <div className="absolute right-[-6px] top-1/2 -translate-y-1/2 w-0 h-0 border-t-4 border-b-4 border-l-4 border-transparent border-l-white dark:border-l-slate-800" />
         </div>
       )}
 
-      {/* ── Toggle Button — always fixed at bottom-right ── */}
+      {/* ── Toggle Button — fixed at bottom-right (below modals/drawers) ── */}
       <button
         onClick={() => { setOpen(o => !o); setShowTooltip(false); }}
-        className="fixed bottom-6 right-4 z-[202] h-14 w-14 rounded-full bg-[#F59F0A] hover:bg-[#D97706] text-white shadow-2xl flex items-center justify-center transition-all duration-300 hover:scale-110 active:scale-95"
+        className="fixed bottom-5 right-4 z-[45] h-12 w-12 rounded-full bg-[#F59F0A] hover:bg-[#D97706] text-white shadow-xl flex items-center justify-center transition-all duration-300 hover:scale-105 active:scale-95"
         aria-label={open ? 'Close chat' : 'Open chat'}
       >
         <div className={`transition-all duration-300 ${open ? 'rotate-0 scale-100' : 'rotate-0 scale-100'}`}>

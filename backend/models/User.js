@@ -44,7 +44,7 @@ const userSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['owner', 'admin', 'subadmin', 'customer', 'employee', 'vendor', 'ambassador'],
+    enum: ['owner', 'owner_staff', 'admin', 'subadmin', 'customer', 'employee', 'vendor', 'ambassador'],
     default: 'customer'
   },
   password: {
@@ -367,7 +367,24 @@ userSchema.add({
   dashboardPreferences: {
     type: mongoose.Schema.Types.Mixed,
     default: {}
-  }
+  },
+  staffOwner: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true
+  },
+  staffDesignation: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  'permissions.mediaProfile':    { type: Boolean, default: false },
+  'permissions.subscription':    { type: Boolean, default: false },
+  'permissions.offlineBookings': { type: Boolean, default: false },
+  'permissions.customers':       { type: Boolean, default: false },
+  'permissions.enquiries':       { type: Boolean, default: false },
+  'permissions.profile':         { type: Boolean, default: false }
 });
 
 // Hash password before saving

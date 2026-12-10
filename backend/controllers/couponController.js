@@ -156,6 +156,7 @@ exports.validateCoupon = async (req, res) => {
         discountType: coupon.discountType,
         discountValue: coupon.discountValue,
         maxDiscount: coupon.maxDiscount,
+        minBookingAmount: coupon.minBookingAmount || 0,
         appliesTo
       },
       discountAmount: Math.round(discountAmount)

@@ -22,9 +22,11 @@ import {
   Percent,
   Sliders,
   Download,
-  Receipt
+  Receipt,
+  Award
 } from 'lucide-react';
 import { downloadSubscriptionInvoice } from '@/lib/subscriptionInvoice';
+import { downloadPartnerCertificate } from '@/lib/partnerCertificate';
 import { downloadCsv } from '@/lib/csvExport';
 
 export default function OwnerSubscriptionPage() {
@@ -39,6 +41,7 @@ export default function OwnerSubscriptionPage() {
   const [customVenuesCount, setCustomVenuesCount] = useState(8); // min 8 venues for custom plan
   const [autoPayEnabled, setAutoPayEnabled] = useState(true);
   const [cancellingAutopay, setCancellingAutopay] = useState(false);
+  const [autoCertTriggered, setAutoCertTriggered] = useState(false);
 
   const fetchStatusAndPlans = async () => {
     try {
@@ -70,6 +73,22 @@ export default function OwnerSubscriptionPage() {
   useEffect(() => {
     if (token) fetchStatusAndPlans();
   }, [token]);
+
+  const ownerVenues = subStatus?.venues || [];
+
+  useEffect(() => {
+    if (loading || autoCertTriggered || !subStatus) return;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('download') === 'certificate') {
+      const eligible = history.find((h) => h.status === 'active' && h.plan !== 'starter') ||
+        (subStatus?.subscription?.status === 'active' && subStatus?.subscription?.plan !== 'starter' ? subStatus.subscription : null);
+      if (eligible) {
+        setAutoCertTriggered(true);
+        downloadPartnerCertificate(eligible, user, ownerVenues);
+      }
+    }
+  }, [loading, autoCertTriggered, subStatus, history, user]);
 
   // Load Razorpay script dynamically
   const loadRazorpayScript = () => {
@@ -142,13 +161,8 @@ export default function OwnerSubscriptionPage() {
         });
         const dataAutopay = await resAutopay.json();
 
-        if (!dataAutopay.success || !dataAutopay.subscriptionId) {
-          setFeedback({ error: dataAutopay.message || 'Failed to initialize AutoPay subscription.', success: '' });
-          setUpgrading(null);
-          return;
-        }
-
-        const options = {
+        if (dataAutopay.success && dataAutopay.subscriptionId) {
+          const options = {
           key: dataAutopay.key,
           subscription_id: dataAutopay.subscriptionId,
           name: 'RentalMeet',
@@ -211,23 +225,25 @@ export default function OwnerSubscriptionPage() {
           }
         };
 
-        const rzp = new window.Razorpay(options);
-        rzp.on('payment.failed', function (resp) {
-          fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify({
-              attemptId: dataAutopay.attemptId,
-              razorpaySubscriptionId: dataAutopay.subscriptionId,
-              status: 'failed',
-              failureReason: resp.error?.description || 'AutoPay setup failed'
-            })
-          }).catch(() => {});
-          setFeedback({ error: resp.error.description || 'AutoPay setup failed or cancelled.', success: '' });
-          setUpgrading(null);
-        });
-        rzp.open();
-        return;
+          const rzp = new window.Razorpay(options);
+          rzp.on('payment.failed', function (resp) {
+            fetch(`${process.env.NEXT_PUBLIC_API_URL}/payment/attempt-status`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({
+                attemptId: dataAutopay.attemptId,
+                razorpaySubscriptionId: dataAutopay.subscriptionId,
+                status: 'failed',
+                failureReason: resp.error?.description || 'AutoPay setup failed'
+              })
+            }).catch(() => {});
+            setFeedback({ error: resp.error.description || 'AutoPay setup failed or cancelled.', success: '' });
+            setUpgrading(null);
+          });
+          rzp.open();
+          return;
+        }
+        // Fallback smoothly to standard one-time checkout when AutoPay isn't enabled on merchant keys
       }
 
       // 1B. Create one-time order on backend
@@ -447,6 +463,60 @@ export default function OwnerSubscriptionPage() {
                   Current Plan Invoice
                 </button>
               )}
+              {activeHistoryRecord && activeHistoryRecord.plan !== 'starter' && activeHistoryRecord.status === 'active' && (
+                <button
+                  type="button"
+                  onClick={() => downloadPartnerCertificate(activeHistoryRecord, user, ownerVenues, ownerVenues[0] || null)}
+                  className="px-4 py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 hover:from-amber-300 hover:to-amber-400 font-black text-xs inline-flex items-center gap-2 shadow-md transition-all"
+                >
+                  <Award className="w-4 h-4" />
+                  Trusted Certificate (A4)
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Venue-Wise Trusted Certificates Strip */}
+        {activeHistoryRecord && activeHistoryRecord.plan !== 'starter' && activeHistoryRecord.status === 'active' && ownerVenues.length > 0 && (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-amber-200/80 dark:border-amber-900/40 shadow-soft p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Award className="w-4 h-4 text-amber-500" />
+                  Venue-wise Trusted Partner Certificates
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Download an individual Certificate of Trust (A4 PDF) for each of your listed venues.
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold">
+                {ownerVenues.length} Venue{ownerVenues.length > 1 ? 's' : ''}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {ownerVenues.map((v) => (
+                <div
+                  key={v._id}
+                  className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{v.businessName}</p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {v.venueId ? `${v.venueId} • ` : ''}{[v.location?.city, v.location?.state].filter(Boolean).join(', ') || 'India'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => downloadPartnerCertificate(activeHistoryRecord, user, [v], v)}
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[11px] shadow-xs transition-colors"
+                    title={`Download Certificate for ${v.businessName}`}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Certificate
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -513,7 +583,7 @@ export default function OwnerSubscriptionPage() {
         </div>
 
         {/* Dynamic Plans Pricing Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 items-stretch">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 items-stretch pt-6">
           {loading ? (
             [1, 2, 3, 4].map((i) => (
               <div key={i} className="h-[520px] rounded-3xl bg-slate-200 dark:bg-slate-800 animate-pulse" />
@@ -523,7 +593,39 @@ export default function OwnerSubscriptionPage() {
               const isCurrent = currentPlanId === p.planId || currentPlanId === p.id;
               const isCustom = p.planId === 'custom' || p.id === 'custom';
               const isStarter = p.planId === 'starter' || p.id === 'starter';
-              const planKey = p.planId || p.id;
+              const planKey = String(p.planId || p.id || '').toLowerCase();
+              const isRec = Boolean(p.isHighlighted || planKey === 'pro');
+              const tierPalette = isRec
+                ? {
+                    shell: 'border-2 border-amber-400 bg-white dark:bg-slate-900 shadow-[0_22px_50px_-14px_rgba(245,158,11,0.38)] ring-4 ring-amber-400/20 xl:-translate-y-2',
+                    topBar: 'from-amber-400 via-orange-500 to-rose-500',
+                    headerBg: 'bg-gradient-to-b from-amber-50/90 via-orange-50/35 to-transparent dark:from-amber-950/35 dark:via-slate-900',
+                    badge: 'bg-gradient-to-r from-amber-500 via-orange-500 to-rose-600 text-white shadow-lg ring-2 ring-white dark:ring-slate-900 text-xs px-5 py-1.5 -top-4',
+                    accentText: 'text-amber-600 dark:text-amber-400',
+                  }
+                : planKey === 'starter'
+                ? {
+                    shell: 'border border-emerald-200/90 dark:border-emerald-800/60 bg-white dark:bg-slate-900 shadow-sm hover:shadow-lg',
+                    topBar: 'from-emerald-400 to-teal-500',
+                    headerBg: 'bg-gradient-to-b from-emerald-50/80 to-transparent dark:from-emerald-950/25',
+                    badge: 'bg-emerald-600 text-white shadow text-[11px] px-4 py-1 -top-3.5 ring-2 ring-white dark:ring-slate-900',
+                    accentText: 'text-emerald-600 dark:text-emerald-400',
+                  }
+                : planKey === 'business'
+                ? {
+                    shell: 'border border-indigo-200/90 dark:border-indigo-800/60 bg-white dark:bg-slate-900 shadow-sm hover:shadow-lg',
+                    topBar: 'from-indigo-500 via-violet-500 to-purple-600',
+                    headerBg: 'bg-gradient-to-b from-indigo-50/80 to-transparent dark:from-indigo-950/25',
+                    badge: 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow text-[11px] px-4 py-1 -top-3.5 ring-2 ring-white dark:ring-slate-900',
+                    accentText: 'text-indigo-600 dark:text-indigo-400',
+                  }
+                : {
+                    shell: 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm hover:shadow-lg',
+                    topBar: 'from-slate-800 via-slate-700 to-amber-500',
+                    headerBg: 'bg-gradient-to-b from-slate-100/90 to-transparent dark:from-slate-800/60',
+                    badge: 'bg-slate-900 text-amber-300 shadow text-[11px] px-4 py-1 -top-3.5 ring-2 ring-white dark:ring-slate-900',
+                    accentText: 'text-slate-700 dark:text-amber-300',
+                  };
 
               const monthlyPrice = p.price ?? 0;
               const annualPrice = p.annualPrice ?? p.price ?? 0;
@@ -532,6 +634,9 @@ export default function OwnerSubscriptionPage() {
               const regularMonthly = p.regularMonthlyPrice ?? 0;
               const regularAnnual = p.regularAnnualPrice ?? 0;
               const regularPrice = billingCycle === 'annual' ? regularAnnual : regularMonthly;
+              const savePct = regularPrice > currentPrice && regularPrice > 0
+                ? Math.round(((regularPrice - currentPrice) / regularPrice) * 100)
+                : 0;
 
               const customRate = p.perVenueMonthlyPrice ?? 90;
               const customMin = p.minVenues ?? 8;
@@ -543,58 +648,43 @@ export default function OwnerSubscriptionPage() {
               return (
                 <div
                   key={planKey}
-                  className={`rounded-3xl p-6 bg-white dark:bg-slate-900 border flex flex-col justify-between shadow-sm relative transition-all ${
-                    p.isHighlighted
-                      ? 'border-2 border-primary-500 shadow-xl ring-2 ring-primary-500/20'
-                      : 'border-slate-200 dark:border-slate-800'
-                  }`}
+                  className={`rounded-3xl relative flex flex-col justify-between transition-all duration-300 ${tierPalette.shell}`}
                 >
-                  {/* Badge */}
-                  {p.badge && (() => {
-                    const isRec = p.isHighlighted || planKey === 'pro';
-                    const badgeCls =
-                      planKey === 'starter'
-                        ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white'
-                        : planKey === 'pro'
-                        ? 'bg-gradient-to-r from-rose-600 via-primary-600 to-amber-500 text-white ring-2 ring-amber-300/80 shadow-lg'
-                        : planKey === 'business'
-                        ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
-                        : 'bg-gradient-to-r from-amber-500 to-orange-600 text-white';
-                    return (
-                      <div className={`absolute -top-3.5 left-1/2 -translate-x-1/2 text-[11px] font-black uppercase tracking-wider px-3.5 py-1 rounded-full shadow-md flex items-center gap-1 whitespace-nowrap ${badgeCls}`}>
-                        <Sparkles className="w-3 h-3 text-amber-200" />
-                        {p.badge}
-                      </div>
-                    );
-                  })()}
+                  {/* Centered Tier Pill */}
+                  {(p.badge || isRec) && (
+                    <div className={`absolute z-10 left-1/2 -translate-x-1/2 font-black uppercase tracking-wider rounded-full flex items-center gap-1.5 whitespace-nowrap ${tierPalette.badge}`}>
+                      {isRec && <Sparkles className="w-3.5 h-3.5 text-amber-100" />}
+                      {p.badge || 'MOST POPULAR • RECOMMENDED'}
+                    </div>
+                  )}
 
-                  <div className="space-y-4">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      {p.badge || p.name}
-                    </span>
+                  {/* Top Accent Strip */}
+                  <div className={`h-2 w-full rounded-t-[22px] bg-gradient-to-r ${tierPalette.topBar}`} />
 
-                    <div>
-                      <h3 className="text-xl font-black text-slate-900 dark:text-white uppercase">{p.name}</h3>
-                      {p.subtitle && (
-                        <p className="text-xs text-slate-500 mt-0.5">{p.subtitle}</p>
+                  <div className="flex-1 flex flex-col justify-between">
+                    <div className={`px-6 pt-5 pb-3 ${tierPalette.headerBg}`}>
+                      <h3 className="text-xl font-black tracking-tight text-slate-900 dark:text-white uppercase">{p.name}</h3>
+                      {(p.subtitle || p.description) && (
+                        <p className={`text-xs font-semibold mt-1 line-clamp-2 ${tierPalette.accentText}`}>{p.subtitle || p.description}</p>
                       )}
                     </div>
 
+                    <div className="px-6 pb-6 space-y-4 flex-1 flex flex-col justify-between">
                     {/* Price display */}
                     {isCustom ? (
-                      <div className="p-3 bg-amber-50/80 dark:bg-amber-950/40 rounded-2xl border border-amber-200 dark:border-amber-800 space-y-2">
+                      <div className="p-3.5 bg-slate-50 dark:bg-slate-800/70 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2.5">
                         <div className="flex items-center justify-between text-xs">
-                          <span className="font-bold text-amber-950 dark:text-amber-200 flex items-center gap-1">
+                          <span className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1">
                             <Calculator className="w-3.5 h-3.5 text-amber-600" />
                             Calculator Deploy
                           </span>
-                          <span className="font-black text-amber-800 dark:text-amber-300">₹{customRate} / venue / mo</span>
+                          <span className="font-black text-amber-700 dark:text-amber-300">₹{customRate} / venue / mo</span>
                         </div>
 
                         <div className="space-y-1">
                           <div className="flex justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
                             <span>Number of Venues:</span>
-                            <span className="px-2 py-0.5 bg-white dark:bg-slate-900 rounded font-black text-amber-700">
+                            <span className="px-2 py-0.5 bg-white dark:bg-slate-900 rounded font-black text-amber-700 border border-slate-200 dark:border-slate-700">
                               {effectiveVenues}
                             </span>
                           </div>
@@ -613,110 +703,99 @@ export default function OwnerSubscriptionPage() {
                           </div>
                         </div>
 
-                        <div className="pt-1 border-t border-amber-200 dark:border-amber-800/60 space-y-0.5">
+                        <div className="pt-1.5 border-t border-slate-200 dark:border-slate-700 space-y-0.5">
                           <div className="flex items-baseline justify-between">
                             <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
                               {billingCycle === 'annual' ? 'Total Annual:' : 'Total Monthly:'}
                             </span>
-                            <span className="text-lg font-black text-slate-900 dark:text-white">
+                            <span className="text-xl font-black text-slate-900 dark:text-white">
                               ₹{customCalcTotal.toLocaleString('en-IN')}
                             </span>
                           </div>
-                          <p className="text-[10px] font-semibold text-amber-800 dark:text-amber-300 text-right">
+                          <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 text-right">
                             + 18% GST Extra (Total: ₹{Math.round(customCalcTotal * 1.18).toLocaleString('en-IN')})
                           </p>
                         </div>
                       </div>
                     ) : isStarter ? (
-                      <div className="py-2">
-                        <div className="flex items-baseline gap-1">
-                          <span className="text-3xl font-black text-slate-900 dark:text-white">₹0</span>
-                          <span className="text-xs text-slate-500">/ month</span>
+                      <div className="p-4 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-800/50">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-3xl font-black tracking-tight text-slate-900 dark:text-white">₹0</span>
+                          <span className="text-xs font-semibold text-slate-500">/ month</span>
                         </div>
-                        <p className="text-[11px] text-slate-400 mt-1">Free forever, no credit card required</p>
+                        <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold mt-1">Free forever • No card required</p>
                       </div>
                     ) : (
-                      <div className="py-2">
-                        <div className="flex items-baseline gap-2">
-                          <span className="text-3xl font-black text-slate-900 dark:text-white">
-                            ₹{currentPrice.toLocaleString('en-IN')}
-                          </span>
-                          <span className="text-xs text-slate-500">
-                            /{billingCycle === 'annual' ? 'year' : 'month'}
-                          </span>
-                        </div>
-                        {regularPrice > currentPrice && (
-                          <div className="flex items-center gap-2 mt-1">
-                            <span className="text-xs text-slate-400 line-through">
-                              ₹{regularPrice.toLocaleString('en-IN')}/{billingCycle === 'annual' ? 'yr' : 'mo'}
+                      <div className={`p-4 rounded-2xl border ${isRec ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-800/60' : 'bg-indigo-50/60 dark:bg-indigo-950/20 border-indigo-200/60 dark:border-indigo-800/50'}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="text-3xl font-black tracking-tight text-slate-900 dark:text-white">
+                              ₹{currentPrice.toLocaleString('en-IN')}
                             </span>
-                            <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full">
-                              Offer Price
+                            <span className="text-xs font-semibold text-slate-500">
+                              /{billingCycle === 'annual' ? 'year' : 'mo'}
                             </span>
                           </div>
+                          {savePct > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-black">
+                              SAVE {savePct}%
+                            </span>
+                          )}
+                        </div>
+                        {regularPrice > currentPrice && (
+                          <p className="text-xs text-slate-400 line-through mt-0.5">
+                            ₹{regularPrice.toLocaleString('en-IN')}/{billingCycle === 'annual' ? 'yr' : 'mo'}
+                          </p>
                         )}
-                        <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1">
-                          + 18% GST Extra (Total: ₹{Math.round(currentPrice * 1.18).toLocaleString('en-IN')} incl. GST)
+                        <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-1.5">
+                          + 18% GST Extra (₹{Math.round(currentPrice * 1.18).toLocaleString('en-IN')} incl. GST)
                         </p>
                       </div>
                     )}
 
-                    <hr className="border-slate-100 dark:border-slate-800" />
-
-                    {/* Limits breakdown */}
-                    <div className="space-y-2 text-xs">
-                      <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                        <span className="text-slate-500">Venue listings</span>
-                        <span className="font-bold text-slate-800 dark:text-slate-200">
+                    {/* Compact 2x2 Limits Grid */}
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2 border border-slate-100 dark:border-slate-800">
+                        <p className="text-[10px] font-semibold text-slate-400 uppercase">Venue Listings</p>
+                        <p className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
                           {isCustom ? `${effectiveVenues} Venues` : (p.limits?.maxVenues >= 99999 ? 'Unlimited' : `Up to ${p.limits?.maxVenues || 1}`)}
-                        </span>
+                        </p>
                       </div>
-                      <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                        <span className="text-slate-500">Photographs</span>
-                        <span className="font-bold text-slate-800 dark:text-slate-200">{p.limits?.photosPerVenue || 5} per venue</span>
+                      <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2 border border-slate-100 dark:border-slate-800">
+                        <p className="text-[10px] font-semibold text-slate-400 uppercase">Bookings / Mo</p>
+                        <p className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+                          {p.limits?.monthlyOnlineBookings == null || p.limits?.monthlyOnlineBookings >= 99999 ? 'Unlimited' : `${p.limits.monthlyOnlineBookings}/mo`}
+                        </p>
                       </div>
-                      <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                        <span className="text-slate-500">Venue videos</span>
-                        <span className="font-bold text-slate-800 dark:text-slate-200">{p.limits?.videosPerVenue || 3} per venue</span>
+                      <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2 border border-slate-100 dark:border-slate-800">
+                        <p className="text-[10px] font-semibold text-slate-400 uppercase">Media / Venue</p>
+                        <p className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">{p.limits?.photosPerVenue || 5}P • {p.limits?.videosPerVenue || 3}V</p>
                       </div>
-                      <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                        <span className="text-slate-500">Online bookings</span>
-                        <span className="font-bold text-slate-800 dark:text-slate-200">
-                          {p.limits?.monthlyOnlineBookings == null || p.limits?.monthlyOnlineBookings >= 99999 ? 'Unlimited' : `${p.limits.monthlyOnlineBookings} / month`}
-                        </span>
-                      </div>
-                      <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                        <span className="text-slate-500">Offline bookings</span>
-                        <span className="font-bold text-slate-800 dark:text-slate-200">
-                          {p.limits?.monthlyOfflineBookings == null || p.limits?.monthlyOfflineBookings >= 99999 ? 'Unlimited' : `${p.limits.monthlyOfflineBookings} / month`}
-                        </span>
-                      </div>
-                      <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                        <span className="text-slate-500">CRM &amp; Dashboard</span>
-                        <span className="font-bold text-slate-800 dark:text-slate-200">{p.limits?.crm || 'Basic'}</span>
-                      </div>
-                      <div className="flex justify-between py-1">
-                        <span className="text-slate-500">Search visibility</span>
-                        <span className="font-bold text-slate-800 dark:text-slate-200">{p.limits?.searchVisibility || 'Standard'}</span>
+                      <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2 border border-slate-100 dark:border-slate-800">
+                        <p className="text-[10px] font-semibold text-slate-400 uppercase">Visibility</p>
+                        <p className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">{p.limits?.searchVisibility || 'Standard'}</p>
                       </div>
                     </div>
 
                     {/* Features list */}
                     {(p.features && p.features.length > 0) && (
-                      <div className="pt-2 space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-                        <p className="font-bold text-slate-700 dark:text-slate-300">Included Services &amp; Features:</p>
+                      <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 flex-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Included Benefits:</p>
                         {p.features.map((feat, fIdx) => (
-                          <p key={fIdx} className="flex items-start gap-1.5">
-                            <Check className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0 mt-0.5" />
+                          <p key={fIdx} className="flex items-start gap-2">
+                            <span className="w-4 h-4 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
+                              <Check className="w-2.5 h-2.5 stroke-[3]" />
+                            </span>
                             <span>{feat}</span>
                           </p>
                         ))}
                       </div>
                     )}
+                    </div>
                   </div>
 
                   {/* Action Button */}
-                  <div className="pt-6">
+                  <div className="px-6 pb-6 pt-2">
                     {isCurrent && !isStarter && !subStatus?.subscription?.autoRenew && autoPayEnabled ? (
                       <button
                         onClick={() => handleUpgrade(planKey)}
@@ -752,9 +831,9 @@ export default function OwnerSubscriptionPage() {
                         disabled={upgrading === planKey}
                         className={`w-full py-3 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50 ${
                           isCustom
-                            ? 'bg-amber-600 hover:bg-amber-700'
-                            : p.isHighlighted
-                            ? 'bg-primary-600 hover:bg-primary-700'
+                            ? 'bg-orange-600 hover:bg-orange-700'
+                            : isRec
+                            ? 'bg-gradient-to-r from-rose-600 via-primary-600 to-amber-500 hover:brightness-105'
                             : 'bg-indigo-600 hover:bg-indigo-700'
                         }`}
                       >
@@ -905,14 +984,26 @@ export default function OwnerSubscriptionPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => downloadSubscriptionInvoice(item, user)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-primary-600 text-white font-bold text-[11px] transition-colors"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          Invoice
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {item.plan !== 'starter' && item.status === 'active' && (
+                            <button
+                              type="button"
+                              onClick={() => downloadPartnerCertificate(item, user, ownerVenues)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[11px] transition-colors"
+                            >
+                              <Award className="w-3.5 h-3.5" />
+                              Certificate
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => downloadSubscriptionInvoice(item, user)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-primary-600 text-white font-bold text-[11px] transition-colors"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Invoice
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

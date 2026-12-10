@@ -14,6 +14,7 @@ const { logAudit, extractClientIp } = require('../utils/auditLogger');
 const generateUserId = async (role) => {
   const year = new Date().getFullYear();
   const rolePrefix = role === 'owner' ? 'OWN' : 
+                     role === 'owner_staff' ? 'STF' :
                      role === 'admin' ? 'ADM' :
                      role === 'subadmin' ? 'SUB' :
                      role === 'employee' ? 'EMP' :
@@ -540,10 +541,16 @@ exports.login = async (req, res) => {
 
     let user;
 
-    // 1. If role is provided, query by specific role first
+    // 1. If role is provided, query by specific role first (owner tab also matches owner_staff; admin tab also matches subadmin)
     if (role) {
+      const normalizedRole = role.toLowerCase().trim();
+      const roleFilter = normalizedRole === 'owner'
+        ? { $in: ['owner', 'owner_staff'] }
+        : normalizedRole === 'admin'
+          ? { $in: ['admin', 'subadmin'] }
+          : normalizedRole;
       user = await User.findOne({
-        role: role.toLowerCase().trim(),
+        role: roleFilter,
         ...identifierQuery
       }).select('+password');
     }

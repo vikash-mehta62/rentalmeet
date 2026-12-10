@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useAuthStore } from '@/lib/store';
 import VendorLayout from '@/components/vendor/VendorLayout';
 import ListFilterBar from '@/components/common/ListFilterBar';
+import { buildStateFilterOptions, buildCityFilterOptions } from '@/components/common/StateCityFilter';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import { Users, UserCheck, IndianRupee, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -18,6 +19,9 @@ function VendorCustomersContent() {
   const [stats, setStats] = useState({ totalCustomers: 0, repeatCustomers: 0 });
   const [loading, setLoading] = useState(true);
   const [filterType, setFilterType] = useState(initialFilter);
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
+  const [serviceFilter, setServiceFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -53,6 +57,9 @@ function VendorCustomersContent() {
 
   const filtered = customers.filter((c) => {
     if (filterType === 'repeat' && c.totalBookings <= 1) return false;
+    if (stateFilter !== 'all' && !(c.state || '').toLowerCase().includes(stateFilter.toLowerCase())) return false;
+    if (cityFilter !== 'all' && !(c.city || '').toLowerCase().includes(cityFilter.toLowerCase())) return false;
+    if (serviceFilter !== 'all' && !(c.services || []).some(s => String(s).toLowerCase() === serviceFilter.toLowerCase())) return false;
     if (!matchesDateRange(c.lastBookingDate, startDate, endDate)) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -143,6 +150,30 @@ function VendorCustomersContent() {
                 { value: 'all', label: 'All Customers' },
                 { value: 'repeat', label: 'Repeat Customers (>1)' }
               ]
+            },
+            {
+              key: 'service',
+              label: 'Service',
+              value: serviceFilter,
+              onChange: setServiceFilter,
+              options: [
+                { value: 'all', label: 'All Services' },
+                ...Array.from(new Set(customers.flatMap(c => c.services || []).filter(Boolean))).sort().map(s => ({ value: s, label: s }))
+              ]
+            },
+            {
+              key: 'state',
+              label: 'State',
+              value: stateFilter,
+              onChange: (v) => { setStateFilter(v); setCityFilter('all'); },
+              options: buildStateFilterOptions(customers.map(c => c.state).filter(s => s && s !== 'N/A'))
+            },
+            {
+              key: 'city',
+              label: 'City',
+              value: cityFilter,
+              onChange: setCityFilter,
+              options: buildCityFilterOptions(stateFilter, customers.map(c => ({ state: c.state, city: c.city })).filter(x => x.city && x.city !== 'N/A'))
             }
           ]}
           startDate={startDate}
@@ -152,6 +183,9 @@ function VendorCustomersContent() {
           onReset={() => {
             setSearch('');
             setFilterType('all');
+            setServiceFilter('all');
+            setStateFilter('all');
+            setCityFilter('all');
             setStartDate('');
             setEndDate('');
           }}

@@ -7,6 +7,10 @@ const http = require('http');
  * @param {string} otp - The OTP to send
  */
 exports.sendSMS = async (phone, name, otp) => {
+  if (process.env.NODE_ENV === 'test') {
+    return { success: true, testMode: true, skipped: 'External SMS is disabled in test mode' };
+  }
+
   return new Promise((resolve, reject) => {
     try {
       let formattedPhone = String(phone).trim();

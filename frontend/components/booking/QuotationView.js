@@ -41,10 +41,10 @@ export default function QuotationView({
             platformFeePercentage: feeType === 'percentage' ? feeValue : 0,
             platformFeeType: feeType,
             platformFeeValue: feeValue,
-            venueCGST: data.settings.venueCGST || 9,
-            venueSGST: data.settings.venueSGST || 9,
-            platformCGST: data.settings.platformCGST || 9,
-            platformSGST: data.settings.platformSGST || 9,
+            venueCGST: numberOr(data.settings.venueCGST, 9),
+            venueSGST: numberOr(data.settings.venueSGST, 9),
+            platformCGST: numberOr(data.settings.platformCGST, 9),
+            platformSGST: numberOr(data.settings.platformSGST, 9),
           });
         } else {
           setPlatformSettings({
@@ -104,7 +104,7 @@ export default function QuotationView({
     const feeValue = numberOr(cp.platformFeeValue ?? cp.platformFeeRate, pricingMeta.platformFeeValue);
     const platformFee = cp.platformFee !== undefined
       ? numberOr(cp.platformFee, 0)
-      : calculatePlatformFee(baseAmount, feeType, feeValue);
+      : calculatePlatformFee(baseAmount, feeType, feeValue, pricingMeta.platformMultiplierRule);
     const cgstRate = cp.platformFeeCGSTRate ?? pricingMeta.platformCGSTRate;
     const sgstRate = cp.platformFeeSGSTRate ?? pricingMeta.platformSGSTRate;
     const platformCGST = cp.platformFeeCGST ?? ((platformFee * cgstRate) / 100);
@@ -273,6 +273,7 @@ export default function QuotationView({
         <div class="card" style="background:#eff6ff;border-color:#bfdbfe">
           <div class="card-title" style="color:#1e40af;border-color:#bfdbfe">Venue Details</div>
           <div class="card-row"><div class="card-label">Venue</div><div class="card-val">${venue.businessName}</div></div>
+          ${(fd.selectedSpace?.name || cp.selectedSpace?.name) ? `<div class="card-row"><div class="card-label">Booked Area</div><div class="card-val" style="color:#6d28d9">${fd.selectedSpace?.name || cp.selectedSpace?.name}${(fd.selectedSpace?.capacity || cp.selectedSpace?.capacity) ? ` (${fd.selectedSpace?.capacity || cp.selectedSpace?.capacity})` : ''}</div></div>` : ''}
           <div class="card-row"><div class="card-label">Location</div><div class="card-val">${venue.location?.city || ''}${venue.location?.area ? ', ' + venue.location.area : ''}</div></div>
           <div class="card-row"><div class="card-label">Address</div><div class="card-val">${venue.location?.address || '—'}</div></div>
           <div class="card-row"><div class="card-label">Capacity</div><div class="card-val">${venue.capacity || '—'}</div></div>
@@ -296,7 +297,7 @@ export default function QuotationView({
         <table>
           <thead><tr style="background:#F59E0B"><th><span class="th-label">Description</span></th><th><span class="th-label">Qty</span></th><th class="right"><span class="th-label">Rate</span></th><th class="right"><span class="th-label">Amount</span></th></tr></thead>
           <tbody>
-            <tr><td><strong>Venue Rental – ${venue.businessName}</strong><br><span style="font-size:10px;color:#6b7280">${fmtDate(fd.bookingDate || fd.date)} | ${fd.startTime || ''} – ${fd.endTime || ''}</span></td><td style="text-transform:capitalize">${fd.bookingType || ''}</td><td class="right">—</td><td class="right"><strong>₹${fmt(cp.basePrice || 0)}</strong></td></tr>
+            <tr><td><strong>Venue Rental – ${venue.businessName}${(fd.selectedSpace?.name || cp.selectedSpace?.name) ? ` (${fd.selectedSpace?.name || cp.selectedSpace?.name})` : ''}</strong><br><span style="font-size:10px;color:#6b7280">${fmtDate(fd.bookingDate || fd.date)} | ${fd.startTime || ''} – ${fd.endTime || ''}</span></td><td style="text-transform:capitalize">${fd.bookingType || ''}</td><td class="right">—</td><td class="right"><strong>₹${fmt(cp.basePrice || 0)}</strong></td></tr>
             ${amenRows.length ? `<tr style="background:#fef9c3"><td colspan="4" style="font-size:11px;font-weight:700;color:#92400e;padding:4px 9px">AMENITIES & SERVICES</td></tr>${amenRows.join('')}` : ''}
             ${(cp.amenitiesTotal || 0) > 0 ? `<tr style="background:#f9fafb"><td colspan="3"><strong>Amenities Subtotal</strong></td><td class="right"><strong>₹${fmt(cp.amenitiesTotal)}</strong></td></tr>` : ''}
           </tbody>
@@ -460,6 +461,7 @@ export default function QuotationView({
           <div class="card" style="background:#eff6ff;border-color:#bfdbfe">
             <div class="card-title" style="color:#1e40af;border-color:#bfdbfe">Venue Details</div>
             <div class="card-row"><div class="card-label">Venue</div><div class="card-val">${venue.businessName}</div></div>
+            ${(fd.selectedSpace?.name || cp.selectedSpace?.name) ? `<div class="card-row"><div class="card-label">Booked Area</div><div class="card-val" style="color:#6d28d9">${fd.selectedSpace?.name || cp.selectedSpace?.name}${(fd.selectedSpace?.capacity || cp.selectedSpace?.capacity) ? ` (${fd.selectedSpace?.capacity || cp.selectedSpace?.capacity})` : ''}</div></div>` : ''}
             <div class="card-row"><div class="card-label">Location</div><div class="card-val">${venue.location?.city || ''}${venue.location?.area ? ', ' + venue.location.area : ''}</div></div>
             <div class="card-row"><div class="card-label">Address</div><div class="card-val">${venue.location?.address || '—'}</div></div>
             <div class="card-row"><div class="card-label">Capacity</div><div class="card-val">${venue.capacity || '—'}</div></div>
@@ -482,7 +484,7 @@ export default function QuotationView({
           <table>
             <thead><tr style="background:#F59E0B"><th><span class="th-label">Description</span></th><th><span class="th-label">Qty</span></th><th class="right"><span class="th-label">Rate</span></th><th class="right"><span class="th-label">Amount</span></th></tr></thead>
             <tbody>
-              <tr><td><strong>Venue Rental – ${venue.businessName}</strong><br><span style="font-size:10px;color:#6b7280">${fmtDate(fd.bookingDate || fd.date)} | ${fd.startTime || ''} – ${fd.endTime || ''}</span></td><td style="text-transform:capitalize">${fd.bookingType || ''}</td><td class="right">—</td><td class="right"><strong>₹${fmt(cp.basePrice || 0)}</strong></td></tr>
+              <tr><td><strong>Venue Rental – ${venue.businessName}${(fd.selectedSpace?.name || cp.selectedSpace?.name) ? ` (${fd.selectedSpace?.name || cp.selectedSpace?.name})` : ''}</strong><br><span style="font-size:10px;color:#6b7280">${fmtDate(fd.bookingDate || fd.date)} | ${fd.startTime || ''} – ${fd.endTime || ''}</span></td><td style="text-transform:capitalize">${fd.bookingType || ''}</td><td class="right">—</td><td class="right"><strong>₹${fmt(cp.basePrice || 0)}</strong></td></tr>
               ${amenRows.length ? `<tr style="background:#fef9c3"><td colspan="4" style="font-size:11px;font-weight:700;color:#92400e;padding:4px 9px">AMENITIES & SERVICES</td></tr>${amenRows.join('')}` : ''}
               ${(cp.amenitiesTotal || 0) > 0 ? `<tr style="background:#f9fafb"><td colspan="3"><strong>Amenities Subtotal</strong></td><td class="right"><strong>₹${fmt(cp.amenitiesTotal)}</strong></td></tr>` : ''}
             </tbody>

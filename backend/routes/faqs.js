@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const FAQ = require('../models/FAQ');
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, checkPermission } = require('../middleware/auth');
 const memoryCache = require('../utils/cache');
 
 // Public: get all active FAQs
@@ -29,7 +29,7 @@ router.get('/', async (req, res) => {
 });
 
 // Admin: get all FAQs (including inactive)
-router.get('/admin/all', protect, authorize('admin'), async (req, res) => {
+router.get('/admin/all', protect, authorize('admin'), checkPermission('faqs'), async (req, res) => {
   try {
     const faqs = await FAQ.find().sort('order createdAt').lean();
     res.json({ success: true, faqs });
@@ -39,7 +39,7 @@ router.get('/admin/all', protect, authorize('admin'), async (req, res) => {
 });
 
 // Admin: create FAQ
-router.post('/', protect, authorize('admin'), async (req, res) => {
+router.post('/', protect, authorize('admin'), checkPermission('faqs'), async (req, res) => {
   try {
     const { question, answer, category, order } = req.body;
     if (!question || !answer) return res.status(400).json({ success: false, message: 'Question and answer required' });
@@ -52,7 +52,7 @@ router.post('/', protect, authorize('admin'), async (req, res) => {
 });
 
 // Admin: update FAQ
-router.put('/:id', protect, authorize('admin'), async (req, res) => {
+router.put('/:id', protect, authorize('admin'), checkPermission('faqs'), async (req, res) => {
   try {
     const faq = await FAQ.findByIdAndUpdate(req.params.id, req.body, { new: true });
     if (!faq) return res.status(404).json({ success: false, message: 'FAQ not found' });
@@ -64,7 +64,7 @@ router.put('/:id', protect, authorize('admin'), async (req, res) => {
 });
 
 // Admin: delete FAQ
-router.delete('/:id', protect, authorize('admin'), async (req, res) => {
+router.delete('/:id', protect, authorize('admin'), checkPermission('faqs'), async (req, res) => {
   try {
     await FAQ.findByIdAndDelete(req.params.id);
     memoryCache.delByPrefix('public:faqs:');

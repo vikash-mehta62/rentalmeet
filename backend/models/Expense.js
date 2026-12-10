@@ -12,6 +12,41 @@ const expenseSchema = new mongoose.Schema(
       trim: true,
       default: ''
     },
+    vendor: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ExpenseVendor',
+      default: null
+    },
+    vendorName: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    paymentMode: {
+      type: String,
+      enum: ['UPI', 'Bank Transfer', 'Cash', 'Card', 'Cheque', 'Other'],
+      default: 'UPI'
+    },
+    invoiceNo: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    referenceNo: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    gstAmount: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    tdsDeducted: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
     amount: {
       type: Number,
       required: true,

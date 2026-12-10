@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const analyticsController = require('../controllers/analyticsController');
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, checkPermission } = require('../middleware/auth');
 
 // Rate limiter for public analytics tracking endpoints (max 300 requests per 15 minutes per IP)
 const trackingLimiter = rateLimit({
@@ -21,6 +21,7 @@ router.get(
   '/admin/stats',
   protect,
   authorize('admin', 'subadmin'),
+  checkPermission('analytics'),
   analyticsController.getAnalyticsStats
 );
 

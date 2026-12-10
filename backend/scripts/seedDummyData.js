@@ -5,13 +5,17 @@
  * Creates:
  *  - 10 owner users  (owner1@test.com ... owner10@test.com)  password: Test@1234
  *  - 10 vendor users (vendor1@test.com ... vendor10@test.com) password: Test@1234
+ *  - 1 test admin and 1 test customer for isolated end-to-end checks
  *  - 200 venues (20 per owner, mixed statuses)
  *  - 200 vendor services (20 per vendor, mixed statuses)
  */
 
-require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
+const path = require('path');
+require('dotenv').config({
+  path: path.join(__dirname, process.env.NODE_ENV === 'test' ? '../.env.test' : '../.env')
+});
 const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
+const { assertTestDatabaseUri } = require('../testing/testDatabaseGuard');
 
 const User = require('../models/User');
 const Venue = require('../models/Venue');
@@ -91,12 +95,13 @@ const rand = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const randPrice = (min, max) => Math.round(randInt(min, max) / 100) * 100;
 
-const hashPassword = async (pw) => bcrypt.hash(pw, 10);
+const TEST_PASSWORD = 'Test@1234';
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 async function main() {
   console.log('🔌 Connecting to MongoDB...');
+  assertTestDatabaseUri(process.env.MONGODB_URI);
   await mongoose.connect(process.env.MONGODB_URI);
   console.log('✅ Connected\n');
 
@@ -112,7 +117,7 @@ async function main() {
         name: `Test Owner ${i}`,
         email,
         phone,
-        password: await hashPassword('Test@1234'),
+        password: TEST_PASSWORD,
         role: 'owner',
         city: CITIES[i % CITIES.length].city,
         state: CITIES[i % CITIES.length].state,
@@ -120,7 +125,9 @@ async function main() {
       });
       console.log(`  ✓ Created owner: ${email}`);
     } else {
-      console.log(`  ↩ Already exists: ${email}`);
+      user.password = TEST_PASSWORD;
+      await user.save();
+      console.log(`  ↻ Refreshed test login: ${email}`);
     }
     ownerIds.push(user._id);
   }
@@ -137,7 +144,7 @@ async function main() {
         name: `Test Vendor ${i}`,
         email,
         phone,
-        password: await hashPassword('Test@1234'),
+        password: TEST_PASSWORD,
         role: 'vendor',
         vendorCategory: rand(SERVICE_CATEGORIES),
         city: CITIES[i % CITIES.length].city,
@@ -146,9 +153,33 @@ async function main() {
       });
       console.log(`  ✓ Created vendor: ${email}`);
     } else {
-      console.log(`  ↩ Already exists: ${email}`);
+      user.password = TEST_PASSWORD;
+      await user.save();
+      console.log(`  ↻ Refreshed test login: ${email}`);
     }
     vendorIds.push(user._id);
+  }
+
+  // ── 2a. Create dedicated test admin and customer accounts ───────────────────
+  console.log('\n👤 Creating test admin and customer accounts...');
+  const testAccounts = [
+    { name: 'RentalMeet QA Admin', email: 'qa-admin@test.com', phone: '9600000001', role: 'admin' },
+    { name: 'RentalMeet QA Customer', email: 'qa-customer@test.com', phone: '9600000002', role: 'customer' },
+  ];
+  for (const account of testAccounts) {
+    let user = await User.findOne({ email: account.email });
+    if (!user) {
+      user = await User.create({
+        ...account,
+        password: TEST_PASSWORD,
+        isActive: true,
+      });
+      console.log(`  ✓ Created ${account.role}: ${account.email}`);
+    } else {
+      user.password = TEST_PASSWORD;
+      await user.save();
+      console.log(`  ↻ Refreshed test login: ${account.email}`);
+    }
   }
 
   // ── 3. Create 200 venues (20 per owner) ───────────────────────────────────
@@ -231,12 +262,12 @@ async function main() {
         },
         images: [
           {
-            url: `https://picsum.photos/seed/${businessName.replace(/\s/g, '')}/800/600`,
+            url: 'http://localhost:3003/hero-img.jpg',
             category: 'Featured',
             isFeatured: true,
           },
           {
-            url: `https://picsum.photos/seed/${businessName.replace(/\s/g, '')}2/800/600`,
+            url: 'http://localhost:3003/hero-img.jpg',
             category: 'Interior',
             isFeatured: false,
           },
@@ -313,10 +344,10 @@ async function main() {
             maxQty: null,
           },
         ],
-        featuredImage: `https://picsum.photos/seed/${title.replace(/\s/g, '')}/800/600`,
+        featuredImage: 'http://localhost:3003/hero-img.jpg',
         images: [
-          `https://picsum.photos/seed/${title.replace(/\s/g, '')}1/800/600`,
-          `https://picsum.photos/seed/${title.replace(/\s/g, '')}2/800/600`,
+          'http://localhost:3003/hero-img.jpg',
+          'http://localhost:3003/hero-img.jpg',
         ],
         availability: [
           { day: 'Monday', isAvailable: true, startTime: '09:00', endTime: '20:00' },
@@ -347,11 +378,15 @@ async function main() {
   const totalServices = await VendorService.countDocuments();
   const totalOwners = await User.countDocuments({ role: 'owner' });
   const totalVendors = await User.countDocuments({ role: 'vendor' });
+  const totalTestAdmins = await User.countDocuments({ email: 'qa-admin@test.com', role: 'admin' });
+  const totalTestCustomers = await User.countDocuments({ email: 'qa-customer@test.com', role: 'customer' });
 
   console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
   console.log('✅ SEED COMPLETE');
   console.log(`   Owners  : ${totalOwners}`);
   console.log(`   Vendors : ${totalVendors}`);
+  console.log(`   QA Admin: ${totalTestAdmins}`);
+  console.log(`   Customer: ${totalTestCustomers}`);
   console.log(`   Venues  : ${totalVenues}`);
   console.log(`   Services: ${totalServices}`);
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');

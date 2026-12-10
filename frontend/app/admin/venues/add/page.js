@@ -7,6 +7,7 @@ import { useAuthStore } from '@/lib/store';
 import { uploadToStorage } from '@/lib/storage';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
+import CustomSpacesEditor from '@/components/venue-form/CustomSpacesEditor';
 import toast from 'react-hot-toast';
 import { DEFAULT_VENUE_CATEGORIES } from '@/lib/venueCategories';
 import { State, City } from 'country-state-city';
@@ -94,10 +95,10 @@ const VENUE_CATEGORIES = [
 const CAPACITY_OPTIONS = [
   'Up to 10',
   '10-25',
-  '25–50',
-  '50–100',
-  '100–150',
-  '150–200',
+  '25-50',
+  '50-100',
+  '100-150',
+  '150-200',
   '200-300',
   '300-400',
   '400-500',
@@ -168,13 +169,13 @@ export default function AdminAddVenuePage() {
     // Specifications
     categories: [],
     foodType: 'Veg',
-    capacity: '50–100',
+    capacity: '50-100',
     totalAreaSqft: '',
     yearEstablished: '',
     floor: 'Ground Floor',
     floorOther: '',
     seatingArrangements: ['Banquet', 'Theatre'],
-    servicesAvailable: ['Catering', 'Decor & Floral'],
+    servicesAvailable: [],
 
     // Timings & Availability
     openingTime: '09:00',
@@ -217,6 +218,13 @@ export default function AdminAddVenuePage() {
       allMealsRate: '',
       allMealsMinPax: '50'
     },
+    customPricing: {
+      name: '',
+      hourly: { rate: 0 },
+      halfDay: { rate: 0 },
+      fullDay: { rate: 0 },
+      packages: []
+    },
 
     // Parking
     parkingType: 'None', // 'None', 'Free', 'Limited', 'Paid'
@@ -232,11 +240,10 @@ export default function AdminAddVenuePage() {
     adminCertified: true
   });
 
-  const availableCategories = Array.from(new Set(
-    apiVenueCategories.length > 0
-      ? [...apiVenueCategories, ...(formData?.categories || formData?.venueType || [])]
-      : [...DEFAULT_VENUE_CATEGORIES, ...(formData?.categories || formData?.venueType || [])]
-  ));
+  const availableCategories = Array.from(new Set([
+    ...apiVenueCategories,
+    ...(formData?.categories || formData?.venueType || [])
+  ]));
 
   // UI helpers
   const [submitting, setSubmitting] = useState(false);
@@ -645,6 +652,23 @@ export default function AdminAddVenuePage() {
               rate: Number(formData.perPax.allMealsRate || 0),
               minPax: Number(formData.perPax.allMealsMinPax || 50)
             }
+          },
+          customPricing: {
+            name: formData.customPricing?.name || (formData.customPricing?.packages?.length ? 'Custom Areas' : ''),
+            hourly: { rate: Number(formData.customPricing?.hourly?.rate ?? formData.customPricing?.hourlyRate ?? 0), extraPerHour: 0 },
+            halfDay: { rate: Number(formData.customPricing?.halfDay?.rate ?? formData.customPricing?.halfDayRate ?? 0), extraPerHour: 0 },
+            fullDay: { rate: Number(formData.customPricing?.fullDay?.rate ?? formData.customPricing?.fullDayRate ?? 0), extraPerHour: 0 },
+            packages: Array.isArray(formData.customPricing?.packages)
+              ? formData.customPricing.packages.map((sp) => ({
+                  name: sp.name || '',
+                  description: sp.description || '',
+                  capacity: sp.capacity || '',
+                  photo: sp.photo || '',
+                  hourlyRate: Number(sp.hourlyRate || 0),
+                  halfDayRate: Number(sp.halfDayRate || 0),
+                  fullDayRate: Number(sp.fullDayRate || 0)
+                }))
+              : []
           }
         },
 
@@ -743,8 +767,9 @@ export default function AdminAddVenuePage() {
       longitude: null,
       categories: [],
       foodType: 'Veg',
-      capacity: '50–100',
+      capacity: '50-100',
       totalAreaSqft: '',
+      servicesAvailable: [],
       pricingModels: ['Only Rent'],
       onlyRent: {
         hourlyRate: '',
@@ -1558,67 +1583,18 @@ export default function AdminAddVenuePage() {
                 </div>
               )}
 
-{/* Custom Price Model Tab */}
+{/* Custom Price Model — Direct Bookable Areas */}
               {formData.pricingModels.includes('Custom Price Model') && (
-                <div className="p-4 bg-purple-50/60 rounded-xl border border-purple-200 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold text-purple-900">Custom Price Model</h3>
-                    <span className="text-[11px] text-purple-700 font-semibold">Custom name & package rates</span>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-gray-700 mb-1">
-                      Custom Model / Package Name *
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. VIP Corporate Package, Festival Night, Deluxe Banquet"
-                      value={formData.customPricing?.name || ''}
-                      onChange={(e) => handleNestedPricingChange('customPricing', 'name', e.target.value)}
-                      className="w-full px-3 py-2 border border-purple-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-purple-500 outline-none"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-gray-700 mb-1">
-                        Per/Hr Rate (₹)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        placeholder="e.g. 1000"
-                        value={formData.customPricing?.hourlyRate || ''}
-                        onChange={(e) => handleNestedPricingChange('customPricing', 'hourlyRate', e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-purple-500 outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-gray-700 mb-1">
-                        Half/Day Rate (₹)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        placeholder="e.g. 4500"
-                        value={formData.customPricing?.halfDayRate || ''}
-                        onChange={(e) => handleNestedPricingChange('customPricing', 'halfDayRate', e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-purple-500 outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-gray-700 mb-1">
-                        Full/Day Rate (₹)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        placeholder="e.g. 8000"
-                        value={formData.customPricing?.fullDayRate || ''}
-                        onChange={(e) => handleNestedPricingChange('customPricing', 'fullDayRate', e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-purple-500 outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
+                <CustomSpacesEditor
+                  value={{
+                    name: formData.customPricing?.name || '',
+                    hourly: formData.customPricing?.hourly || { rate: Number(formData.customPricing?.hourlyRate || 0) },
+                    halfDay: formData.customPricing?.halfDay || { rate: Number(formData.customPricing?.halfDayRate || 0) },
+                    fullDay: formData.customPricing?.fullDay || { rate: Number(formData.customPricing?.fullDayRate || 0) },
+                    packages: Array.isArray(formData.customPricing?.packages) ? formData.customPricing.packages : []
+                  }}
+                  onChange={(nextCustom) => handleChange('customPricing', nextCustom)}
+                />
               )}
 
               {/* Per Pax Tab */}

@@ -12,6 +12,7 @@ import {
   ChevronLeft, ChevronRight, Edit3, PauseCircle, Info
 } from 'lucide-react';
 import AdminVendorServiceQuickEditModal from '@/components/vendor/AdminVendorServiceQuickEditModal';
+import StateCityFilter from '@/components/common/StateCityFilter';
 import { matchesDateRange } from '@/lib/csvExport';
 
 const STATUS_STYLE = {
@@ -54,6 +55,10 @@ export default function AdminVendorServices() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [verifiedFilter, setVerifiedFilter] = useState('all'); // 'all' | 'verified' | 'info'
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selected, setSelected] = useState(null);
@@ -73,6 +78,10 @@ export default function AdminVendorServices() {
       const params = new URLSearchParams({ page, limit: LIMIT });
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (verifiedFilter !== 'all') params.set('verified', verifiedFilter);
+      if (categoryFilter !== 'all') params.set('category', categoryFilter);
+      if (sourceFilter !== 'all') params.set('source', sourceFilter);
+      if (stateFilter !== 'all') params.set('state', stateFilter);
+      if (cityFilter !== 'all') params.set('city', cityFilter);
       if (searchQuery) params.set('search', searchQuery);
       if (startDate) params.set('startDate', startDate);
       if (endDate) params.set('endDate', endDate);
@@ -96,7 +105,7 @@ export default function AdminVendorServices() {
       setCurrentPage(1);
       fetchServices(1);
     }
-  }, [token, statusFilter, verifiedFilter, searchQuery]);
+  }, [token, statusFilter, verifiedFilter, categoryFilter, sourceFilter, stateFilter, cityFilter, searchQuery]);
 
   // Debounce search input
   useEffect(() => {
@@ -177,19 +186,21 @@ export default function AdminVendorServices() {
   };
 
   return (
-    <AdminLayout title="Vendor Services" subtitle="All submitted vendor services">
+    <AdminLayout title="Services" subtitle="All submitted services">
       <PermissionGuard permission="vendorServices">
 
         {/* Stats */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-6">
           {[
-            { label: 'Total',       value: stats.total,       cls: 'bg-white border-gray-100' },
-            { label: 'Pending',     value: stats.pending,     cls: 'bg-yellow-50 border-yellow-200' },
-            { label: 'Resubmitted', value: stats.resubmitted, cls: 'bg-blue-50 border-blue-200' },
-            { label: 'Approved',    value: stats.approved,    cls: 'bg-green-50 border-green-200' },
-            { label: 'Rejected',    value: stats.rejected,    cls: 'bg-red-50 border-red-200' },
+            { label: 'Total',       value: stats.total,             cls: 'bg-white border-gray-100' },
+            { label: 'Approved',    value: stats.approved,          cls: 'bg-green-50 border-green-200' },
+            { label: 'Pending',     value: stats.pending,           cls: 'bg-yellow-50 border-yellow-200' },
+            { label: 'Resubmitted', value: stats.resubmitted,       cls: 'bg-blue-50 border-blue-200' },
+            { label: 'Rejected',    value: stats.rejected,          cls: 'bg-red-50 border-red-200' },
+            { label: 'Suspended',   value: stats.suspended || 0,    cls: 'bg-gray-50 border-gray-200' },
+            { label: 'Draft',       value: stats.draft || 0,        cls: 'bg-slate-50 border-slate-200' },
           ].map(({ label, value, cls }) => (
-            <div key={label} className={`rounded-xl border shadow-sm p-4 ${cls}`}>
+            <div key={label} className={`rounded-xl border shadow-sm p-3.5 ${cls}`}>
               <p className="text-xs text-gray-500 mb-1">{label}</p>
               <p className="text-2xl font-bold text-gray-800">{value}</p>
             </div>
@@ -197,53 +208,83 @@ export default function AdminVendorServices() {
         </div>
 
         {/* Filters */}
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-5 flex flex-col md:flex-row gap-3">
-          <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input type="text" placeholder="Search by title, vendor, category, city..."
-              value={searchInput} onChange={e => setSearchInput(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500" />
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-5 space-y-3">
+          <div className="flex flex-wrap gap-3 items-center">
+            <div className="flex-1 min-w-[200px] relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+              <input type="text" placeholder="Search by title, vendor, category, city..."
+                value={searchInput} onChange={e => setSearchInput(e.target.value)}
+                className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500" />
+            </div>
+            <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}
+              className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500">
+              <option value="all">All Categories</option>
+              {['Catering', 'Photography', 'Videography', 'Decoration', 'DJ & Sound', 'Makeup & Styling', 'Event Planner', 'Security', 'Valet Parking', 'Anchor & Host', 'Other'].map(c => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <StateCityFilter
+              stateValue={stateFilter}
+              cityValue={cityFilter}
+              onStateChange={setStateFilter}
+              onCityChange={setCityFilter}
+              extraStates={services.map(s => s.state).filter(Boolean)}
+              extraCities={services.map(s => ({ state: s.state, city: s.city })).filter(x => x.city)}
+            />
           </div>
-          <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
-            className="px-4 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500">
-            <option value="all">All Status</option>
-            <option value="draft">Draft</option>
-            <option value="pending">Pending</option>
-            <option value="resubmitted">Resubmitted</option>
-            <option value="approved">Approved</option>
-            <option value="rejected">Rejected</option>
-            <option value="suspended">Suspended</option>
-          </select>
-          <select value={verifiedFilter} onChange={e => setVerifiedFilter(e.target.value)}
-            className="px-4 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500 font-medium">
-            <option value="all">All Verification</option>
-            <option value="verified">Verified ✓</option>
-            <option value="info">Info Only ℹ</option>
-          </select>
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-gray-500">From</span>
-            <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)}
-              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
-            <span className="text-xs text-gray-500">To</span>
-            <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
-              className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
-            {(startDate || endDate) && (
-              <button type="button" onClick={() => { setStartDate(''); setEndDate(''); }}
-                className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
-                Clear
+          <div className="flex flex-wrap gap-3 items-center justify-between pt-2 border-t border-gray-100">
+            <div className="flex flex-wrap gap-2.5 items-center">
+              <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500">
+                <option value="all">All Status</option>
+                <option value="draft">Draft</option>
+                <option value="pending">Pending</option>
+                <option value="resubmitted">Resubmitted</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+                <option value="suspended">Suspended</option>
+              </select>
+              <select value={verifiedFilter} onChange={e => setVerifiedFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500 font-medium">
+                <option value="all">All Verification</option>
+                <option value="verified">Verified ✓</option>
+                <option value="info">Info Only ℹ</option>
+              </select>
+              <select value={sourceFilter} onChange={e => setSourceFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500">
+                <option value="all">All Sources</option>
+                <option value="vendor">Vendor Self</option>
+                <option value="ambassador">Ambassador</option>
+                <option value="admin">Admin Added</option>
+              </select>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-gray-500">From</span>
+                <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)}
+                  className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+                <span className="text-xs text-gray-500">To</span>
+                <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
+                  className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white" />
+                {(startDate || endDate || stateFilter !== 'all' || cityFilter !== 'all' || categoryFilter !== 'all' || sourceFilter !== 'all') && (
+                  <button type="button" onClick={() => { setStartDate(''); setEndDate(''); setStateFilter('all'); setCityFilter('all'); setCategoryFilter('all'); setSourceFilter('all'); setStatusFilter('all'); setVerifiedFilter('all'); setSearchInput(''); }}
+                    className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg">
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button onClick={handleExportCSV} disabled={exporting || totalServices === 0}
+                className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50">
+                <Download className="w-4 h-4" /> {exporting ? 'Exporting...' : `CSV (${totalServices})`}
               </button>
-            )}
+              <Link
+                href="/admin/vendor-services/add"
+                className="flex items-center gap-1.5 px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-lg text-sm font-semibold whitespace-nowrap shadow-sm transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" /> Add Service
+              </Link>
+            </div>
           </div>
-          <button onClick={handleExportCSV} disabled={exporting || totalServices === 0}
-            className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50">
-            <Download className="w-4 h-4" /> {exporting ? 'Exporting...' : `CSV (${totalServices})`}
-          </button>
-          <Link
-            href="/admin/vendor-services/add"
-            className="flex items-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-lg text-sm font-semibold whitespace-nowrap shadow-sm transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" /> + Add Service
-          </Link>
         </div>
 
         {/* Table */}

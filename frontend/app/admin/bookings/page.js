@@ -14,6 +14,7 @@ import InvoiceDownload from '@/components/booking/InvoiceDownload';
 import RetryRefundButton from '@/components/booking/RetryRefundButton';
 import PaymentHistoryModal from '@/components/admin/PaymentHistoryModal';
 import VenueBookingDetailModal from '@/components/booking/VenueBookingDetailModal';
+import StateCityFilter from '@/components/common/StateCityFilter';
 
 export default function AdminBookings() {
   const { token } = useAuthStore();
@@ -78,6 +79,8 @@ export default function AdminBookings() {
   // Venue type filter states
   const [venueTypes, setVenueTypes] = useState([]);
   const [selectedVenueType, setSelectedVenueType] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
   const [venueTypeDropdownOpen, setVenueTypeDropdownOpen] = useState(false);
   const venueTypeDropdownRef = useRef(null);
 
@@ -92,7 +95,7 @@ export default function AdminBookings() {
 
   useEffect(() => {
     fetchBookings();
-  }, [currentPage, itemsPerPage, statusFilter, sourceFilter, selectedVenue, searchQuery, selectedStatsVenue, selectedVenueType, startDate, endDate]);
+  }, [currentPage, itemsPerPage, statusFilter, sourceFilter, selectedVenue, searchQuery, selectedStatsVenue, selectedVenueType, stateFilter, cityFilter, startDate, endDate]);
 
   useEffect(() => {
     if (token && activeMainTab === 'cancellations') fetchCancellations();
@@ -128,6 +131,8 @@ export default function AdminBookings() {
         ...(searchQuery && { search: searchQuery }),
         ...(selectedStatsVenue && { statsVenue: selectedStatsVenue._id }),
         ...(selectedVenueType && selectedVenueType !== 'all' && { venueType: selectedVenueType }),
+        ...(stateFilter && stateFilter !== 'all' && { state: stateFilter }),
+        ...(cityFilter && cityFilter !== 'all' && { city: cityFilter }),
         ...(startDate && { startDate }),
         ...(endDate && { endDate })
       });
@@ -374,12 +379,13 @@ export default function AdminBookings() {
         const platformSGSTRate = pb.platformFeeSGSTRate || 9;
         const grandTotal   = pb.total || booking.amount || 0;
         const isAmb = booking.venue?.listingSource === 'ambassador' || booking.venue?.ambassador;
-        const ambShare = isAmb ? Math.round((booking.commissionAmount || (grandTotal * 0.15)) * 0.25) : 0;
+        const platformBasis = booking.commissionAmount || pb.platformFee || booking.platformInvoice?.platformFee || (grandTotal * 0.15);
+        const ambShare = isAmb ? Math.round(platformBasis * 0.25) : 0;
 
         return [
           index + 1,
           booking.bookingNumber || `#${booking._id.slice(-8).toUpperCase()}`,
-          booking.venue?.businessName || 'N/A',
+          `${booking.venue?.businessName || 'N/A'}${pb.selectedSpace?.name ? ` [${pb.selectedSpace.name}]` : ''}`,
           isAmb ? 'Ambassador' : 'Direct Owner',
           booking.venue?.ambassador?.name || 'N/A',
           booking.venue?.ambassador?.phone || 'N/A',
@@ -466,7 +472,7 @@ export default function AdminBookings() {
 
   if (loading) {
     return (
-      <AdminLayout title="Bookings Management" subtitle="Loading bookings...">
+      <AdminLayout title="Venue Online Bookings" subtitle="Loading bookings...">
         <div className="flex items-center justify-center py-12">
           <div className="w-16 h-16 border-4 border-primary-500 border-t-transparent rounded-full animate-spin"></div>
         </div>
@@ -475,7 +481,7 @@ export default function AdminBookings() {
   }
 
   return (
-    <AdminLayout title="Bookings Management" subtitle={`Manage all ${totalBookings} bookings`}>
+    <AdminLayout title="Venue Online Bookings" subtitle={`Manage all ${totalBookings} bookings`}>
       <PermissionGuard permission="bookings">
 
         {/* Main Tabs */}
@@ -795,25 +801,25 @@ export default function AdminBookings() {
       </div>
 
       {/* Filters */}
-      <div className="bg-white rounded-lg shadow-soft border border-gray-100 p-4 mb-6">
-        <div className="flex flex-col md:flex-row gap-4">
+      <div className="bg-white rounded-xl shadow-soft border border-gray-200/80 p-4 mb-6 space-y-3">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
           {/* Search */}
-          <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
+          <div className="flex-1 min-w-[240px] relative">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
             <input
               type="text"
               placeholder="Search by venue, customer name, or email..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500"
+              className="w-full h-10 pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 text-sm outline-none"
             />
           </div>
 
           {/* Venue Filter Dropdown */}
-          <div className="relative" ref={venueDropdownRef}>
+          <div className="relative shrink-0" ref={venueDropdownRef}>
             <button
               onClick={() => setVenueDropdownOpen(!venueDropdownOpen)}
-              className="w-full md:w-64 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white flex items-center justify-between hover:border-primary-500 transition-colors"
+              className="w-full md:w-64 h-10 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white flex items-center justify-between hover:border-primary-500 transition-colors"
             >
               <div className="flex items-center gap-2 flex-1 min-w-0">
                 <Building2 className="w-4 h-4 text-gray-600 flex-shrink-0" />
@@ -920,13 +926,25 @@ export default function AdminBookings() {
             )}
           </div>
 
+          {/* Export Button */}
+          <button
+            onClick={exportToCSV}
+            disabled={bookings.length === 0}
+            className="inline-flex items-center justify-center gap-2 h-10 px-4 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            <Download className="w-4 h-4" />
+            Export CSV
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-gray-100">
           {/* Status & Source Filter */}
           <div className="flex items-center gap-2">
-            <Filter className="w-5 h-5 text-gray-600" />
+            <Filter className="w-4 h-4 text-gray-500 shrink-0" />
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white text-sm"
+              className="h-[38px] px-3 py-1.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white text-sm font-medium text-gray-700"
             >
               <option value="all">All Status</option>
               <option value="pending">Pending</option>
@@ -937,13 +955,22 @@ export default function AdminBookings() {
             <select
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value)}
-              className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white text-sm font-medium"
+              className="h-[38px] px-3 py-1.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white text-sm font-medium text-gray-700"
             >
               <option value="all">All Sources</option>
               <option value="ambassador">Ambassador Venues 🏆</option>
               <option value="owner">Direct Owner Venues 🏢</option>
             </select>
           </div>
+
+          <StateCityFilter
+            stateValue={stateFilter}
+            cityValue={cityFilter}
+            onStateChange={(v) => { setStateFilter(v); setCurrentPage(1); }}
+            onCityChange={(v) => { setCityFilter(v); setCurrentPage(1); }}
+            extraStates={venues.map(v => v.location?.state).filter(Boolean)}
+            extraCities={venues.map(v => ({ state: v.location?.state, city: v.location?.city })).filter(x => x.city)}
+          />
 
           {/* Custom Date Range */}
           <div className="flex flex-wrap items-center gap-2">
@@ -953,7 +980,7 @@ export default function AdminBookings() {
                 type="date"
                 value={startDate}
                 onChange={(e) => { setStartDate(e.target.value); setCurrentPage(1); }}
-                className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white focus:ring-2 focus:ring-primary-500"
+                className="h-[38px] px-2.5 border border-gray-300 rounded-lg text-xs bg-white focus:ring-2 focus:ring-primary-500"
               />
             </div>
             <div className="flex items-center gap-1.5">
@@ -962,29 +989,19 @@ export default function AdminBookings() {
                 type="date"
                 value={endDate}
                 onChange={(e) => { setEndDate(e.target.value); setCurrentPage(1); }}
-                className="px-2.5 py-2 border border-gray-300 rounded-lg text-xs bg-white focus:ring-2 focus:ring-primary-500"
+                className="h-[38px] px-2.5 border border-gray-300 rounded-lg text-xs bg-white focus:ring-2 focus:ring-primary-500"
               />
             </div>
             {(startDate || endDate) && (
               <button
                 type="button"
                 onClick={() => { setStartDate(''); setEndDate(''); setCurrentPage(1); }}
-                className="px-2.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg"
+                className="h-[38px] px-2.5 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg"
               >
                 Clear Dates
               </button>
             )}
           </div>
-
-          {/* Export Button */}
-          <button
-            onClick={exportToCSV}
-            disabled={bookings.length === 0}
-            className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Download className="w-5 h-5" />
-            Export CSV
-          </button>
         </div>
       </div>
 
@@ -1038,7 +1055,8 @@ export default function AdminBookings() {
                   const platformGST  = pb.platformFeeGST != null ? pb.platformFeeGST : (pb.platformFeeCGST != null ? pb.platformFeeCGST + pb.platformFeeSGST : 0);
                   const grandTotal   = pb.total || booking.amount || 0;
                   const isAmbVenue   = booking.venue?.listingSource === 'ambassador' || booking.venue?.ambassador;
-                  const ambShareEst  = isAmbVenue ? Math.round((booking.commissionAmount || (grandTotal * 0.15)) * 0.25) : 0;
+                  const ambPlatformBasis = booking.commissionAmount || pb.platformFee || booking.platformInvoice?.platformFee || (grandTotal * 0.15);
+                  const ambShareEst  = isAmbVenue ? Math.round(ambPlatformBasis * 0.25) : 0;
 
                   return (
                   <tr key={booking._id} className="hover:bg-gray-50">
@@ -1052,6 +1070,11 @@ export default function AdminBookings() {
                     </td>
                     <td className="px-4 py-3">
                       <p className="text-xs font-semibold text-dark-800">{booking.venue?.businessName}</p>
+                      {(pb.selectedSpace?.name || booking.selectedSpace?.name) && (
+                        <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-bold">
+                          Area: {pb.selectedSpace?.name || booking.selectedSpace?.name}
+                        </span>
+                      )}
                       <p className="text-xs text-gray-500">{booking.venue?.location?.city}, {booking.venue?.location?.area}</p>
                       {isAmbVenue ? (
                         <div className="mt-1 flex flex-col gap-0.5">

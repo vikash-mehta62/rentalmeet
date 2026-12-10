@@ -84,6 +84,10 @@ const AmenitySection = ({ title, tone = 'blue', items }) => {
   );
 };
 
+export function getBookingSpace(booking) {
+  return booking?.priceBreakdown?.selectedSpace || booking?.selectedSpace || null;
+}
+
 export function getVenueBookingBreakdown(booking) {
   const pb = booking?.priceBreakdown || {};
   const basePrice = Number(pb.basePrice) || 0;
@@ -93,6 +97,21 @@ export function getVenueBookingBreakdown(booking) {
   const [venueCGST, venueSGST] = splitGst(pb.gst, pb.venueCGST, pb.venueSGST);
   const venueCGSTRate = pb.venueCGSTRate ?? (pb.gstRate ? pb.gstRate / 2 : 9);
   const venueSGSTRate = pb.venueSGSTRate ?? (pb.gstRate ? pb.gstRate / 2 : 9);
+  const isTaxIncluded = Boolean(
+    pb.isTaxIncluded ||
+    pb.taxType === 'GST Included' ||
+    booking?.venue?.taxSettings?.taxType === 'GST Included'
+  );
+  const isTaxNotApplicable = Boolean(
+    pb.isTaxNotApplicable ||
+    pb.taxType === 'GST Not Applicable'
+  );
+  const totalVenueRate = Number(pb.gstRate ?? (Number(venueCGSTRate || 0) + Number(venueSGSTRate || 0))) || 0;
+  const netSubtotal = pb.netSubtotal != null
+    ? Number(pb.netSubtotal) || 0
+    : (isTaxIncluded && totalVenueRate > 0
+        ? Math.round((subtotal / (1 + totalVenueRate / 100)) * 100) / 100
+        : subtotal);
   const platformFee = Number(pb.platformFee) || 0;
   const [platformCGST, platformSGST] = splitGst(pb.platformFeeGST, pb.platformFeeCGST, pb.platformFeeSGST);
   const platformCGSTRate = pb.platformFeeCGSTRate ?? 9;
@@ -100,15 +119,26 @@ export function getVenueBookingBreakdown(booking) {
   const platformFeeType = pb.platformFeeType || 'percentage';
   const platformFeeValue = pb.platformFeeValue ?? pb.platformFeeRate ?? pb.platformFeePercentage ?? 0;
   const platformFeeLabel = formatPlatformFeeLabel(platformFeeType, platformFeeValue);
-  const venueTotal = subtotal + venueCGST + venueSGST;
+  const venueTotal = pb.venuePayable != null
+    ? Number(pb.venuePayable) || 0
+    : (isTaxIncluded || isTaxNotApplicable ? subtotal : subtotal + venueCGST + venueSGST);
   const platformTotal = Number(pb.platformFeeTotal ?? (platformFee + platformCGST + platformSGST)) || 0;
   const discount = Number(pb.discount ?? booking?.coupon?.discountAmount) || 0;
-  const grandTotal = Math.max(0, venueTotal + platformTotal - discount);
+  const grandTotal = pb.total != null ? Number(pb.total) || 0 : Math.max(0, venueTotal + platformTotal - discount);
+  const ownerPlatformFee = Number(pb.ownerPlatformFee) || 0;
+  const ownerPlatformFeeGST = Number(pb.ownerPlatformFeeGST) || 0;
+  const ownerPlatformFeeTotal = Number(pb.ownerPlatformFeeTotal ?? (ownerPlatformFee + ownerPlatformFeeGST)) || 0;
+  const ownerPlatformFeeType = pb.ownerPlatformFeeType || 'percentage';
+  const ownerPlatformFeeValue = Number(pb.ownerPlatformFeeValue) || 0;
+  const ownerPlatformFeeLabel = formatPlatformFeeLabel(ownerPlatformFeeType, ownerPlatformFeeValue);
 
   return {
     basePrice,
     amenitiesTotal,
     subtotal,
+    netSubtotal,
+    isTaxIncluded,
+    isTaxNotApplicable,
     venueCGST,
     venueSGST,
     venueCGSTRate,
@@ -123,8 +153,14 @@ export function getVenueBookingBreakdown(booking) {
     platformFeeValue,
     platformFeeLabel,
     platformTotal,
+    ownerPlatformFee,
+    ownerPlatformFeeGST,
+    ownerPlatformFeeTotal,
+    ownerPlatformFeeLabel,
+    ownerPlatformFeeSlab: pb.ownerPlatformFeeSlab || null,
     discount,
     couponCode: pb.couponCode || booking?.coupon?.code,
+    selectedSpace: getBookingSpace(booking),
     grandTotal,
   };
 }
@@ -134,6 +170,7 @@ export function VenueBookingPartyCards({ booking }) {
   const customerEmail = booking?.customer?.email || booking?.customerDetails?.email || '—';
   const customerPhone = booking?.customerDetails?.phone || booking?.customer?.phone || '—';
   const venueName = booking?.venue?.businessName || 'Venue';
+  const selectedSpace = getBookingSpace(booking);
   const location = [
     booking?.venue?.location?.area,
     booking?.venue?.location?.city,
@@ -177,6 +214,11 @@ export function VenueBookingPartyCards({ booking }) {
           <Building2 className="w-3.5 h-3.5" /> Venue Details
         </p>
         <p className="font-semibold text-gray-900 dark:text-slate-100 text-sm">{venueName}</p>
+        {selectedSpace?.name && (
+          <p className="text-xs font-bold text-purple-800 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 rounded-lg px-2.5 py-1 mt-1.5 inline-flex items-center gap-1">
+            Area: {selectedSpace.name}{selectedSpace.capacity ? ` (${selectedSpace.capacity})` : ''}
+          </p>
+        )}
         {location && (
           <p className="text-xs text-gray-600 dark:text-slate-300 mt-1 flex items-center gap-1.5">
             <MapPin className="w-3.5 h-3.5 text-yellow-700 dark:text-yellow-500 flex-shrink-0" /> {location}
@@ -276,16 +318,34 @@ export function VenueInvoiceBreakdownCards({ booking }) {
           <p className="font-bold text-blue-800 dark:text-blue-400 mb-2 flex items-center gap-1.5">
             <FileText className="w-3.5 h-3.5" /> Venue Invoice
           </p>
-          <div className="flex justify-between text-gray-600 dark:text-slate-300"><span>Base Price</span><span>{money(d.basePrice)}</span></div>
+          <div className="flex justify-between text-gray-600 dark:text-slate-300">
+            <span>Base Price{d.selectedSpace?.name ? ` (${d.selectedSpace.name})` : ''}</span>
+            <span>{money(d.basePrice)}</span>
+          </div>
           {d.amenitiesTotal > 0 && (
             <div className="flex justify-between text-gray-600 dark:text-slate-300"><span>Amenities</span><span>{money(d.amenitiesTotal)}</span></div>
           )}
-          <div className="flex justify-between text-gray-600 dark:text-slate-300"><span>Subtotal</span><span>{money(d.subtotal)}</span></div>
-          {d.venueCGST > 0 && (
-            <div className="flex justify-between text-gray-600 dark:text-slate-300"><span>CGST ({d.venueCGSTRate}%)</span><span>{money(d.venueCGST)}</span></div>
+          <div className="flex justify-between text-gray-600 dark:text-slate-300">
+            <span>{d.isTaxIncluded ? 'Subtotal (Incl. GST)' : 'Subtotal'}</span>
+            <span>{money(d.subtotal)}</span>
+          </div>
+          {d.isTaxIncluded && (d.venueCGST > 0 || d.venueSGST > 0) && (
+            <div className="flex justify-between text-[11px] text-emerald-700 dark:text-emerald-400">
+              <span>Net Taxable Base (Excl. GST)</span>
+              <span>{money(d.netSubtotal)}</span>
+            </div>
           )}
-          {d.venueSGST > 0 && (
-            <div className="flex justify-between text-gray-600 dark:text-slate-300"><span>SGST ({d.venueSGSTRate}%)</span><span>{money(d.venueSGST)}</span></div>
+          {d.venueCGST > 0 && !d.isTaxNotApplicable && (
+            <div className="flex justify-between text-gray-600 dark:text-slate-300">
+              <span>CGST ({d.venueCGSTRate}%){d.isTaxIncluded ? ' (Incl.)' : ''}</span>
+              <span>{money(d.venueCGST)}</span>
+            </div>
+          )}
+          {d.venueSGST > 0 && !d.isTaxNotApplicable && (
+            <div className="flex justify-between text-gray-600 dark:text-slate-300">
+              <span>SGST ({d.venueSGSTRate}%){d.isTaxIncluded ? ' (Incl.)' : ''}</span>
+              <span>{money(d.venueSGST)}</span>
+            </div>
           )}
           <div className="flex justify-between font-bold text-blue-900 dark:text-blue-300 border-t border-blue-200 dark:border-slate-700 pt-1.5 mt-1">
             <span>Venue Total</span><span>{money(d.venueTotal)}</span>
@@ -310,6 +370,40 @@ export function VenueInvoiceBreakdownCards({ booking }) {
           </div>
         </div>
       </div>
+
+      {/* Venue Owner Platform Fee Deduction & Net Wallet Payout Card */}
+      {(d.ownerPlatformFeeTotal > 0 || d.ownerPlatformFeeSlab) && (
+        <div className="mt-3 bg-emerald-50/70 dark:bg-slate-800 rounded-xl p-4 border border-emerald-200 dark:border-slate-700 text-xs space-y-1.5">
+          <div className="flex items-center justify-between mb-1">
+            <p className="font-bold text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">
+              💼 Venue Owner Wallet Payout (After Venue Fee Deduction)
+            </p>
+            {d.ownerPlatformFeeSlab && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                {d.ownerPlatformFeeSlab}
+              </span>
+            )}
+          </div>
+          <div className="flex justify-between text-gray-600 dark:text-slate-300">
+            <span>Venue Share (Subtotal + Venue GST − Venue Discount)</span>
+            <span className="font-semibold">{money(Number(booking?.ownerEarnings || 0) + d.ownerPlatformFeeTotal)}</span>
+          </div>
+          <div className="flex justify-between text-rose-600 dark:text-rose-400">
+            <span>− Venue Platform Fee ({d.ownerPlatformFeeLabel})</span>
+            <span>−{money(d.ownerPlatformFee)}</span>
+          </div>
+          {d.ownerPlatformFeeGST > 0 && (
+            <div className="flex justify-between text-rose-500 dark:text-rose-400">
+              <span>− GST on Venue Fee</span>
+              <span>−{money(d.ownerPlatformFeeGST)}</span>
+            </div>
+          )}
+          <div className="flex justify-between font-extrabold text-emerald-900 dark:text-emerald-300 border-t border-emerald-200 dark:border-slate-700 pt-1.5 mt-1 text-sm">
+            <span>Net Credited to Owner Wallet</span>
+            <span>{money(booking?.ownerEarnings ?? 0)}</span>
+          </div>
+        </div>
+      )}
 
       {/* Ambassador 25% Profit Share Breakdown Card */}
       {(booking?.venue?.ambassador || booking?.listingSource === 'ambassador' || booking?.ambassadorReward) && (

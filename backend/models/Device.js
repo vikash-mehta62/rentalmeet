@@ -19,7 +19,7 @@ const deviceSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['owner', 'admin', 'subadmin', 'customer', 'employee', 'vendor', 'guest'],
+    enum: ['owner', 'owner_staff', 'admin', 'subadmin', 'customer', 'employee', 'vendor', 'guest'],
     default: 'guest',
     index: true
   },

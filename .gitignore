@@ -9,7 +9,9 @@ backend/config/firebase-service-account.json
 .env.local
 .env.production
 backend/.env
+backend/.env.test
 frontend/.env.local
+frontend/.env.test.local
 
 # Next.js
 frontend/.next/

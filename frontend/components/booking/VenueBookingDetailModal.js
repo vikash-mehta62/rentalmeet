@@ -41,7 +41,14 @@ export default function VenueBookingDetailModal({ booking: b, onClose }) {
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 flex-shrink-0 bg-gradient-to-r from-primary-50 to-orange-50 rounded-t-2xl">
           <div>
             <h2 className="font-bold text-gray-900 text-lg">{b.venue?.businessName || 'Venue Booking'}</h2>
-            <code className="text-xs font-mono text-primary-600 bg-white px-2 py-0.5 rounded border border-primary-200 mt-0.5 inline-block">{bNum}</code>
+            <div className="flex flex-wrap items-center gap-2 mt-0.5">
+              <code className="text-xs font-mono text-primary-600 bg-white px-2 py-0.5 rounded border border-primary-200 inline-block">{bNum}</code>
+              {breakdown.selectedSpace?.name && (
+                <span className="text-xs font-bold text-purple-800 bg-purple-100 px-2 py-0.5 rounded border border-purple-200">
+                  Area: {breakdown.selectedSpace.name}{breakdown.selectedSpace.capacity ? ` (${breakdown.selectedSpace.capacity})` : ''}
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button onClick={onClose} className="p-2 hover:bg-white/80 rounded-xl transition-colors">

@@ -4,8 +4,9 @@ import { useState, useEffect } from 'react';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import { useAuthStore } from '@/lib/store';
-import { downloadCsv } from '@/lib/csvExport';
+import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import { generateAmbassadorPDF } from '@/utils/generateAmbassadorPDF';
+import StateCityFilter from '@/components/common/StateCityFilter';
 import {
   Award,
   Users,
@@ -130,6 +131,8 @@ export default function AdminAmbassadorsPage() {
   const [ambassadors, setAmbassadors] = useState([]);
   const [loadingAmbassadors, setLoadingAmbassadors] = useState(true);
   const [statusFilter, setStatusFilter] = useState('');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cityFilter, setCityFilter] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(15);
@@ -142,6 +145,11 @@ export default function AdminAmbassadorsPage() {
   const [ambBookings, setAmbBookings] = useState([]);
   const [loadingAmbBookings, setLoadingAmbBookings] = useState(false);
   const [bookingStatusFilter, setBookingStatusFilter] = useState('all');
+  const [bookingSearch, setBookingSearch] = useState('');
+  const [bookingCityFilter, setBookingCityFilter] = useState('all');
+  const [bookingStartDate, setBookingStartDate] = useState('');
+  const [bookingEndDate, setBookingEndDate] = useState('');
+  const [ambActiveFilter, setAmbActiveFilter] = useState('all');
 
   // Selected Ambassador for Review Modal
   const [selectedAmbassador, setSelectedAmbassador] = useState(null);
@@ -157,6 +165,9 @@ export default function AdminAmbassadorsPage() {
   const [payouts, setPayouts] = useState([]);
   const [loadingPayouts, setLoadingPayouts] = useState(false);
   const [payoutStatusFilter, setPayoutStatusFilter] = useState('');
+  const [payoutSearch, setPayoutSearch] = useState('');
+  const [payoutStartDate, setPayoutStartDate] = useState('');
+  const [payoutEndDate, setPayoutEndDate] = useState('');
 
   // Selected Payout for Settlement Modal
   const [selectedPayout, setSelectedPayout] = useState(null);
@@ -194,6 +205,8 @@ export default function AdminAmbassadorsPage() {
         page,
         limit,
         ...(statusFilter && { status: statusFilter }),
+        ...(stateFilter !== 'all' && { state: stateFilter }),
+        ...(cityFilter !== 'all' && { city: cityFilter }),
         ...(searchTerm && { search: searchTerm })
       });
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/ambassadors?${params}`, {
@@ -239,7 +252,7 @@ export default function AdminAmbassadorsPage() {
       else if (activeTab === 'payouts') fetchPayouts();
       else if (activeTab === 'bookings') fetchAmbBookings();
     }
-  }, [token, activeTab, page, limit, statusFilter, payoutStatusFilter, bookingStatusFilter]);
+  }, [token, activeTab, page, limit, statusFilter, stateFilter, cityFilter, payoutStatusFilter, bookingStatusFilter]);
 
   const handleOpenReviewModal = (amb) => {
     setSelectedAmbassador(amb);
@@ -499,8 +512,8 @@ export default function AdminAmbassadorsPage() {
             </div>
 
             {/* Search, Status Filters, Limit & Export CSV */}
-            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex flex-col lg:flex-row gap-3 justify-between items-center">
-              <div className="relative w-full lg:w-80">
+            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex flex-col gap-3">
+              <div className="relative w-full lg:max-w-md shrink-0">
                 <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -517,7 +530,15 @@ export default function AdminAmbassadorsPage() {
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto justify-end">
+              <div className="flex flex-wrap items-center gap-2.5 w-full justify-start pt-2 border-t border-gray-100">
+                <StateCityFilter
+                  stateValue={stateFilter}
+                  cityValue={cityFilter}
+                  onStateChange={(v) => { setStateFilter(v); setPage(1); }}
+                  onCityChange={(v) => { setCityFilter(v); setPage(1); }}
+                  extraStates={ambassadors.map(a => a.addressDetails?.state).filter(Boolean)}
+                  extraCities={ambassadors.map(a => ({ state: a.addressDetails?.state, city: a.addressDetails?.city })).filter(x => x.city)}
+                />
                 {/* Status Filter Chips */}
                 <div className="flex gap-1 bg-gray-100 p-1 rounded-xl">
                   {['', 'pending', 'approved', 'rejected'].map((st) => (
@@ -534,6 +555,17 @@ export default function AdminAmbassadorsPage() {
                     </button>
                   ))}
                 </div>
+
+                {/* Active / Deactivated Filter */}
+                <select
+                  value={ambActiveFilter}
+                  onChange={(e) => setAmbActiveFilter(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-700 outline-none"
+                >
+                  <option value="all">All Activity</option>
+                  <option value="active">Active Only</option>
+                  <option value="inactive">Deactivated / Blocked</option>
+                </select>
 
                 {/* Limit Selector */}
                 <div className="flex items-center gap-1.5 text-xs text-gray-500 bg-gray-50 px-2.5 py-1.5 rounded-xl border border-gray-200">
@@ -593,7 +625,11 @@ export default function AdminAmbassadorsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {ambassadors.map((a, idx) => {
+                      {ambassadors.filter((a) => {
+                        if (ambActiveFilter === 'active') return a.isActive !== false;
+                        if (ambActiveFilter === 'inactive') return a.isActive === false;
+                        return true;
+                      }).map((a, idx) => {
                         const serialNum = (page - 1) * limit + idx + 1;
                         const appStatus = a.applicationStatus || a.status || 'pending';
                         
@@ -816,29 +852,59 @@ export default function AdminAmbassadorsPage() {
         )}
 
         {/* TAB 2: PAYOUTS LIST */}
-        {activeTab === 'payouts' && (
+        {activeTab === 'payouts' && (() => {
+          const filteredPayouts = payouts.filter((p) => {
+            if (payoutSearch) {
+              const q = payoutSearch.toLowerCase();
+              const hay = `${p.payoutNumber || ''} ${p.ambassador?.name || ''} ${p.profile?.personalInfo?.fullName || ''} ${p.profile?.ambassadorId || ''} ${p.transactionReference || ''}`.toLowerCase();
+              if (!hay.includes(q)) return false;
+            }
+            return matchesDateRange(p.createdAt, payoutStartDate, payoutEndDate);
+          });
+          return (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex gap-2">
-              {['', 'pending', 'completed', 'rejected'].map((st) => (
-                <button
-                  key={st}
-                  onClick={() => setPayoutStatusFilter(st)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold capitalize ${
-                    payoutStatusFilter === st
-                      ? 'bg-primary-600 text-white shadow-sm'
-                      : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'
-                  }`}
-                >
-                  {st === '' ? 'All Payouts' : st}
-                </button>
-              ))}
+            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={payoutSearch}
+                    onChange={(e) => setPayoutSearch(e.target.value)}
+                    placeholder="Search payout #, ambassador, ID, ref..."
+                    className="pl-8 pr-3 py-1.5 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white outline-none w-56"
+                  />
+                </div>
+                {['', 'pending', 'completed', 'rejected'].map((st) => (
+                  <button
+                    key={st}
+                    onClick={() => setPayoutStatusFilter(st)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize ${
+                      payoutStatusFilter === st
+                        ? 'bg-primary-600 text-white shadow-sm'
+                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                    }`}
+                  >
+                    {st === '' ? 'All Payouts' : st}
+                  </button>
+                ))}
+                <input type="date" value={payoutStartDate} onChange={(e) => setPayoutStartDate(e.target.value)} className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white" />
+                <span className="text-xs text-gray-400">to</span>
+                <input type="date" value={payoutEndDate} onChange={(e) => setPayoutEndDate(e.target.value)} className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white" />
+                {(payoutSearch || payoutStatusFilter || payoutStartDate || payoutEndDate) && (
+                  <button
+                    onClick={() => { setPayoutSearch(''); setPayoutStatusFilter(''); setPayoutStartDate(''); setPayoutEndDate(''); }}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-600"
+                  >
+                    Reset
+                  </button>
+                )}
               </div>
               <button
                 onClick={() => downloadCsv(
                   'ambassador-payouts',
                   ['Sr. No.', 'Payout #', 'Ambassador', 'Amount', 'Method', 'Status', 'Requested Date'],
-                  payouts.map((p, i) => [
+                  filteredPayouts.map((p, i) => [
                     i + 1,
                     p.payoutNumber || p._id.slice(-6).toUpperCase(),
                     p.ambassador?.name || p.profile?.personalInfo?.fullName || p.userId?.name || '',
@@ -859,7 +925,7 @@ export default function AdminAmbassadorsPage() {
                 <div className="w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
                 <p className="text-xs text-gray-500">Loading Payout Requests...</p>
               </div>
-            ) : payouts.length === 0 ? (
+            ) : filteredPayouts.length === 0 ? (
               <div className="bg-white p-12 text-center rounded-2xl border border-gray-100">
                 <IndianRupee className="w-12 h-12 text-gray-300 mx-auto mb-2" />
                 <p className="text-sm font-bold text-gray-700">No Payout Requests</p>
@@ -880,7 +946,7 @@ export default function AdminAmbassadorsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {payouts.map((p, idx) => (
+                    {filteredPayouts.map((p, idx) => (
                       <tr key={p._id} className="hover:bg-gray-50/60">
                         <td className="p-4 font-bold text-gray-500">{idx + 1}</td>
                         <td className="p-4 font-mono font-bold text-gray-800">{p.payoutNumber || p._id.slice(-6).toUpperCase()}</td>
@@ -938,24 +1004,36 @@ export default function AdminAmbassadorsPage() {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* TAB 3: AMBASSADOR VENUE BOOKINGS */}
-        {activeTab === 'bookings' && (
+        {activeTab === 'bookings' && (() => {
+          const bookingCities = Array.from(new Set(ambBookings.map(b => b.venue?.location?.city).filter(Boolean))).sort();
+          const filteredAmbBookings = ambBookings.filter((b) => {
+            if (bookingCityFilter !== 'all' && (b.venue?.location?.city || '').toLowerCase() !== bookingCityFilter.toLowerCase()) return false;
+            if (bookingSearch) {
+              const q = bookingSearch.toLowerCase();
+              const hay = `${b.bookingNumber || ''} ${b.venue?.businessName || ''} ${b.venue?.location?.city || ''} ${b.venue?.ambassador?.name || ''} ${b.customer?.name || ''} ${b.customer?.phone || ''}`.toLowerCase();
+              if (!hay.includes(q)) return false;
+            }
+            return matchesDateRange(b.bookingDate || b.createdAt, bookingStartDate, bookingEndDate);
+          });
+          return (
           <div className="space-y-4">
             
             {/* Top Metrics Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
               <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
                 <p className="text-xs text-gray-500 font-semibold">Total Ambassador Bookings</p>
-                <p className="text-2xl font-black text-gray-900 mt-1">{ambBookings.length}</p>
+                <p className="text-2xl font-black text-gray-900 mt-1">{filteredAmbBookings.length}</p>
                 <p className="text-[11px] text-gray-400 mt-1">Bookings on ambassador listings</p>
               </div>
 
               <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
                 <p className="text-xs text-gray-500 font-semibold">Total Paid Volume</p>
                 <p className="text-2xl font-black text-gray-900 mt-1">
-                  ₹{ambBookings
+                  ₹{filteredAmbBookings
                     .filter(b => b.paymentStatus === 'paid')
                     .reduce((sum, b) => sum + (b.amount || b.totalAmount || 0), 0)
                     .toLocaleString('en-IN')}
@@ -966,7 +1044,7 @@ export default function AdminAmbassadorsPage() {
               <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
                 <p className="text-xs text-gray-500 font-semibold">Platform Commission</p>
                 <p className="text-2xl font-black text-primary-600 mt-1">
-                  ₹{ambBookings
+                  ₹{filteredAmbBookings
                     .filter(b => b.paymentStatus === 'paid')
                     .reduce((sum, b) => sum + (b.commissionAmount || Math.round((b.amount || 0) * 0.15)), 0)
                     .toLocaleString('en-IN')}
@@ -977,7 +1055,7 @@ export default function AdminAmbassadorsPage() {
               <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
                 <p className="text-xs text-gray-500 font-semibold">Ambassador 25% Share</p>
                 <p className="text-2xl font-black text-purple-600 mt-1">
-                  ₹{ambBookings
+                  ₹{filteredAmbBookings
                     .filter(b => b.paymentStatus === 'paid')
                     .reduce((sum, b) => sum + Math.round((b.commissionAmount || ((b.amount || 0) * 0.15)) * 0.25), 0)
                     .toLocaleString('en-IN')}
@@ -987,9 +1065,28 @@ export default function AdminAmbassadorsPage() {
             </div>
 
             {/* Filter & Refresh */}
-            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex justify-between items-center">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-gray-600">Status:</span>
+            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex flex-wrap justify-between items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={bookingSearch}
+                    onChange={(e) => setBookingSearch(e.target.value)}
+                    placeholder="Search booking #, venue, ambassador, customer..."
+                    className="pl-8 pr-3 py-1.5 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white outline-none w-56"
+                  />
+                </div>
+                {bookingCities.length > 0 && (
+                  <select
+                    value={bookingCityFilter}
+                    onChange={(e) => setBookingCityFilter(e.target.value)}
+                    className="px-2.5 py-1.5 border border-gray-200 rounded-xl text-xs font-semibold bg-white"
+                  >
+                    <option value="all">All Cities</option>
+                    {bookingCities.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                )}
                 {['all', 'confirmed', 'completed', 'pending', 'cancelled'].map((st) => (
                   <button
                     key={st}
@@ -1003,6 +1100,17 @@ export default function AdminAmbassadorsPage() {
                     {st}
                   </button>
                 ))}
+                <input type="date" value={bookingStartDate} onChange={(e) => setBookingStartDate(e.target.value)} className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white" />
+                <span className="text-xs text-gray-400">to</span>
+                <input type="date" value={bookingEndDate} onChange={(e) => setBookingEndDate(e.target.value)} className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white" />
+                {(bookingSearch || bookingCityFilter !== 'all' || bookingStatusFilter !== 'all' || bookingStartDate || bookingEndDate) && (
+                  <button
+                    onClick={() => { setBookingSearch(''); setBookingCityFilter('all'); setBookingStatusFilter('all'); setBookingStartDate(''); setBookingEndDate(''); }}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-600"
+                  >
+                    Reset
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -1010,7 +1118,7 @@ export default function AdminAmbassadorsPage() {
                 onClick={() => downloadCsv(
                   'admin-ambassador-bookings',
                   ['Sr. No.', 'Booking #', 'Venue', 'City', 'Ambassador', 'Customer', 'Booking Date', 'Amount', 'Status', 'Payment'],
-                  ambBookings.map((b, i) => [
+                  filteredAmbBookings.map((b, i) => [
                     i + 1,
                     b.bookingNumber || b._id,
                     b.venue?.businessName || '',
@@ -1043,7 +1151,7 @@ export default function AdminAmbassadorsPage() {
                 <div className="w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
                 <p className="text-xs text-gray-500 font-semibold">Loading Ambassador Bookings...</p>
               </div>
-            ) : ambBookings.length === 0 ? (
+            ) : filteredAmbBookings.length === 0 ? (
               <div className="py-16 text-center bg-white rounded-2xl border border-gray-100">
                 <Calendar className="w-12 h-12 text-gray-300 mx-auto mb-3" />
                 <p className="text-sm font-bold text-gray-700">No Ambassador bookings found</p>
@@ -1067,7 +1175,7 @@ export default function AdminAmbassadorsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {ambBookings.map((b, idx) => {
+                    {filteredAmbBookings.map((b, idx) => {
                       const grandTotal = b.amount || b.totalAmount || 0;
                       const profitShare = Math.round((b.commissionAmount || (grandTotal * 0.15)) * 0.25);
                       return (
@@ -1125,7 +1233,8 @@ export default function AdminAmbassadorsPage() {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* REVIEW APPLICATION MODAL */}
         {selectedAmbassador && (

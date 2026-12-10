@@ -112,6 +112,16 @@ const bookingSchema = new mongoose.Schema({
     daysCount: Number,
     pricingModel: String,
     perPaxPackage: String,
+    selectedSpace: {
+      spaceId: String,
+      name: String,
+      description: String,
+      capacity: String,
+      photo: String,
+      hourlyRate: Number,
+      halfDayRate: Number,
+      fullDayRate: Number
+    },
     guestCount: Number,
     parkingCharges: Number,
     // Venue GST
@@ -135,6 +145,18 @@ const bookingSchema = new mongoose.Schema({
     platformFeeSGSTRate: Number,
     platformFeeGST: Number,   // platformFeeCGST + platformFeeSGST
     platformFeeTotal: Number, // platformFee + platformFeeGST
+    // Venue Owner Platform Fee Deduction (deducted from owner payout/wallet)
+    ownerPlatformFee: Number,
+    ownerPlatformFeeSource: String,
+    ownerPlatformFeeSlab: String,
+    ownerPlatformFeeType: { type: String, enum: ['fixed', 'percentage'] },
+    ownerPlatformFeeValue: Number,
+    ownerPlatformFeeCGST: Number,
+    ownerPlatformFeeCGSTRate: Number,
+    ownerPlatformFeeSGST: Number,
+    ownerPlatformFeeSGSTRate: Number,
+    ownerPlatformFeeGST: Number,
+    ownerPlatformFeeTotal: Number,
     // Discount & Total
     discount: Number,
     discountAppliesTo: String,
@@ -236,6 +258,10 @@ const bookingSchema = new mongoose.Schema({
     type: String,
     enum: ['auto', 'manual'],
     default: 'manual'
+  },
+  reminder24hSent: {
+    type: Boolean,
+    default: false
   },
   // Auto-cancel deadline: set at booking creation based on venue's confirmationHours
   confirmationDeadline: {
@@ -376,8 +402,8 @@ bookingSchema.index({ paymentStatus: 1, createdAt: -1 }, { name: 'idx_bookings_p
 // Helper method to generate invoice numbers
 bookingSchema.methods.generateInvoiceNumbers = function() {
   const bookingId = this.bookingNumber || this._id.toString().slice(-8).toUpperCase();
-  this.venueInvoice.invoiceNumber = `VEN-${bookingId}`;
-  this.platformInvoice.invoiceNumber = `PLT-${bookingId}`;
+  this.venueInvoice.invoiceNumber = `VEN-INV-${bookingId}`;
+  this.platformInvoice.invoiceNumber = `PLT-INV-${bookingId}`;
 };
 
 // Helper method to calculate GST invoices
@@ -391,7 +417,7 @@ bookingSchema.methods.calculateGSTInvoices = function(gstSettings) {
   
   // Venue Invoice Calculation
   this.venueInvoice = {
-    invoiceNumber: this.venueInvoice?.invoiceNumber || `VEN-${this.bookingNumber}`,
+    invoiceNumber: this.venueInvoice?.invoiceNumber || `VEN-INV-${this.bookingNumber}`,
     amount: baseAmount,
     cgstRate: venueCGST,
     cgst: (baseAmount * venueCGST) / 100,
@@ -404,7 +430,7 @@ bookingSchema.methods.calculateGSTInvoices = function(gstSettings) {
   // Platform Invoice Calculation
   const platformFee = feeType === 'fixed' ? feeValue : (baseAmount * feeValue) / 100;
   this.platformInvoice = {
-    invoiceNumber: this.platformInvoice?.invoiceNumber || `PLT-${this.bookingNumber}`,
+    invoiceNumber: this.platformInvoice?.invoiceNumber || `PLT-INV-${this.bookingNumber}`,
     platformFeeRate: feeValue,
     platformFee: platformFee,
     cgstRate: gstSettings.platformCGST,

@@ -129,12 +129,19 @@ export default function InvoiceDownload({ booking, userRole = 'customer' }) {
 
       // ── invoice type + meta (right side) ─────────────────────────────────
       const accentColor = type === 'venue' ? [245, 158, 11] : [14, 165, 233];
+      const rawVenueInv = booking?.venueInvoice?.invoiceNumber;
+      const venueInvNo = rawVenueInv
+        ? (/^VEN-(?!INV-)/i.test(rawVenueInv) ? rawVenueInv.replace(/^VEN-/i, 'VEN-INV-') : rawVenueInv)
+        : `VEN-INV-${bookingRef}`;
+      const pltInvNo = booking?.platformInvoice?.invoiceNumber || `PLT-INV-${bookingRef}`;
+      const displayInvNo = type === 'venue' ? venueInvNo : pltInvNo;
+
       setFont('bold', 15, accentColor);
       right(type === 'venue' ? 'VENUE INVOICE' : 'PLATFORM INVOICE', W - M, y + 5);
 
       setFont('normal', 8, [107, 114, 128]);
-      right('Invoice No: ' + bookingRef, W - M, y + 10);
-      right('Date: ' + fmtD(booking?.createdAt), W - M, y + 14);
+      right('Invoice No: ' + displayInvNo, W - M, y + 10);
+      right('Booking ID: ' + bookingRef + '  |  Date: ' + fmtD(booking?.createdAt), W - M, y + 14);
 
       // PAID badge
       const status = (booking?.paymentStatus || 'pending').toUpperCase();
@@ -167,7 +174,8 @@ export default function InvoiceDownload({ booking, userRole = 'customer' }) {
 
         // Calculate dynamic card height based on fields
         const billedRows = 3 + (eventType ? 1 : 0) + (guests ? 1 : 0) + (custGST ? 1 : 0) + (custCompany ? 1 : 0);
-        const supplierRows = 6;
+        const selectedSpace = pb.selectedSpace || booking?.selectedSpace || null;
+        const supplierRows = 6 + (selectedSpace?.name ? 1 : 0);
         const cardH = 10 + Math.max(billedRows, supplierRows) * 4.5 + 2;
 
         // Left card
@@ -210,6 +218,10 @@ export default function InvoiceDownload({ booking, userRole = 'customer' }) {
           setFont('bold',   7.5, [17, 24, 39]);    doc.text(String(val || ''), rx + 22, yy);
         };
         rkvLine('Venue',        venueName,                    ry); ry += 4.5;
+        if (selectedSpace?.name) {
+          rkvLine('Area', selectedSpace.name + (selectedSpace.capacity ? ' (' + selectedSpace.capacity + ')' : ''), ry);
+          ry += 4.5;
+        }
         rkvLine('Address',      location,                     ry); ry += 4.5;
         rkvLine('GSTIN',        gstin,                        ry); ry += 4.5;
         rkvLine('HSN Code',     venueHSN,                     ry); ry += 4.5;
@@ -233,7 +245,7 @@ export default function InvoiceDownload({ booking, userRole = 'customer' }) {
         const rowBg = [249, 250, 251];
         rect(M, y, CW, 10, [255,255,255], [243,244,246]);
         setFont('bold',   8.5, [17, 24, 39]);
-        doc.text('Venue Rental - ' + (booking?.venue?.businessName || ''), colX[0] + 2, y + 4);
+        doc.text('Venue Rental - ' + (booking?.venue?.businessName || '') + (selectedSpace?.name ? ' [' + selectedSpace.name + ']' : ''), colX[0] + 2, y + 4);
         setFont('normal', 7,   [107, 114, 128]);
         doc.text(fmtD(booking?.bookingDate) + '  |  ' + (booking?.startTime || '') + ' - ' + (booking?.endTime || ''), colX[0] + 2, y + 8);
         setFont('normal', 8.5, [17, 24, 39]);
@@ -281,17 +293,28 @@ export default function InvoiceDownload({ booking, userRole = 'customer' }) {
         y += 4;
 
         // ── totals box ───────────────────────────────────────────────────────
+        const isTaxIncluded = Boolean(pb.isTaxIncluded || pb.taxType === 'GST Included');
+        const isTaxNotApplicable = Boolean(pb.isTaxNotApplicable || pb.taxType === 'GST Not Applicable');
+        const vTotalRate = Number(pb.gstRate ?? (vCGSTRate + vSGSTRate)) || 0;
+        const taxableValue = isTaxIncluded && hasVenueGST && !isTaxNotApplicable
+          ? (pb.netSubtotal ?? (vTotalRate > 0 ? Math.round((subtotal / (1 + vTotalRate / 100)) * 100) / 100 : subtotal))
+          : subtotal;
+        const showVenueGST = hasVenueGST && !isTaxNotApplicable && (vCGST > 0 || vSGST > 0);
+        const gstSuffix = isTaxIncluded ? ' (Incl.)' : '';
         const totLines = [
-          ['Taxable Value (Subtotal)', fmtAmt(subtotal), null],
-          ...(hasVenueGST && (vCGST > 0 || vSGST > 0) ? [
-            ['CGST @ ' + vCGSTRate + '%', fmtAmt(vCGST), null],
-            ] : [
+          [isTaxIncluded && showVenueGST ? 'Taxable Value (Excl. GST)' : 'Taxable Value (Subtotal)', fmtAmt(taxableValue), null],
+          ...(showVenueGST ? [
+            ['CGST @ ' + vCGSTRate + '%' + gstSuffix, fmtAmt(vCGST), null],
+            ['SGST @ ' + vSGSTRate + '%' + gstSuffix, fmtAmt(vSGST), null],
+          ] : [
             ['GST (Unregistered / 0%)', 'Rs.0.00', null]
           ]),
-          ['SGST @ ' + vSGSTRate + '%', fmtAmt(vSGST), null],
         ];
         if (discount > 0) totLines.push(['Coupon Discount' + (pb.couponCode ? ' (' + pb.couponCode + ')' : ''), '- ' + fmtAmt(discount), [22, 163, 74]]);
-        const invoiceTotal = Math.max(0, subtotal + (hasVenueGST ? (vCGST + vSGST) : 0) - discount);
+        const venueGross = pb.venuePayable != null
+          ? Number(pb.venuePayable)
+          : (isTaxIncluded || !showVenueGST ? subtotal : subtotal + vCGST + vSGST);
+        const invoiceTotal = Math.max(0, venueGross - discount);
         const totH = totLines.length * 6 + 10;
         rect(M, y, CW, totH, [255, 251, 235], [253, 230, 138]);
 
