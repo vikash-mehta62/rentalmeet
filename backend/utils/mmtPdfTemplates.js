@@ -144,6 +144,8 @@ const BASE_CSS = `
   .sig-wrap { display: flex; align-items: flex-end; gap: 14px; text-align: center; }
   .sig-box { text-align: center; }
   .sig-label { border-top: 1px solid #94a3b8; padding-top: 3px; font-size: 9.5px; font-weight: 700; color: #334155; min-width: 125px; }
+  .venue-strip { display: flex; gap: 14px; align-items: center; margin-bottom: 10px; }
+  .venue-thumb { width: 118px; height: 70px; border-radius: 4px; object-fit: cover; border: 1px solid #cbd5e1; flex-shrink: 0; }
   .a5 { background: #ffffff; width: 540px; margin: 20px auto; padding: 30px 34px; border-radius: 8px; border: 2px solid #f59e0b; outline: 1px solid #fde68a; outline-offset: -8px; }
 `;
 
@@ -187,6 +189,18 @@ async function generateMmtBookingInvoicePdf(booking = {}) {
   const logo = await getLogoDataUrl();
   const pb = booking.priceBreakdown || {};
   const isPaid = booking.paymentStatus === 'paid';
+  const venuePhotoUrl = booking.venue?.images?.[0]?.url || booking.venue?.images?.[0] || '';
+  const venuePhoto = venuePhotoUrl ? await toBase64(venuePhotoUrl) : '';
+  const baseRent = Number(pb.basePrice ?? pb.baseAmount ?? booking.baseAmount ?? booking.totalAmount ?? 0);
+  const amenitiesCost = Number(pb.amenitiesTotal ?? pb.amenitiesCost ?? 0);
+  const cateringCost = Number(pb.cateringTotal ?? pb.cateringCost ?? 0);
+  const discount = Number(pb.discount ?? pb.couponDiscount ?? booking.discountAmount ?? 0);
+  const gross = baseRent + amenitiesCost + cateringCost;
+  const taxable = Math.max(0, gross - discount);
+  const cgst = Number(pb.venueCGST ?? ((pb.gst || 0) / 2));
+  const sgst = Number(pb.venueSGST ?? ((pb.gst || 0) / 2));
+  const total = Number(booking.totalAmount ?? booking.amount ?? (taxable + cgst + sgst));
+
   const html = wrapPage(`
     <div>
       ${topHeader(logo, 'Yuwaka EduTech Pvt. Ltd. • Booking Tax Invoice', 'TAX INVOICE', booking.bookingNumber || booking._id, `Issued: ${fmtDateIST(booking.createdAt || new Date())}`)}
@@ -194,46 +208,67 @@ async function generateMmtBookingInvoicePdf(booking = {}) {
         <div><strong>Booking Status:</strong> ${esc(String(booking.status || 'confirmed').toUpperCase())}</div>
         <span class="badge ${isPaid ? 'badge-green' : 'badge-amber'}">${esc(String(booking.paymentStatus || 'pending').toUpperCase())}</span>
       </div>
-      <div class="sec-title">Customer &amp; Venue Information</div>
+      <div class="sec-title">Venue &amp; Itinerary Details</div>
+      <div class="info-card">
+        <div class="venue-strip">
+          ${venuePhoto ? `<img src="${venuePhoto}" alt="Venue" class="venue-thumb" />` : ''}
+          <div>
+            <div class="val-lg">${esc(booking.venue?.businessName || 'Venue')}</div>
+            <div style="font-size:11px;color:#475569;">${esc(booking.venue?.location?.address || booking.venue?.location?.city || 'India')}</div>
+            <div style="font-size:11px;color:#334155;margin-top:3px;"><strong>City:</strong> ${esc(booking.venue?.location?.city || 'N/A')} &bull; <strong>Parking:</strong> ${esc(booking.venue?.location?.parkingDetails?.carsCapacity || 0)} Cars</div>
+          </div>
+        </div>
+        <div class="itinerary-bar">
+          <div class="itin-cell"><div class="itin-k">Check-In Date</div><div class="itin-v">${esc(fmtDateIST(booking.bookingDate))}</div></div>
+          <div class="itin-cell"><div class="itin-k">Booked Slot</div><div class="itin-v">${esc(booking.startTime || '09:00')} - ${esc(booking.endTime || '18:00')}</div></div>
+          <div class="itin-cell"><div class="itin-k">Occasion &amp; Pax</div><div class="itin-v">${esc(booking.guestCount || booking.guests || 0)} Guests</div></div>
+          <div class="itin-cell"><div class="itin-k">Tax / SAC Code</div><div class="itin-v">SAC: 997212</div><div class="itin-s">GST ${esc(pb.gstRate || 18)}%</div></div>
+        </div>
+      </div>
+      <div class="sec-title">Billed To &amp; Supplier Details</div>
       <div class="grid-2">
         <div class="info-card">
-          <div class="label">Billed To (Customer)</div>
-          <div class="val-lg">${esc(booking.customerDetails?.name || booking.customer?.name || 'Guest')}</div>
+          <div class="label">Customer / Guest Details</div>
           <div class="kv-list">
+            <div class="kv-row"><span>Guest Name</span><span>${esc(booking.customerDetails?.name || booking.customer?.name || 'Guest')}</span></div>
             <div class="kv-row"><span>Phone</span><span>${esc(booking.customerDetails?.phone || booking.customer?.phone || 'N/A')}</span></div>
             <div class="kv-row"><span>Email</span><span>${esc(booking.customerDetails?.email || booking.customer?.email || 'N/A')}</span></div>
           </div>
         </div>
         <div class="info-card">
-          <div class="label">Venue Details</div>
-          <div class="val-lg">${esc(booking.venue?.businessName || 'Venue')}</div>
+          <div class="label">Supplier (Venue Partner)</div>
           <div class="kv-list">
-            <div class="kv-row"><span>City</span><span>${esc(booking.venue?.location?.city || 'India')}</span></div>
-            <div class="kv-row"><span>Guests</span><span>${esc(booking.guestCount || booking.guests || 0)} Pax</span></div>
+            <div class="kv-row"><span>Partner Name</span><span>${esc(booking.venue?.businessName || 'Venue Partner')}</span></div>
+            <div class="kv-row"><span>City / State</span><span>${esc(booking.venue?.location?.city || '')}, ${esc(booking.venue?.location?.state || 'India')}</span></div>
+            <div class="kv-row"><span>Payment Ref</span><span>${esc(booking.razorpayPaymentId || booking.paymentId || 'Online')}</span></div>
           </div>
         </div>
       </div>
-      <div class="itinerary-bar">
-        <div class="itin-cell"><div class="itin-k">Event Date</div><div class="itin-v">${esc(fmtDateIST(booking.bookingDate))}</div></div>
-        <div class="itin-cell"><div class="itin-k">Time Slot</div><div class="itin-v">${esc(booking.startTime || '09:00')} - ${esc(booking.endTime || '18:00')}</div></div>
-        <div class="itin-cell"><div class="itin-k">Payment ID</div><div class="itin-v">${esc(booking.razorpayPaymentId || booking.paymentId || 'Online')}</div></div>
-        <div class="itin-cell"><div class="itin-k">Total Paid</div><div class="itin-v">${esc(fmtCurrency(booking.totalAmount || booking.amount || 0))}</div></div>
-      </div>
-      <div class="sec-title">Fare &amp; Tax Breakdown</div>
+      <div class="sec-title">Fare &amp; Tax Breakup</div>
       <table class="mmt-table">
-        <thead><tr><th>Description</th><th class="r">Amount</th></tr></thead>
+        <thead><tr><th>Description</th><th>Qty / Type</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead>
         <tbody>
-          <tr><td>Base Venue Rental</td><td class="r">${esc(fmtCurrency(pb.basePrice ?? pb.baseAmount ?? booking.baseAmount ?? booking.totalAmount))}</td></tr>
-          <tr><td>Amenities &amp; Catering</td><td class="r">${esc(fmtCurrency((pb.amenitiesTotal || pb.amenitiesCost || 0) + (pb.cateringTotal || pb.cateringCost || 0)))}</td></tr>
-          <tr><td>Coupon / Discount</td><td class="r">- ${esc(fmtCurrency(pb.discount || pb.couponDiscount || booking.discountAmount || 0))}</td></tr>
-          <tr><td>Platform Fee</td><td class="r">${esc(fmtCurrency(pb.platformFeeTotal ?? pb.platformFee ?? booking.platformFee ?? 0))}</td></tr>
-          <tr><td>GST / Taxes</td><td class="r">${esc(fmtCurrency(pb.gst ?? ((pb.venueCGST || 0) + (pb.venueSGST || 0)) ?? pb.gstAmount ?? pb.totalTax ?? booking.gstAmount ?? 0))}</td></tr>
+          <tr><td><strong>Venue Space Rental</strong><div class="muted">${esc(fmtDateIST(booking.bookingDate))} &bull; ${esc(booking.startTime || '')} - ${esc(booking.endTime || '')}</div></td><td>Booked Slot</td><td class="r">${esc(fmtCurrency(baseRent))}</td><td class="r"><strong>${esc(fmtCurrency(baseRent))}</strong></td></tr>
+          ${amenitiesCost > 0 ? `<tr><td><strong>Selected Amenities</strong></td><td>Included/Paid</td><td class="r">${esc(fmtCurrency(amenitiesCost))}</td><td class="r"><strong>${esc(fmtCurrency(amenitiesCost))}</strong></td></tr>` : ''}
+          ${cateringCost > 0 ? `<tr><td><strong>Catering Package</strong></td><td>${esc(booking.guestCount || 0)} Pax</td><td class="r">${esc(fmtCurrency(cateringCost))}</td><td class="r"><strong>${esc(fmtCurrency(cateringCost))}</strong></td></tr>` : ''}
         </tbody>
       </table>
       <div class="fare-wrap">
         <div class="fare-box">
-          <div class="fare-total"><span>Grand Total</span><span>${esc(fmtCurrency(booking.totalAmount || booking.amount || 0))}</span></div>
+          <div class="fare-row"><span>Gross Subtotal</span><span>${esc(fmtCurrency(gross))}</span></div>
+          ${discount > 0 ? `<div class="fare-row"><span>Coupon Discount</span><span style="color:#15803d;">- ${esc(fmtCurrency(discount))}</span></div>` : ''}
+          <div class="fare-row"><span>Taxable Amount</span><span>${esc(fmtCurrency(taxable))}</span></div>
+          <div class="fare-row"><span>CGST</span><span>${esc(fmtCurrency(cgst))}</span></div>
+          <div class="fare-row"><span>SGST</span><span>${esc(fmtCurrency(sgst))}</span></div>
+          <div class="fare-total"><span>Total Venue Invoice</span><span style="color:#b45309;">${esc(fmtCurrency(total))}</span></div>
         </div>
+      </div>
+      <div class="notes-box">
+        <strong>Important Booking Guidelines</strong>
+        <ul>
+          <li>Carry this confirmation voucher along with a valid government photo ID during venue check-in.</li>
+          <li>RentalMeet Platform Convenience Fee is billed separately where applicable.</li>
+        </ul>
       </div>
     </div>
     ${footerBlock(isPaid ? 'PAID' : 'DUE')}
