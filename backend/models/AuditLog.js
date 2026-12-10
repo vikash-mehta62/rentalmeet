@@ -77,6 +77,12 @@ const auditLogSchema = new mongoose.Schema({
   userAgent: {
     type: String
   },
+  clientPlatform: {
+    type: String,
+    enum: ['web', 'mobile_app', 'api', 'system'],
+    default: 'web',
+    index: true
+  },
   requestPath: {
     type: String
   },

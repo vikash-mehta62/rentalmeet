@@ -363,12 +363,21 @@ export default function AuditLogsPage() {
                         </div>
                       </td>
 
-                      {/* IP Address */}
+                      {/* IP Address & Source */}
                       <td className="px-4 py-3.5 whitespace-nowrap text-xs font-mono text-gray-600">
                         <div className="flex items-center gap-1">
                           <Globe className="w-3.5 h-3.5 text-gray-400" />
                           {log.ipAddress || 'unknown'}
                         </div>
+                        <span className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-bold uppercase ${
+                          log.clientPlatform === 'mobile_app'
+                            ? 'bg-purple-100 text-purple-800'
+                            : log.clientPlatform === 'system'
+                            ? 'bg-gray-100 text-gray-700'
+                            : 'bg-sky-100 text-sky-800'
+                        }`}>
+                          {log.clientPlatform === 'mobile_app' ? 'Mobile App' : (log.clientPlatform || 'web')}
+                        </span>
                       </td>
 
                       {/* Status */}

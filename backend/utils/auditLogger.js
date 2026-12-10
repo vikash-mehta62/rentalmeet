@@ -19,6 +19,31 @@ const extractUserAgent = (req) => {
   return req.headers['user-agent'] || 'unknown';
 };
 
+const detectClientPlatform = (req, isSystem = false) => {
+  if (isSystem && !req) return 'system';
+  if (!req || !req.headers) return isSystem ? 'system' : 'api';
+  const explicit = String(
+    req.headers['x-client-platform'] ||
+    req.headers['x-app-platform'] ||
+    req.headers['x-platform'] ||
+    ''
+  ).trim().toLowerCase();
+  if (['mobile', 'mobile_app', 'app', 'android', 'ios', 'flutter', 'react-native'].includes(explicit)) {
+    return 'mobile_app';
+  }
+  if (['web', 'browser', 'nextjs'].includes(explicit)) {
+    return 'web';
+  }
+  const ua = String(req.headers['user-agent'] || '');
+  if (/rentalmeetapp|okhttp|dart\/|flutter|expo|cfnetwork|reactnative|dalvik|capacitor|cordova/i.test(ua)) {
+    return 'mobile_app';
+  }
+  if (/mozilla\/|chrome\/|safari\/|firefox\/|edg\//i.test(ua)) {
+    return 'web';
+  }
+  return isSystem ? 'system' : 'api';
+};
+
 /**
  * Universal safe audit logger
  * Ensures zero failures to main business logic if logging has an issue.
@@ -31,6 +56,7 @@ const logAudit = async (reqOrContext, logData = {}) => {
     const user = logData.performedBy || req?.user || directContext.user || null;
     const ipAddress = logData.ipAddress || extractClientIp(req) || directContext.ipAddress || 'unknown';
     const userAgent = logData.userAgent || extractUserAgent(req) || directContext.userAgent || 'unknown';
+    const clientPlatform = logData.clientPlatform || directContext.clientPlatform || detectClientPlatform(req, Boolean(logData.isSystem));
     const requestPath = logData.requestPath || req?.originalUrl || req?.url || directContext.requestPath || '';
     const requestMethod = logData.requestMethod || req?.method || directContext.requestMethod || '';
 
@@ -80,12 +106,13 @@ const logAudit = async (reqOrContext, logData = {}) => {
       errorMessage: logData.errorMessage,
       ipAddress,
       userAgent,
+      clientPlatform,
       requestPath,
       requestMethod
     });
 
     await auditEntry.save();
-    console.log(`[AUDIT_LOG] [${auditEntry.category}] ${auditEntry.action} (${auditEntry.status}) by ${performedBy.name} [IP: ${ipAddress}]`);
+    console.log(`[AUDIT_LOG] [${auditEntry.category}] ${auditEntry.action} (${auditEntry.status}) by ${performedBy.name} [${clientPlatform} | IP: ${ipAddress}]`);
     return auditEntry;
   } catch (error) {
     // Non-blocking catch to ensure business logic never fails due to logging
@@ -155,5 +182,6 @@ module.exports = {
   logStatusChange,
   logSubmissionAttempt,
   extractClientIp,
-  extractUserAgent
+  extractUserAgent,
+  detectClientPlatform
 };
