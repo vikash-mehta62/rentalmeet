@@ -1,27 +1,29 @@
 const {
-  generateExactPartnerCertificatePdf,
-  generateExactSubscriptionInvoicePdf,
-  generateExactVenueDossierPdf
+  generateExactPartnerCertificatePdf
 } = require('./exactJsPdfTemplates');
 const {
+  generateMmtVenueDossierPdf,
+  generateMmtSubscriptionInvoicePdf,
   generateMmtBookingInvoicePdf,
   generateMmtVenueQuotationPdf,
+  generateMmtServiceQuotationPdf,
   generateMmtInvitationPdf,
   generateMmtEnquiryPdf,
   generateMmtOfflineBookingPdf,
   generateMmtServiceBookingPdf,
-  generateMmtServiceQuotationPdf
+  generateMmtAmbassadorProfilePdf
 } = require('./mmtPdfTemplates');
 
 module.exports = {
-  generateVenueDossierPdf: generateExactVenueDossierPdf,
+  generateVenueDossierPdf: generateMmtVenueDossierPdf,
   generatePartnerCertificatePdf: generateExactPartnerCertificatePdf,
-  generateSubscriptionInvoicePdf: generateExactSubscriptionInvoicePdf,
+  generateSubscriptionInvoicePdf: generateMmtSubscriptionInvoicePdf,
   generateBookingInvoicePdf: generateMmtBookingInvoicePdf,
   generateVenueQuotationPdf: generateMmtVenueQuotationPdf,
   generateInvitationPdf: generateMmtInvitationPdf,
   generateEnquiryPdf: generateMmtEnquiryPdf,
   generateOfflineBookingPdf: generateMmtOfflineBookingPdf,
   generateServiceBookingPdf: generateMmtServiceBookingPdf,
-  generateServiceQuotationPdf: generateMmtServiceQuotationPdf
+  generateServiceQuotationPdf: generateMmtServiceQuotationPdf,
+  generateAmbassadorProfilePdf: generateMmtAmbassadorProfilePdf
 };

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import SettlementStatusCard from '@/components/booking/SettlementStatusCard';
 import ServiceInvoiceDownload from '@/components/service/ServiceInvoiceDownload';
+import { downloadBackendPdf } from '@/lib/backendPdf';
 
 const STATUS_STYLE = {
   enquiry:   { cls: 'bg-yellow-100 text-yellow-700', icon: Clock,        label: 'Enquiry' },
@@ -60,24 +61,11 @@ export default function ServiceBookingDetailModal({ booking: b, onClose, onStatu
   };
 
   const handleDownloadPDF = async () => {
-    try {
-      const { default: jsPDF } = await import('jspdf');
-      const { default: html2canvas } = await import('html2canvas');
-      const container = document.createElement('div');
-      container.style.cssText = 'position:fixed;left:-9999px;top:0;width:794px;background:#fff;z-index:-1;padding:32px';
-      container.innerHTML = printRef.current?.innerHTML || '';
-      document.body.appendChild(container);
-      await new Promise(r => setTimeout(r, 300));
-      const canvas = await html2canvas(container, { scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false, width: 794, windowWidth: 794 });
-      document.body.removeChild(container);
-      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-      const pdfW = pdf.internal.pageSize.getWidth();
-      const pdfH = (canvas.height * pdfW) / canvas.width;
-      const pageH = pdf.internal.pageSize.getHeight();
-      if (pdfH <= pageH) { pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, pdfW, pdfH); }
-      else { let y = 0; while (y < pdfH) { if (y > 0) pdf.addPage(); pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, -y, pdfW, pdfH); y += pageH; } }
-      pdf.save(`ServiceBooking-${bNum}.pdf`);
-    } catch { alert('PDF generation failed. Please try Print instead.'); }
+    if (!b?._id) return;
+    await downloadBackendPdf({
+      endpoint: `/service-booking/${b._id}`,
+      filename: `ServiceBooking-${bNum}.pdf`
+    });
   };
 
   return (

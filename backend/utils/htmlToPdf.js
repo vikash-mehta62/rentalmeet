@@ -26,7 +26,7 @@ async function getBrowser() {
 /**
  * Renders a complete HTML document string into an A4 PDF Buffer.
  */
-async function renderHtmlToPdfBuffer(html, { landscape = false, margin = { top: '10mm', right: '10mm', bottom: '10mm', left: '10mm' } } = {}) {
+async function renderHtmlToPdfBuffer(html, { landscape = false, margin = { top: '6mm', right: '8mm', bottom: '6mm', left: '8mm' } } = {}) {
   const browser = await getBrowser();
   const page = await browser.newPage();
   try {

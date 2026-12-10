@@ -2,8 +2,7 @@
 
 import { useRef, useState, useEffect } from 'react';
 import { Printer, Download, X, Mail, Phone, MapPin, Calendar, Users } from 'lucide-react';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
+import { downloadBackendPdf } from '@/lib/backendPdf';
 import { calculatePlatformFee, formatPlatformFeeLabel, getVenuePricingMeta, numberOr } from '@/lib/venuePricing';
 
 export default function QuotationView({ 
@@ -362,219 +361,45 @@ export default function QuotationView({
 
   const handleDownloadPDF = async () => {
     try {
-      const { default: jsPDF } = await import('jspdf');
-      const { default: html2canvas } = await import('html2canvas');
-
-      const logoUrl = `${window.location.origin}/logo.png`;
-      const toBase64 = (url) => new Promise((resolve) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          const c = document.createElement('canvas');
-          c.width = img.width; c.height = img.height;
-          c.getContext('2d').drawImage(img, 0, 0);
-          resolve(c.toDataURL('image/png'));
-        };
-        img.onerror = () => resolve(null);
-        img.src = url;
-      });
-
-      const logoB64 = await toBase64(logoUrl);
-      const sigVenueB64 = platformSettings?.gstInvoiceSignature ? await toBase64(platformSettings.gstInvoiceSignature) : null;
-      const sigPlatformB64 = platformSettings?.platformInvoiceSignature ? await toBase64(platformSettings.platformInvoiceSignature) : null;
-
-      const fmt = (n) => (n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
-
-      const amenRows = [];
-      const basic = (sa.basic || []).filter(a => a.type === 'Paid' && a.total > 0);
-      const bev = sa.beverages || [];
-      const food = sa.refreshmentFood || [];
-      const thalis = sa.lunchThalis || [];
-      const add = (sa.additional || []).filter(a => a.total > 0);
-      [...basic, ...bev, ...food, ...thalis, ...add].forEach(a => {
-        const name = a.name || a.thaliType || 'Item';
-        const q = a.quantity || 1;
-        const rate = a.rate || a.ratePerUnit || a.ratePerPlate || a.charges || 0;
-        const total = a.total || 0;
-        amenRows.push(`<tr><td style="padding-left:18px">${name}</td><td>${q}</td><td style="text-align:right">₹${fmt(rate)}</td><td style="text-align:right">₹${fmt(total)}</td></tr>`);
-      });
-
-      const commonCSS = `
-        *{margin:0;padding:0;box-sizing:border-box}
-        body,div{font-family:'Segoe UI',Arial,sans-serif;font-size:12px;color:#1f2937;-webkit-print-color-adjust:exact}
-        .wrap{width:794px;background:#fff;padding:20px 24px}
-        .hdr{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px}
-        .logo-img{height:36px;object-fit:contain}
-        .brand-sub{font-size:10px;color:#6b7280;margin-top:2px}
-        .inv-right{display:flex;flex-direction:column;align-items:flex-end;text-align:right}
-        .inv-title{font-size:18px;font-weight:800;letter-spacing:1px;margin-bottom:2px}
-        .inv-no{font-size:10px;color:#6b7280;margin-bottom:1px}
-        .badge{display:flex;align-items:center;justify-content:center;padding:2px 8px;border-radius:10px;font-size:9px;font-weight:700;letter-spacing:.5px;margin-top:4px;background:#fef3c7;color:#92400e;line-height:1;height:16px}
-        .divider{height:2px;border-radius:1px;margin-bottom:10px}
-        .meta{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#f9fafb;border-radius:6px;padding:8px 12px;margin-bottom:10px}
-        .meta-label{font-size:9px;color:#9ca3af;font-weight:700;text-transform:uppercase;letter-spacing:0.5px}
-        .meta-val{font-size:11px;font-weight:800;color:#111827}
-        .meta-right{text-align:right}
-        .two-col{display:flex;gap:10px;margin-bottom:10px}
-        .card{flex:1;border-radius:6px;padding:10px;border:1px solid}
-        .card-title{font-size:9px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:6px;padding-bottom:3px;border-bottom:1px solid}
-        .card-row{display:flex;margin-bottom:4px;line-height:1.3}
-        .card-label{width:90px;flex-shrink:0;font-size:10.5px;color:#6b7280;font-weight:500}
-        .card-val{flex-grow:1;font-size:10.5px;font-weight:700;color:#111827;word-break:break-all}
-        table{width:100%;border-collapse:collapse;margin-bottom:8px}
-        th{height:26px;padding:0 8px;text-align:left;vertical-align:middle;font-size:10px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:#fff}
-        .th-label{display:block;position:relative;top:-6px;line-height:10px}
-        td{padding:5px 8px;border-bottom:1px solid #f3f4f6;font-size:11px;vertical-align:middle}
-        .right{text-align:right}
-        .totals{border-radius:6px;padding:8px 10px;margin-bottom:8px}
-        .tot-row{display:flex;justify-content:space-between;padding:2px 0;font-size:11px}
-        .tot-grand{font-size:13px;font-weight:800;border-top:1.5px solid rgba(0,0,0,.15);margin-top:4px;padding-top:4px}
-        .inv-section{border:2px solid;border-radius:8px;padding:12px;margin-bottom:10px}
-        .inv-section-title{font-size:13px;font-weight:900;margin-bottom:8px;padding-bottom:6px;border-bottom:1.5px solid}
-        .grand-box{border-radius:8px;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
-        .footer{text-align:center;font-size:9px;color:#9ca3af;padding-top:6px;border-top:1px solid #e5e7eb}
-      `;
-
-      const htmlContent = `<div class="wrap" style="font-family:'Segoe UI',Arial,sans-serif">
-        <style>${commonCSS}</style>
-        <div class="hdr">
-          <div>
-            ${logoB64 ? `<img src="${logoB64}" class="logo-img" alt="RentalMeet"/>` : `<div style="font-size:18px;font-weight:800;color:#F59E0B">RentalMeet</div>`}
-            <div class="brand-sub">Venue Booking Platform</div>
-            <div style="font-size:9px;color:#6b7280;margin-top:2px">bookings@rentalmeet.com | +91 98765 43210</div>
-          </div>
-          <div class="inv-right">
-            <div class="inv-title" style="color:#F59E0B">BOOKING QUOTATION</div>
-            <div class="inv-no">Quotation No: <strong>${quotationNumber}</strong></div>
-            <div class="inv-no">Date: ${fmtDate(new Date())}</div>
-          </div>
-        </div>
-        <div class="divider" style="background:linear-gradient(90deg,#F59E0B,#FCD34D)"></div>
-
-        <div class="meta">
-          <div><div class="meta-label">Valid Until</div><div class="meta-val">${fmtDate(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000))}</div></div>
-          <div class="meta-right"><div class="meta-label">Status</div><div class="meta-val" style="color:#10B981">VALID</div></div>
-        </div>
-
-        <div class="two-col">
-          <div class="card" style="background:#eff6ff;border-color:#bfdbfe">
-            <div class="card-title" style="color:#1e40af;border-color:#bfdbfe">Venue Details</div>
-            <div class="card-row"><div class="card-label">Venue</div><div class="card-val">${venue.businessName}</div></div>
-            ${(fd.selectedSpace?.name || cp.selectedSpace?.name) ? `<div class="card-row"><div class="card-label">Booked Area</div><div class="card-val" style="color:#6d28d9">${fd.selectedSpace?.name || cp.selectedSpace?.name}${(fd.selectedSpace?.capacity || cp.selectedSpace?.capacity) ? ` (${fd.selectedSpace?.capacity || cp.selectedSpace?.capacity})` : ''}</div></div>` : ''}
-            <div class="card-row"><div class="card-label">Location</div><div class="card-val">${venue.location?.city || ''}${venue.location?.area ? ', ' + venue.location.area : ''}</div></div>
-            <div class="card-row"><div class="card-label">Address</div><div class="card-val">${venue.location?.address || '—'}</div></div>
-            <div class="card-row"><div class="card-label">Capacity</div><div class="card-val">${venue.capacity || '—'}</div></div>
-            <div class="card-row"><div class="card-label">Date</div><div class="card-val">${fmtDate(fd.bookingDate || fd.date)}</div></div>
-            <div class="card-row"><div class="card-label">Time</div><div class="card-val">${fd.startTime || ''} – ${fd.endTime || ''} (${fd.bookingType || ''})</div></div>
-          </div>
-          <div class="card" style="background:#f0fdf4;border-color:#bbf7d0">
-            <div class="card-title" style="color:#166534;border-color:#bbf7d0">Customer Details</div>
-            <div class="card-row"><div class="card-label">Name</div><div class="card-val">${fd.customerName || '—'}</div></div>
-            <div class="card-row"><div class="card-label">Email</div><div class="card-val">${fd.customerEmail || '—'}</div></div>
-            <div class="card-row"><div class="card-label">Phone</div><div class="card-val">${fd.customerPhone || '—'}</div></div>
-            <div class="card-row"><div class="card-label">Event Type</div><div class="card-val">${fd.eventType || '—'}</div></div>
-            <div class="card-row"><div class="card-label">Guests</div><div class="card-val">${fd.guestCount || '—'}</div></div>
-            ${fd.isWeekend !== undefined ? `<div class="card-row"><div class="card-label">Day Type</div><div class="card-val">${fd.isWeekend ? 'Weekend' : 'Weekday'}</div></div>` : ''}
-          </div>
-        </div>
-
-        <div class="inv-section" style="border-color:#93c5fd;background:linear-gradient(135deg,#eff6ff,#fff)">
-          <div class="inv-section-title" style="color:#1e40af;border-color:#93c5fd">📄 VENUE RENTAL ESTIMATE &nbsp;<span style="font-size:11px;font-weight:600;color:#6b7280">${quotationNumber}-V</span></div>
-          <table>
-            <thead><tr style="background:#F59E0B"><th><span class="th-label">Description</span></th><th><span class="th-label">Qty</span></th><th class="right"><span class="th-label">Rate</span></th><th class="right"><span class="th-label">Amount</span></th></tr></thead>
-            <tbody>
-              <tr><td><strong>Venue Rental – ${venue.businessName}${(fd.selectedSpace?.name || cp.selectedSpace?.name) ? ` (${fd.selectedSpace?.name || cp.selectedSpace?.name})` : ''}</strong><br><span style="font-size:10px;color:#6b7280">${fmtDate(fd.bookingDate || fd.date)} | ${fd.startTime || ''} – ${fd.endTime || ''}</span></td><td style="text-transform:capitalize">${fd.bookingType || ''}</td><td class="right">—</td><td class="right"><strong>₹${fmt(cp.basePrice || 0)}</strong></td></tr>
-              ${amenRows.length ? `<tr style="background:#fef9c3"><td colspan="4" style="font-size:11px;font-weight:700;color:#92400e;padding:4px 9px">AMENITIES & SERVICES</td></tr>${amenRows.join('')}` : ''}
-              ${(cp.amenitiesTotal || 0) > 0 ? `<tr style="background:#f9fafb"><td colspan="3"><strong>Amenities Subtotal</strong></td><td class="right"><strong>₹${fmt(cp.amenitiesTotal)}</strong></td></tr>` : ''}
-            </tbody>
-          </table>
-          <div class="totals" style="background:#eff6ff;border:1px solid #bfdbfe">
-            <div class="tot-row"><span>Subtotal (Rental + Amenities)</span><span>₹${fmt(venueInvoice.baseAmount)}</span></div>
-            ${venueInvoice.isTaxIncluded ? `
-              <div class="tot-row" style="color:#059669;font-size:10px"><span>Net Base (Excl. Tax)</span><span>₹${fmt(venueInvoice.netAmount)}</span></div>
-              <div class="tot-row" style="color:#059669;font-size:10px"><span>CGST (${venueInvoice.cgstRate}%) [Included]</span><span>₹${fmt(venueInvoice.cgst)}</span></div>
-              <div class="tot-row" style="color:#059669;font-size:10px"><span>SGST (${venueInvoice.sgstRate}%) [Included]</span><span>₹${fmt(venueInvoice.sgst)}</span></div>
-            ` : !venueInvoice.isTaxNotApplicable ? `
-              <div class="tot-row" style="color:#1d4ed8"><span>CGST (${venueInvoice.cgstRate}%) [Extra]</span><span>₹${fmt(venueInvoice.cgst)}</span></div>
-              <div class="tot-row" style="color:#1d4ed8"><span>SGST (${venueInvoice.sgstRate}%) [Extra]</span><span>₹${fmt(venueInvoice.sgst)}</span></div>
-            ` : `
-              <div class="tot-row" style="color:#6b7280;font-size:10px"><span>GST</span><span>Not Applicable</span></div>
-            `}
-            <div class="tot-row tot-grand" style="color:#1e40af"><span>Venue Rental Total</span><span>₹${fmt(venueInvoice.total)}</span></div>
-          </div>
-        </div>
-
-        <div class="inv-section" style="border-color:#c4b5fd;background:linear-gradient(135deg,#faf5ff,#fff)">
-          <div class="inv-section-title" style="color:#6d28d9;border-color:#c4b5fd">📄 PLATFORM FEE ESTIMATE &nbsp;<span style="font-size:11px;font-weight:600;color:#6b7280">${quotationNumber}-P</span></div>
-          <table>
-            <thead><tr style="background:#7c3aed"><th><span class="th-label">Description</span></th><th><span class="th-label">Rate</span></th><th class="right"><span class="th-label">Base Amount</span></th><th class="right"><span class="th-label">Amount</span></th></tr></thead>
-            <tbody>
-              <tr><td><strong>Platform Service Fee</strong><br><span style="font-size:10px;color:#6b7280">Booking facilitation for ${venue.businessName} on ${fmtDate(fd.bookingDate || fd.date)}</span></td><td>${platformInvoice.feeLabel}</td><td class="right">₹${fmt(venueInvoice.baseAmount)}</td><td class="right"><strong>₹${fmt(platformInvoice.platformFee)}</strong></td></tr>
-            </tbody>
-          </table>
-          <div class="totals" style="background:#faf5ff;border:1px solid #c4b5fd">
-            <div class="tot-row"><span>Platform Fee (${platformInvoice.feeLabel})</span><span>₹${fmt(platformInvoice.platformFee)}</span></div>
-            <div class="tot-row" style="color:#7c3aed"><span>CGST (${platformInvoice.cgstRate}%)</span><span>₹${fmt(platformInvoice.cgst)}</span></div>
-            <div class="tot-row" style="color:#7c3aed"><span>SGST (${platformInvoice.sgstRate}%)</span><span>₹${fmt(platformInvoice.sgst)}</span></div>
-            <div class="tot-row tot-grand" style="color:#6d28d9"><span>Platform Fee Total</span><span>₹${fmt(platformInvoice.total)}</span></div>
-          </div>
-        </div>
-
-        <div class="grand-box" style="background:linear-gradient(135deg,#16a34a,#22c55e)">
-          <div>
-            <div style="font-size:9.5px;color:rgba(255,255,255,.85)">Venue Rental Total + Platform Fee Total${couponDiscount > 0 ? ' − Coupon Discount' : ''}</div>
-            <div style="font-size:14px;font-weight:900;color:#fff">GRAND TOTAL</div>
-          </div>
-          <div style="font-size:20px;font-weight:900;color:#fff">₹${fmt(grandTotal)}</div>
-        </div>
-
-        ${fd.specialRequirements ? `<div style="background:#fefce8;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:12px"><strong>Special Requirements:</strong> ${fd.specialRequirements}</div>` : ''}
-
-        <div class="footer">
-          <p><strong>RentalMeet</strong> — Venue Booking Platform &nbsp;|&nbsp; bookings@rentalmeet.com &nbsp;|&nbsp; +91 98765 43210</p>
-          <p style="margin-top:2px">Quotation Ref: ${quotationNumber} &nbsp;|&nbsp; Valid for 7 days &nbsp;|&nbsp; Non-binding quotation, not a confirmed booking.</p>
-        </div>
-      </div>`;
-
-      const container = document.createElement('div');
-      container.style.cssText = 'position:fixed;left:-9999px;top:0;width:794px;background:#fff;z-index:-1';
-      container.innerHTML = htmlContent;
-      document.body.appendChild(container);
-
-      await new Promise(r => setTimeout(r, 300));
-
-      const canvas = await html2canvas(container, {
-        scale: 2, useCORS: true, allowTaint: true,
-        backgroundColor: '#ffffff', logging: false,
-        width: 794, windowWidth: 794
-      });
-
-      document.body.removeChild(container);
-
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
-      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-      const pdfW = pdf.internal.pageSize.getWidth();
-      const pdfH = (canvas.height * pdfW) / canvas.width;
-      const pageH = pdf.internal.pageSize.getHeight();
-
-      if (pdfH <= pageH) {
-        pdf.addImage(imgData, 'JPEG', 0, 0, pdfW, pdfH);
-      } else {
-        let yPos = 0;
-        while (yPos < pdfH) {
-          if (yPos > 0) pdf.addPage();
-          pdf.addImage(imgData, 'JPEG', 0, -yPos, pdfW, pdfH);
-          yPos += pageH;
+      const items = [
+        {
+          label: `${venue.businessName || 'Venue'} — Space Rental`,
+          detail: `${fd.bookingDate || fd.date || ''} • ${fd.startTime || ''} to ${fd.endTime || ''}`.trim(),
+          base: cp.basePrice || 0,
+          gst: venueInvoice.cgst + venueInvoice.sgst,
+          amount: venueInvoice.total
         }
+      ];
+      if ((cp.amenitiesTotal || 0) > 0) {
+        items.push({ label: 'Selected Amenities & Catering', detail: 'Customized Package', base: cp.amenitiesTotal, gst: 0, amount: cp.amenitiesTotal });
       }
-
-      pdf.save(`RentalMeet_Quotation_${quotationNumber}.pdf`);
-      await recordToBackend('download');
-
+      if ((platformInvoice.platformFee || 0) > 0) {
+        items.push({ label: `Platform Facilitation Fee (${platformInvoice.feeLabel})`, detail: 'Online Portal & GST', base: platformInvoice.platformFee, gst: platformInvoice.cgst + platformInvoice.sgst, amount: platformInvoice.total });
+      }
+      const ok = await downloadBackendPdf({
+        endpoint: '/venue-quotation',
+        method: 'POST',
+        body: {
+          quotationNumber: quotationNumber || 'QT-RM',
+          customerName: fd.customerName || 'Valued Customer',
+          customerPhone: fd.customerPhone || 'N/A',
+          customerEmail: fd.customerEmail || 'N/A',
+          guestCount: fd.guestCount || 'N/A',
+          venueName: venue.businessName || 'RentalMeet Partner',
+          eventDate: fd.bookingDate || fd.date,
+          slotLabel: `${fd.startTime || ''} ${fd.endTime ? 'to ' + fd.endTime : ''}`.trim() || venue.location?.city || 'India',
+          city: venue.location?.city || 'India',
+          baseAmount: (venueInvoice.baseAmount || 0) + (platformInvoice.platformFee || 0) - couponDiscount,
+          gstAmount: (venueInvoice.cgst || 0) + (venueInvoice.sgst || 0) + (platformInvoice.cgst || 0) + (platformInvoice.sgst || 0),
+          totalAmount: grandTotal,
+          items
+        },
+        filename: `RentalMeet_Quotation_${quotationNumber || 'Estimate'}.pdf`,
+        token
+      });
+      if (ok) await recordToBackend('download');
     } catch (error) {
       console.error('PDF generation error:', error);
-      alert('Failed to generate PDF. Please try again.');
     }
   };
 

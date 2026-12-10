@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import { X, Download, Printer } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { downloadBackendPdf } from '@/lib/backendPdf';
 
 export default function ServiceQuotationModal({ booking, svc, form, selectedDate, quantities, packages, pricing, onSave, onClose }) {
   const quotationRef = useRef(null);
@@ -180,34 +181,39 @@ export default function ServiceQuotationModal({ booking, svc, form, selectedDate
     }
     markDownloaded(currentBooking, 'download');
     try {
-      const { default: jsPDF } = await import('jspdf');
-      const { default: html2canvas } = await import('html2canvas');
-      const logoB64 = await toBase64(`${window.location.origin}/logo.png`);
-
-      const container = document.createElement('div');
-      container.style.cssText = 'position:fixed;left:-9999px;top:0;width:794px;background:#fff;z-index:-1';
-      container.innerHTML = buildHTML(logoB64, currentBooking);
-      document.body.appendChild(container);
-      await new Promise(r => setTimeout(r, 300));
-
-      const canvas = await html2canvas(container, { scale: 2, useCORS: true, allowTaint: true, backgroundColor: '#ffffff', logging: false, width: 794, windowWidth: 794 });
-      document.body.removeChild(container);
-
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
-      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-      const pdfW = pdf.internal.pageSize.getWidth();
-      const pdfH = (canvas.height * pdfW) / canvas.width;
-      const pageH = pdf.internal.pageSize.getHeight();
-
-      if (pdfH <= pageH) {
-        pdf.addImage(imgData, 'JPEG', 0, 0, pdfW, pdfH);
-      } else {
-        let yPos = 0;
-        while (yPos < pdfH) { if (yPos > 0) pdf.addPage(); pdf.addImage(imgData, 'JPEG', 0, -yPos, pdfW, pdfH); yPos += pageH; }
+      const items = selectedItems.map(p => ({
+        label: p.name || p.title || 'Service Package',
+        detail: `Qty: ${p.qty} ${p.unit || ''}`.trim(),
+        base: Number(p.price || 0) * Number(p.qty || 1),
+        gst: 0,
+        amount: Number(p.price || 0) * Number(p.qty || 1)
+      }));
+      if (platformFee > 0) {
+        items.push({ label: `Platform Fee (${platformFeePct}%)`, detail: 'Facilitation + GST', base: platformFee, gst: platformFeeGst, amount: platformTotal });
       }
-      pdf.save(`ServiceQuotation-${currentBooking.quotationNumber || currentBooking.bookingNumber}.pdf`);
-    } catch (e) { console.error('PDF error:', e); alert('PDF generation failed.'); }
-    finally { setDownloading(false); }
+      await downloadBackendPdf({
+        endpoint: '/service-quotation',
+        method: 'POST',
+        body: {
+          quotationNumber: currentBooking.quotationNumber || currentBooking.bookingNumber || 'SQT-RM',
+          customerName: form?.name || 'Valued Customer',
+          customerPhone: form?.phone || 'N/A',
+          customerEmail: form?.email || 'N/A',
+          guestCount: form?.guestCount || 'N/A',
+          serviceName: svc?.serviceName || svc?.name || 'RentalMeet Event Service',
+          eventDate: selectedDate,
+          slotLabel: svc?.city || svc?.location?.city || 'India',
+          city: svc?.city || svc?.location?.city || 'India',
+          baseAmount: Number(subtotal || 0) + Number(platformFee || 0),
+          gstAmount: Number(serviceCgst || 0) + Number(serviceSgst || 0) + Number(platformFeeGst || 0),
+          totalAmount: total,
+          items
+        },
+        filename: `ServiceQuotation-${currentBooking.quotationNumber || currentBooking.bookingNumber}.pdf`
+      });
+    } finally {
+      setDownloading(false);
+    }
   };
 
   return (

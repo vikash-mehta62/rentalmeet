@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Share2, X, Download, FileText } from 'lucide-react';
+import { downloadBackendPdf } from '@/lib/backendPdf';
 
 export default function InvitationShare({ booking }) {
   if (!booking || booking.status === 'cancelled') return null;
@@ -180,195 +181,15 @@ export default function InvitationShare({ booking }) {
       });
   });
 
-  const generatePDFObject = async () => {
-    const { default: jsPDF } = await import('jspdf');
-    
-    // Setup A5 portrait document (148mm x 210mm)
-    const doc = new jsPDF({
-      orientation: 'portrait',
-      unit: 'mm',
-      format: 'a5'
-    });
-
-    const W = 148;
-    const H = 210;
-    const CW = W - 20;
-
-    // Load Assets
-    const logoB64 = await toBase64(window.location.origin + '/logo-pdf.jpg');
-    
-    // Find space photo, featured, or first image
-    const selectedSpace = booking.priceBreakdown?.selectedSpace || booking.selectedSpace || null;
-    const featuredImage = selectedSpace?.photo || booking.venue?.images?.find(i => i.isFeatured || i.category === 'Featured')?.url || booking.venue?.images?.[0]?.url;
-    const imgB64 = featuredImage ? await toBase64(featuredImage, 110 / 62) : null;
-
-    // ── Draw Borders ─────────────────────────────────────────────────────
-    doc.setDrawColor(217, 119, 6);
-    doc.setLineWidth(1);
-    doc.roundedRect(6, 6, W - 12, H - 12, 4, 4, 'S');
-
-    doc.setDrawColor(252, 211, 77);
-    doc.setLineWidth(0.3);
-    doc.roundedRect(8, 8, W - 16, H - 16, 3, 3, 'S');
-
-    let y = 14;
-
-    // ── Header/Logo ──────────────────────────────────────────────────────
-    if (logoB64) {
-      doc.addImage(logoB64, 'JPEG', (W - 40) / 2, y, 40, 6.9);
-      y += 12;
-    } else {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(16);
-      doc.setTextColor(217, 119, 6);
-      doc.text('RentalMeet', W / 2, y + 4, { align: 'center' });
-      y += 12;
-    }
-
-    // Title
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(15);
-    doc.setTextColor(17, 24, 39);
-    doc.text('EVENT INVITATION', W / 2, y, { align: 'center' });
-    y += 5.5;
-
-    // Invite Message
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(9);
-    doc.setTextColor(107, 114, 128);
-    const splitMessage = doc.splitTextToSize(inviteMessage, CW - 10);
-    doc.text(splitMessage, W / 2, y, { align: 'center' });
-    y += (splitMessage.length * 4.5) + 1;
-
-    // ── Venue Image ──────────────────────────────────────────────────────
-    if (imgB64) {
-      const imgW = 110;
-      const imgH = 62;
-      const imgX = (W - imgW) / 2;
-      doc.addImage(imgB64, 'JPEG', imgX, y, imgW, imgH);
-      
-      doc.setDrawColor(229, 231, 235);
-      doc.setLineWidth(0.2);
-      doc.rect(imgX, y, imgW, imgH, 'S');
-      y += imgH + 5;
-    } else {
-      doc.setFillColor(254, 243, 199);
-      doc.roundedRect(15, y, W - 30, 20, 2, 2, 'F');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(11);
-      doc.setTextColor(146, 64, 14);
-      doc.text('A Special Celebration Awaits You', W / 2, y + 12, { align: 'center' });
-      y += 26;
-    }
-
-    // ── Host Info ────────────────────────────────────────────────────────
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11.5);
-    doc.setTextColor(217, 119, 6);
-    doc.text(hostName, W / 2, y, { align: 'center' });
-    y += 5.5;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.5);
-    doc.setTextColor(55, 65, 81);
-    doc.text(`invites you to celebrate: ${eventType}`, W / 2, y, { align: 'center' });
-    y += 7;
-
-    doc.setDrawColor(243, 244, 246);
-    doc.setLineWidth(0.3);
-    doc.line(20, y - 2, W - 20, y - 2);
-
-    // ── Venue Name ───────────────────────────────────────────────────────
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13);
-    doc.setTextColor(17, 24, 39);
-    doc.text(venueNameText, W / 2, y, { align: 'center' });
-    y += selectedSpace?.name ? 5.5 : 8;
-
-    if (selectedSpace?.name) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9.5);
-      doc.setTextColor(124, 58, 237);
-      doc.text(`Booked Area: ${selectedSpace.name}${selectedSpace.capacity ? ` (${selectedSpace.capacity})` : ''}`, W / 2, y, { align: 'center' });
-      y += 6.5;
-    }
-
-    // ── Date & Time ──────────────────────────────────────────────────────
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(107, 114, 128);
-    doc.text('DATE & TIME', W / 2, y, { align: 'center' });
-    y += 4.5;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(10);
-    doc.setTextColor(17, 24, 39);
-    doc.text(`${eventDateText} | ${eventTimeText}`, W / 2, y, { align: 'center' });
-    y += 7.5;
-
-    // ── Address ──────────────────────────────────────────────────────────
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(107, 114, 128);
-    doc.text('VENUE LOCATION', W / 2, y, { align: 'center' });
-    y += 4.5;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.setTextColor(55, 65, 81);
-    const splitAddress = doc.splitTextToSize(venueAddressText, CW - 10);
-    doc.text(splitAddress, W / 2, y, { align: 'center' });
-    y += (splitAddress.length * 4.5) + 3;
-
-    // ── Parking, Dress Code, RSVP ─────────────────────────────────────────
-    doc.setDrawColor(243, 244, 246);
-    doc.setLineWidth(0.3);
-    doc.line(20, y - 1, W - 20, y - 1);
-    
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(107, 114, 128);
-    doc.text('PARKING', 18, y + 3);
-    doc.text('DRESS CODE', 58, y + 3);
-    doc.text('RSVP BY', 102, y + 3);
-    
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(55, 65, 81);
-    doc.text(parkingDetails.substring(0, 22), 18, y + 7);
-    doc.text(dressCode.substring(0, 22), 58, y + 7);
-    doc.text(rsvpDate, 102, y + 7);
-    y += 11;
-
-    // ── Special Instructions ──────────────────────────────────────────────
-    if (specialInstructions && specialInstructions.trim()) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
-      doc.setTextColor(107, 114, 128);
-      doc.text('SPECIAL INSTRUCTIONS', W / 2, y, { align: 'center' });
-      y += 4;
-      
-      doc.setFont('helvetica', 'italic');
-      doc.setFontSize(8);
-      doc.setTextColor(75, 85, 99);
-      const splitNote = doc.splitTextToSize(specialInstructions, CW - 10);
-      doc.text(splitNote, W / 2, y, { align: 'center' });
-      y += (splitNote.length * 4);
-    }
-
-    return doc;
-  };
-
   const handleDownload = async () => {
+    if (!booking?._id) return;
     setLoading(true);
     try {
-      const doc = await generatePDFObject();
-      const filename = `Invitation-${booking.bookingNumber || booking._id.slice(-8).toUpperCase()}.pdf`;
-      doc.save(filename);
+      await downloadBackendPdf({
+        endpoint: `/booking/${booking._id}/invitation`,
+        filename: `Invitation-${booking.bookingNumber || booking._id.slice(-8).toUpperCase()}.pdf`
+      });
       setIsOpen(false);
-    } catch (error) {
-      console.error('Error downloading invitation:', error);
-      alert('Failed to generate PDF: ' + error.message);
     } finally {
       setLoading(false);
     }

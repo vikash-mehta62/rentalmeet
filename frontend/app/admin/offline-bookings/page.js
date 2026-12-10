@@ -12,8 +12,7 @@ import AdminLayout from '@/components/admin/AdminLayout';
 import StateCityFilter from '@/components/common/StateCityFilter';
 import { getMergedVenueTypeOptions, matchesVenueTypeFilter, useVenueTypes } from '@/lib/venueCategories';
 import toast from 'react-hot-toast';
-import html2canvas from 'html2canvas';
-import jsPDF from 'jspdf';
+import { downloadBackendPdf } from '@/lib/backendPdf';
 
 export default function AdminOfflineBookingsPage() {
   const { token } = useAuthStore();
@@ -200,24 +199,19 @@ export default function AdminOfflineBookingsPage() {
   };
 
   const handleDownloadPDF = async () => {
-    const element = document.getElementById('printable-receipt-admin');
-    if (!element) return;
+    const b = receiptModalData?.booking;
+    if (!b?._id) return;
     setPdfDownloading(true);
     try {
-      const canvas = await html2canvas(element, { scale: 2, useCORS: true, backgroundColor: '#ffffff' });
-      const imgData = canvas.toDataURL('image/png');
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-      pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
-      const filename = receiptModalData.type === 'payment'
-        ? `Payment_Receipt_${receiptModalData.payment?.receiptNumber || 'receipt'}.pdf`
-        : `Booking_Slip_${receiptModalData.booking?.bookingId || 'slip'}.pdf`;
-      pdf.save(filename);
-      toast.success('Receipt downloaded as PDF successfully!');
-    } catch (err) {
-      console.error('Error generating PDF:', err);
-      toast.error('Failed to download PDF. Please try Print.');
+      const isPay = receiptModalData.type === 'payment';
+      const recNo = receiptModalData.payment?.receiptNumber;
+      const endpoint = isPay
+        ? `/offline-booking/${b._id}?type=receipt${recNo ? `&receiptNumber=${encodeURIComponent(recNo)}` : ''}`
+        : `/offline-booking/${b._id}?type=slip`;
+      const filename = isPay
+        ? `Payment_Receipt_${recNo || 'receipt'}.pdf`
+        : `Booking_Slip_${b.bookingId || b._id}.pdf`;
+      await downloadBackendPdf({ endpoint, filename, token });
     } finally {
       setPdfDownloading(false);
     }
