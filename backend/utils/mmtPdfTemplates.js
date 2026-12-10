@@ -14,7 +14,7 @@ const esc = (v) => String(v ?? '')
   .replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;');
 
-const fmtCurrency = (val) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
+const fmtCurrency = (val) => `Rs. ${Number(val || 0).toLocaleString('en-IN')}`;
 
 const fmtDateIST = (d) => {
   if (!d) return 'N/A';
@@ -223,11 +223,11 @@ async function generateMmtBookingInvoicePdf(booking = {}) {
       <table class="mmt-table">
         <thead><tr><th>Description</th><th class="r">Amount</th></tr></thead>
         <tbody>
-          <tr><td>Base Venue Rental</td><td class="r">${esc(fmtCurrency(pb.baseAmount ?? booking.baseAmount ?? booking.totalAmount))}</td></tr>
-          <tr><td>Amenities &amp; Catering</td><td class="r">${esc(fmtCurrency((pb.amenitiesTotal || 0) + (pb.cateringTotal || 0)))}</td></tr>
-          <tr><td>Coupon / Discount</td><td class="r">- ${esc(fmtCurrency(pb.discount || booking.discountAmount || 0))}</td></tr>
-          <tr><td>Platform Fee</td><td class="r">${esc(fmtCurrency(pb.platformFee || booking.platformFee || 0))}</td></tr>
-          <tr><td>GST / Taxes</td><td class="r">${esc(fmtCurrency(pb.gstAmount || pb.totalTax || booking.gstAmount || 0))}</td></tr>
+          <tr><td>Base Venue Rental</td><td class="r">${esc(fmtCurrency(pb.basePrice ?? pb.baseAmount ?? booking.baseAmount ?? booking.totalAmount))}</td></tr>
+          <tr><td>Amenities &amp; Catering</td><td class="r">${esc(fmtCurrency((pb.amenitiesTotal || pb.amenitiesCost || 0) + (pb.cateringTotal || pb.cateringCost || 0)))}</td></tr>
+          <tr><td>Coupon / Discount</td><td class="r">- ${esc(fmtCurrency(pb.discount || pb.couponDiscount || booking.discountAmount || 0))}</td></tr>
+          <tr><td>Platform Fee</td><td class="r">${esc(fmtCurrency(pb.platformFeeTotal ?? pb.platformFee ?? booking.platformFee ?? 0))}</td></tr>
+          <tr><td>GST / Taxes</td><td class="r">${esc(fmtCurrency(pb.gst ?? ((pb.venueCGST || 0) + (pb.venueSGST || 0)) ?? pb.gstAmount ?? pb.totalTax ?? booking.gstAmount ?? 0))}</td></tr>
         </tbody>
       </table>
       <div class="fare-wrap">
