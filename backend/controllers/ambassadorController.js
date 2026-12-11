@@ -1186,79 +1186,85 @@ function normalizePlaceName(name = '') {
 }
 
 function mapOsmTagsToCategory(tags = {}) {
-  if (tags.tourism === 'hotel') return 'Hotel';
-  if (tags.tourism === 'guest_house' || tags.tourism === 'hostel') return 'Guest House';
-  if (tags.tourism === 'resort') return 'Farm House';
-  if (tags.amenity === 'banquet_hall' || tags.amenity === 'events_venue') return 'Banquet Hall';
-  if (tags.amenity === 'conference_centre') return 'Conference Hall';
-  if (tags.amenity === 'community_centre') return 'Meeting Hall';
-  if (tags.amenity === 'coworking_space') return 'Co-Work Space';
-  if (tags.amenity === 'restaurant' || tags.amenity === 'cafe') return 'Restaurant';
-  if (tags.leisure) return 'Turf & Club';
+  const tourism = tags.tourism || (tags.osm_key === 'tourism' ? tags.osm_value : '');
+  const amenity = tags.amenity || (tags.osm_key === 'amenity' ? tags.osm_value : '');
+  const leisure = tags.leisure || (tags.osm_key === 'leisure' ? tags.osm_value : '');
+  if (tourism === 'hotel') return 'Hotel';
+  if (tourism === 'guest_house' || tourism === 'hostel') return 'Guest House';
+  if (tourism === 'resort') return 'Farm House';
+  if (amenity === 'banquet_hall' || amenity === 'events_venue') return 'Banquet Hall';
+  if (amenity === 'conference_centre') return 'Conference Hall';
+  if (amenity === 'community_centre') return 'Meeting Hall';
+  if (amenity === 'coworking_space') return 'Co-Work Space';
+  if (amenity === 'restaurant' || amenity === 'cafe') return 'Restaurant';
+  if (leisure) return 'Turf & Club';
   return 'Venue';
 }
 
 async function fetchNearbyOsmVenues(lat, lng, radiusMeters) {
-  const r = Math.min(5000, Math.max(500, Math.round(radiusMeters || 3000)));
-  const cacheKey = `amb:osm:${lat.toFixed(3)}:${lng.toFixed(3)}:${r}`;
+  const maxRadiusKm = Math.min(25, Math.max(1, (radiusMeters || 5000) / 1000));
+  const cacheKey = `amb:photon:${lat.toFixed(3)}:${lng.toFixed(3)}:${Math.round(maxRadiusKm)}`;
   const cached = memoryCache.get(cacheKey);
   if (cached) return { places: cached, status: 'cached' };
 
-  const query = `[out:json][timeout:4];(node["tourism"~"^(hotel|guest_house|resort|hostel)$"](around:${r},${lat},${lng});way["tourism"~"^(hotel|guest_house|resort|hostel)$"](around:${r},${lat},${lng});node["amenity"~"^(conference_centre|events_venue|banquet_hall|community_centre|restaurant|coworking_space)$"](around:${r},${lat},${lng});way["amenity"~"^(conference_centre|events_venue|banquet_hall|community_centre|restaurant|coworking_space)$"](around:${r},${lat},${lng});node["leisure"~"^(sports_centre|stadium)$"](around:${r},${lat},${lng}););out center 80;`;
+  const headers = { 'User-Agent': 'RentalMeetPortal/1.0 (+https://rentalmeet.com)' };
+  const terms = ['hotel', 'banquet', 'resort', 'guest house', 'hall', 'conference'];
 
-  const endpoints = [
-    'https://overpass-api.de/api/interpreter',
-    'https://overpass.kumi.systems/api/interpreter'
-  ];
+  try {
+    const resps = await Promise.all(
+      terms.map((term) =>
+        fetch(
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(term)}&lat=${lat}&lon=${lng}&limit=20&location_bias_scale=0.5`,
+          { headers, signal: AbortSignal.timeout(4500) }
+        )
+          .then((r) => (r.ok ? r.json() : { features: [] }))
+          .catch(() => ({ features: [] }))
+      )
+    );
 
-  for (const url of endpoints) {
-    try {
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: AbortSignal.timeout(4500)
-      });
-      if (!resp.ok) continue;
-      const json = await resp.json();
-      const elements = Array.isArray(json?.elements) ? json.elements : [];
-      const seen = new Set();
-      const places = [];
-      for (const el of elements) {
-        const pLat = el.lat ?? el.center?.lat;
-        const pLng = el.lon ?? el.center?.lon;
-        const rawName = String(el.tags?.name || '').trim();
+    const seen = new Set();
+    const places = [];
+    for (const json of resps) {
+      const features = Array.isArray(json?.features) ? json.features : [];
+      for (const f of features) {
+        const coords = f.geometry?.coordinates;
+        if (!Array.isArray(coords) || coords.length !== 2) continue;
+        const pLng = Number(coords[0]);
+        const pLat = Number(coords[1]);
+        const p = f.properties || {};
+        const rawName = String(p.name || '').trim();
         if (!rawName || !Number.isFinite(pLat) || !Number.isFinite(pLng)) continue;
-        const dedupeKey = `${normalizePlaceName(rawName)}:${pLat.toFixed(4)}:${pLng.toFixed(4)}`;
+        if (!['tourism', 'amenity', 'leisure', 'building'].includes(p.osm_key)) continue;
+
+        const dist = haversineDistanceKm(lat, lng, pLat, pLng);
+        if (dist > maxRadiusKm) continue;
+
+        const dedupeKey = `${normalizePlaceName(rawName)}:${pLat.toFixed(3)}:${pLng.toFixed(3)}`;
         if (seen.has(dedupeKey)) continue;
         seen.add(dedupeKey);
-        const addrParts = [
-          el.tags['addr:housenumber'],
-          el.tags['addr:street'],
-          el.tags['addr:suburb'] || el.tags['addr:neighbourhood'],
-          el.tags['addr:city'] || el.tags['addr:town']
-        ].filter(Boolean);
+
+        const addrParts = [p.housenumber, p.street, p.district || p.locality, p.city || p.town].filter(Boolean);
         places.push({
-          id: `osm-${el.type}-${el.id}`,
+          id: `osm-${p.osm_type || 'N'}-${p.osm_id || places.length}`,
           name: rawName,
-          suggestedVenueType: mapOsmTagsToCategory(el.tags),
-          rawTag: el.tags.tourism || el.tags.amenity || el.tags.leisure || 'venue',
+          suggestedVenueType: mapOsmTagsToCategory(p),
+          rawTag: p.osm_value || p.osm_key || 'venue',
           address: addrParts.join(', '),
-          city: el.tags['addr:city'] || el.tags['addr:town'] || '',
-          state: el.tags['addr:state'] || '',
-          pincode: el.tags['addr:postcode'] || '',
+          city: p.city || p.town || p.county || '',
+          state: p.state || '',
+          pincode: p.postcode || '',
           coordinates: { lat: pLat, lng: pLng },
-          distanceKm: Number(haversineDistanceKm(lat, lng, pLat, pLng).toFixed(2))
+          distanceKm: Number(dist.toFixed(2))
         });
       }
-      places.sort((a, b) => a.distanceKm - b.distanceKm);
-      memoryCache.set(cacheKey, places, 120);
-      return { places, status: 'ok' };
-    } catch {
-      // try next mirror or fail gracefully
     }
+
+    places.sort((a, b) => a.distanceKm - b.distanceKm);
+    memoryCache.set(cacheKey, places, 120);
+    return { places, status: places.length > 0 ? 'ok' : 'empty' };
+  } catch {
+    return { places: [], status: 'unavailable' };
   }
-  return { places: [], status: 'unavailable' };
 }
 
 // @desc    Get Ambassador Nearby Map (RentalMeet listed pins + nearby unlisted map prospects around Ambassador's live location)
