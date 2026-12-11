@@ -8,7 +8,7 @@ import {
   IndianRupee,
   TrendingUp,
   Award,
-  Zap,
+  Film,
   ArrowUpRight,
   Clock,
   CheckCircle2,
@@ -166,7 +166,7 @@ export default function AmbassadorEarningsPage() {
   const walletBalance = data?.walletBalance || 0;
   const breakdown = {
     listingRewards: data?.breakdown?.listingRewards ?? data?.summary?.instantListingEarnings ?? 0,
-    challengeBonuses: data?.breakdown?.challengeBonuses ?? data?.summary?.challengeBonusEarnings ?? 0,
+    reelBonuses: data?.breakdown?.reelBonuses ?? data?.summary?.reelBonusEarnings ?? 0,
     bookingShare: data?.breakdown?.bookingShare ?? data?.summary?.bookingShareEarnings ?? 0
   };
   const recentRewards = data?.recentRewards || data?.rewards || [];
@@ -181,7 +181,7 @@ export default function AmbassadorEarningsPage() {
             Earnings &amp; <span className="text-primary-600">Wallet</span>
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            View your listing rewards, 25% recurring booking shares, and withdrawal settlements.
+            Track ₹200/venue listing income, ₹100 verified reel bonuses (Program 2), and 25% booking commission (Program 1).
           </p>
         </div>
 
@@ -225,19 +225,19 @@ export default function AmbassadorEarningsPage() {
           <p className="text-[11px] text-slate-400 mt-2">Earned from approved venue listings</p>
         </div>
 
-        {/* Challenge Bonuses */}
+        {/* Reel Verification Bonuses (Program 2) */}
         <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
           <div className="flex justify-between items-center text-blue-600 mb-2">
-            <span className="text-xs font-bold text-slate-500">Streak &amp; Challenges</span>
-            <Zap className="w-4 h-4" />
+            <span className="text-xs font-bold text-slate-500">Reel Bonuses (Program 2)</span>
+            <Film className="w-4 h-4" />
           </div>
           <p className="text-2xl font-black text-slate-900 dark:text-white">
-            ₹{(breakdown?.challengeBonuses || 0).toLocaleString('en-IN')}
+            ₹{(breakdown?.reelBonuses || 0).toLocaleString('en-IN')}
           </p>
-          <p className="text-[11px] text-slate-400 mt-2">Daily, weekly &amp; monthly streak bonuses</p>
+          <p className="text-[11px] text-slate-400 mt-2">₹100 per verified venue reel</p>
         </div>
 
-        {/* 25% Booking Share */}
+        {/* 25% Booking Share (Program 1) */}
         <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
           <div className="flex justify-between items-center text-purple-600 mb-2">
             <span className="text-xs font-bold text-slate-500">25% Booking Shares</span>
@@ -259,8 +259,8 @@ export default function AmbassadorEarningsPage() {
           </div>
           <p className="text-[11px] text-slate-400 mt-2 font-medium leading-snug">
             {data?.profitShareStatus?.profitShareUnlocked
-              ? `Active for 1 Year (${data?.profitShareStatus?.daysRemaining || 365} days left)`
-              : `Complete 7-Day Streak to unlock 1-Year 25% Share (${data?.profitShareStatus?.streakDaysCompleted || 0}/7 Days)`
+              ? 'Program 1: 25% platform fee active for 1 Year per venue'
+              : `Program 1: ${data?.profitShareStatus?.monthlyProgram1Venues || 0}/100 venues in 1 month`
             }
           </p>
         </div>
@@ -412,24 +412,24 @@ export default function AmbassadorEarningsPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm space-y-3">
           <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
-            Official Payout Processing Schedule
+            Royalty Program Earning Summary
           </h3>
           <div className="space-y-2 text-xs">
             <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500">Per-Venue Listing Payout:</span>
-              <span className="font-bold text-slate-900 dark:text-white">Weekly (Every Monday)</span>
+              <span className="text-slate-500">Approved Venue Listing (Plan 1 &amp; 2):</span>
+              <span className="font-bold text-slate-900 dark:text-white">₹200 / Venue</span>
             </div>
             <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500">Daily &amp; Weekly Streak Bonuses:</span>
-              <span className="font-bold text-slate-900 dark:text-white">Weekly (Every Monday)</span>
+              <span className="text-slate-500">Program 2 Verified Reel Bonus:</span>
+              <span className="font-bold text-blue-600">+₹100 / Verified Reel</span>
             </div>
             <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500">Monthly Champion Award:</span>
-              <span className="font-bold text-slate-900 dark:text-white">Monthly (1st of month)</span>
+              <span className="text-slate-500">Program 1 (100 Venues / Month Target):</span>
+              <span className="font-bold text-purple-600">25% Platform Fee (1 Year / Venue)</span>
             </div>
             <div className="flex justify-between py-1.5">
-              <span className="text-slate-500">25% Royalty Income:</span>
-              <span className="font-bold text-purple-600">Monthly (7th of month)</span>
+              <span className="text-slate-500">Wallet Payout Requests (Min ₹100):</span>
+              <span className="font-bold text-green-600">UPI &amp; Bank Transfer</span>
             </div>
           </div>
         </div>

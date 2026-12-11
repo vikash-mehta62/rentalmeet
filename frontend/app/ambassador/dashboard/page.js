@@ -14,13 +14,10 @@ import {
   PlusCircle,
   ArrowRight,
   TrendingUp,
-  ShieldCheck,
-  Trophy,
+  Film,
   ExternalLink,
   RefreshCw,
-  ChevronRight,
-  Sparkles,
-  Target
+  ChevronRight
 } from 'lucide-react';
 
 export default function AmbassadorDashboardPage() {
@@ -78,11 +75,15 @@ export default function AmbassadorDashboardPage() {
     );
   }
 
-  const { profile, stats, progress, challenges, profitShareStatus, recentVenues, recentRewards } = data || {};
+  const { profile, stats, royaltyStatus, profitShareStatus, recentVenues, recentRewards } = data || {};
+  const activeStatus = royaltyStatus || profitShareStatus || {};
+  const activeProgram = activeStatus.royaltyProgram || profile?.royaltyProgram || 'program_1';
+  const monthlyCount = activeStatus.monthlyProgram1Venues || 0;
+  const monthlyTarget = activeStatus.monthlyTarget || 100;
+  const monthlyProgress = Math.min(100, Math.round((monthlyCount / monthlyTarget) * 100));
 
   return (
     <div className="space-y-6 animate-fade-in">
-      
       {/* Top Partner Overview Strip */}
       <div className="bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -90,27 +91,33 @@ export default function AmbassadorDashboardPage() {
             <span className="px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs font-black tracking-wider uppercase font-mono">
               ID: {profile?.ambassadorId || 'RM-AMB-PARTNER'}
             </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold">
-              {profile?.badge || 'Bronze Explorer'}
+            <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+              activeProgram === 'program_2'
+                ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+            }`}>
+              {activeProgram === 'program_2' ? 'Royalty Program 2 (₹200 + ₹100 Reel)' : 'Royalty Program 1 (₹200 + 25% Comm.)'}
             </span>
             <span className="px-2.5 py-0.5 rounded-full bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300 text-xs font-bold">
-              {progress?.currentLevel || 'LV.1'} (₹{progress?.currentRate || 100}/venue)
+              ₹200 / Verified Venue
             </span>
-            {profitShareStatus?.profitShareUnlocked ? (
-              <span className="px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 text-xs font-bold flex items-center gap-1">
-                🔓 25% Profit Share Active (1 Year)
-              </span>
-            ) : (
-              <span className="px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-xs font-bold flex items-center gap-1">
-                🔒 25% Share (7-Day Streak Required)
-              </span>
+            {activeProgram === 'program_1' && (
+              activeStatus.profitShareUnlocked ? (
+                <span className="px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 text-xs font-bold">
+                  🔓 25% Booking Share Active (1 Yr / Venue)
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold">
+                  🔒 {monthlyCount}/100 Venues (30 Days) for 25% Share
+                </span>
+              )
             )}
           </div>
           <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
             Welcome back, {user?.name?.split(' ')[0]}!
           </h2>
           <p className="text-xs text-slate-500">
-            RentalMeet Official Ambassador Portal • Direct Venue Acquisition &amp; Profit Sharing
+            RentalMeet Official Ambassador Portal • Track Listings, Reel Bonuses &amp; Royalty Commissions
           </p>
         </div>
 
@@ -132,246 +139,103 @@ export default function AmbassadorDashboardPage() {
         </div>
       </div>
 
-      {/* 3 Status Cards: Daily Status, Weekly Status & Monthly Status */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6">
-        
-        {/* CARD 1: DAILY STATUS */}
-        <div className="p-5 sm:p-6 rounded-3xl bg-slate-900 border border-slate-800 text-white shadow-xl relative overflow-hidden flex flex-col justify-between">
-          <div className="space-y-3">
-            {/* Header */}
-            <div className="flex justify-between items-start">
-              <div>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-black uppercase tracking-wider border border-amber-500/30">
-                  <Zap className="w-3 h-3 text-amber-400" /> Daily Streak
-                </span>
-                <h3 className="text-base sm:text-lg font-black text-white mt-1.5">Daily Status</h3>
-              </div>
-              <div className="text-right">
-                <span className="text-xs font-bold text-amber-300 font-mono">
-                  {challenges?.todayVerifiedCount || 0} / {challenges?.dailyTarget || 5} Venues
-                </span>
-                <span className="block text-[10px] text-slate-400">Target: 5 / Day</span>
-              </div>
-            </div>
-
-            {/* Progress Bar */}
-            <div className="w-full h-2.5 bg-black/50 rounded-full overflow-hidden p-0.5 my-2">
-              <div
-                className="h-full bg-gradient-to-r from-amber-500 to-orange-500 rounded-full transition-all duration-500 shadow-sm"
-                style={{ width: `${Math.min(100, Math.round(((challenges?.todayVerifiedCount || 0) / (challenges?.dailyTarget || 5)) * 100))}%` }}
-              />
-            </div>
-
-            {/* 2-Col Box */}
-            <div className="grid grid-cols-2 gap-2 text-center text-[10px]">
-              <div className="p-2 rounded-xl bg-black/40 border border-white/10">
-                <span className="text-slate-400 block text-[9px] font-medium">Today&apos;s Venues</span>
-                <span className="font-bold text-white text-xs">{challenges?.todayVerifiedCount || 0} / 5</span>
-              </div>
-              <div className="p-2 rounded-xl bg-black/40 border border-white/10">
-                <span className="text-slate-400 block text-[9px] font-medium">Daily Bonus</span>
-                <span className="font-bold text-amber-400 text-xs">
-                  {(challenges?.todayVerifiedCount || 0) >= 5 ? `+₹${250 + ((challenges?.todayVerifiedCount || 0) - 5) * 50}` : '+₹250'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Footer Subtext */}
-          <div className="mt-4 pt-3 border-t border-slate-800 flex items-center justify-between text-[11px]">
-            <span className="text-slate-300 font-medium truncate max-w-[200px]">
-              {(challenges?.todayVerifiedCount || 0) >= 5
-                ? '✅ Goal Reached! (+₹50/extra)'
-                : `${Math.max(0, 5 - (challenges?.todayVerifiedCount || 0))} more needed today`}
-            </span>
-            <span className="text-amber-400 font-bold flex-shrink-0">⚡ +₹50/venue</span>
-          </div>
-        </div>
-
-        {/* CARD 2: WEEKLY STATUS (7-Day Power Streak) */}
-        <div className="p-5 sm:p-6 rounded-3xl bg-slate-900 border border-slate-800 text-white shadow-xl relative overflow-hidden flex flex-col justify-between">
-          <div className="space-y-3">
-            {/* Header */}
-            <div className="flex justify-between items-start">
-              <div>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 text-[10px] font-black uppercase tracking-wider border border-blue-500/30">
-                  <Target className="w-3 h-3 text-blue-400" /> Weekly Streak
-                </span>
-                <h3 className="text-base sm:text-lg font-black text-white mt-1.5">Weekly Status</h3>
-              </div>
-              <div className="text-right">
-                <span className="text-xs font-bold text-blue-300 font-mono">
-                  {profitShareStatus?.streakDaysCompleted || 0} / 7 Days
-                </span>
-                <span className="block text-[10px] text-slate-400">Target: 35 Venues</span>
-              </div>
-            </div>
-
-            {/* Progress Bar */}
-            <div className="w-full h-2.5 bg-black/50 rounded-full overflow-hidden p-0.5 my-2">
-              <div
-                className="h-full bg-gradient-to-r from-blue-500 to-indigo-400 rounded-full transition-all duration-500 shadow-sm"
-                style={{ width: `${profitShareStatus?.streakProgressPercentage || 0}%` }}
-              />
-            </div>
-
-            {/* 2-Col Box */}
-            <div className="grid grid-cols-2 gap-2 text-center text-[10px]">
-              <div className="p-2 rounded-xl bg-black/40 border border-white/10">
-                <span className="text-slate-400 block text-[9px] font-medium">Active Days</span>
-                <span className="font-bold text-white text-xs">{profitShareStatus?.streakDaysCompleted || 0} / 7 Days</span>
-              </div>
-              <div className="p-2 rounded-xl bg-black/40 border border-white/10">
-                <span className="text-slate-400 block text-[9px] font-medium">Streak Venues</span>
-                <span className="font-bold text-blue-400 text-xs">{profitShareStatus?.totalStreakVenues || 0} / 35</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Footer Subtext */}
-          <div className="mt-4 pt-3 border-t border-slate-800 flex items-center justify-between text-[11px]">
-            <span className="text-slate-300 font-medium truncate max-w-[200px]">
-              {profitShareStatus?.profitShareUnlocked
-                ? `🔓 25% Share Active (${profitShareStatus?.daysRemaining || 365}d left)`
-                : `${profitShareStatus?.streakDaysRemaining || 7} more 5-venue days needed`}
-            </span>
-            <span className="text-blue-400 font-bold flex-shrink-0">₹1,000 Bonus</span>
-          </div>
-        </div>
-
-        {/* CARD 3: MONTHLY STATUS (30-Day Venue Champion) */}
-        <div className="p-5 sm:p-6 rounded-3xl bg-slate-900 border border-slate-800 text-white shadow-xl relative overflow-hidden flex flex-col justify-between">
-          <div className="space-y-3">
-            {/* Header */}
-            <div className="flex justify-between items-start">
-              <div>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 text-[10px] font-black uppercase tracking-wider border border-purple-500/30">
-                  <Trophy className="w-3 h-3 text-purple-400" /> Monthly Champion
-                </span>
-                <h3 className="text-base sm:text-lg font-black text-white mt-1.5">Monthly Status</h3>
-              </div>
-              <div className="text-right">
-                <span className="text-xs font-bold text-purple-300 font-mono">
-                  {challenges?.thisMonthVerifiedCount || stats?.approvedCount || 0} / 150 Venues
-                </span>
-                <span className="block text-[10px] text-slate-400">Target: 150 / Mo</span>
-              </div>
-            </div>
-
-            {/* Progress Bar */}
-            <div className="w-full h-2.5 bg-black/50 rounded-full overflow-hidden p-0.5 my-2">
-              <div
-                className="h-full bg-gradient-to-r from-purple-500 to-pink-500 rounded-full transition-all duration-500 shadow-sm"
-                style={{ width: `${Math.min(100, Math.round(((challenges?.thisMonthVerifiedCount || stats?.approvedCount || 0) / 150) * 100))}%` }}
-              />
-            </div>
-
-            {/* 2-Col Box */}
-            <div className="grid grid-cols-2 gap-2 text-center text-[10px]">
-              <div className="p-2 rounded-xl bg-black/40 border border-white/10">
-                <span className="text-slate-400 block text-[9px] font-medium">Month Venues</span>
-                <span className="font-bold text-white text-xs">{challenges?.thisMonthVerifiedCount || stats?.approvedCount || 0} / 150</span>
-              </div>
-              <div className="p-2 rounded-xl bg-black/40 border border-white/10">
-                <span className="text-slate-400 block text-[9px] font-medium">Champion Reward</span>
-                <span className="font-bold text-purple-400 text-xs">₹5,000 Cash</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Footer Subtext */}
-          <div className="mt-4 pt-3 border-t border-slate-800 flex items-center justify-between text-[11px]">
-            <span className="text-slate-300 font-medium truncate max-w-[200px]">
-              {(challenges?.thisMonthVerifiedCount || stats?.approvedCount || 0) >= 150
-                ? '🏆 Monthly Champion Achieved!'
-                : `${Math.max(0, 150 - (challenges?.thisMonthVerifiedCount || stats?.approvedCount || 0))} more to unlock ₹5k 🏆`}
-            </span>
-            <span className="text-purple-400 font-bold flex-shrink-0">25% Royalty</span>
-          </div>
-        </div>
-
-      </div>
-
-      {/* Tier Progress & Daily 5-Venue Challenge Grid */}
+      {/* Royalty Programs 1 & 2 Progress Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
-        {/* Tier Progress Card */}
-        <div className="lg:col-span-7 bg-gradient-to-br from-primary-600 via-amber-600 to-orange-700 text-white p-6 sm:p-7 rounded-3xl shadow-xl flex flex-col justify-between relative overflow-hidden">
-          <div className="relative z-10">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black uppercase tracking-widest text-amber-200">Current Tier Level</span>
-              <span className="text-xs font-black px-3 py-1 bg-white/20 backdrop-blur-md rounded-full text-white">
-                {progress?.currentLevel || 'LV.1'} • {progress?.tierTitle || 'Venue Explorer'}
+        {/* Program 1 Card */}
+        <div className="lg:col-span-7 bg-slate-900 text-white p-6 sm:p-7 rounded-3xl shadow-xl border border-slate-800 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-black uppercase tracking-wider border border-amber-500/30">
+                <TrendingUp className="w-3.5 h-3.5" /> Royalty Program 1
               </span>
+              {activeProgram === 'program_1' && (
+                <span className="text-xs font-black px-3 py-1 bg-green-500/20 text-green-300 rounded-full border border-green-500/30">
+                  Active Plan
+                </span>
+              )}
             </div>
-            <h3 className="text-2xl sm:text-3xl font-black mt-3">
-              {progress?.approvedCount || 0} Verified Venues Approved
+            <h3 className="text-xl sm:text-2xl font-black mt-3">
+              ₹200 / Venue + 25% Platform Fee (1 Year)
             </h3>
-            <p className="text-xs text-amber-100 font-light mt-1">
-              List {Math.max(0, (progress?.nextTierTarget || 50) - (progress?.approvedCount || 0))} more verified venues to upgrade to next tier!
+            <p className="text-xs text-slate-300 mt-1">
+              1 month (30 days) me <strong>100 approved venues</strong> list karne par aapke listed venues par har booking ki platform fee ka <strong>25%</strong> next <strong>1 Year</strong> (listing date se) aapko milega.
             </p>
           </div>
 
-          <div className="mt-5 pt-4 border-t border-white/20 relative z-10">
-            <div className="flex justify-between text-xs font-bold mb-1.5 text-amber-100">
-              <span>Progress to Next Tier</span>
-              <span>{progress?.progressPercentage || 0}%</span>
+          <div className="mt-5 pt-4 border-t border-slate-800 space-y-2">
+            <div className="flex justify-between text-xs font-bold">
+              <span className="text-slate-300">1-Month Progress</span>
+              <span className="text-amber-300 font-mono">{monthlyCount} / {monthlyTarget} Venues ({monthlyProgress}%)</span>
             </div>
-            <div className="w-full h-2.5 bg-black/20 rounded-full overflow-hidden p-0.5">
+            <div className="w-full h-2.5 bg-black/40 rounded-full overflow-hidden p-0.5">
               <div
-                className="h-full bg-white rounded-full transition-all duration-500 shadow-sm"
-                style={{ width: `${progress?.progressPercentage || 0}%` }}
+                className="h-full bg-gradient-to-r from-amber-500 to-orange-500 rounded-full transition-all duration-500"
+                style={{ width: `${monthlyProgress}%` }}
               />
+            </div>
+            <div className="flex justify-between items-center pt-1">
+              <span className="text-[11px] text-slate-400">
+                {activeStatus.profitShareUnlocked
+                  ? '🔓 25% Booking Commission Unlocked!'
+                  : `${Math.max(0, monthlyTarget - monthlyCount)} more approved venues needed in 30 days`}
+              </span>
+              <Link href="/ambassador/challenges" className="text-xs font-bold text-amber-300 hover:underline inline-flex items-center gap-1">
+                Switch Plan <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
             </div>
           </div>
         </div>
 
-        {/* Daily 5-Venue Challenge Meter */}
+        {/* Program 2 Card */}
         <div className="lg:col-span-5 bg-white dark:bg-slate-900 p-6 sm:p-7 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600">
-                  <Zap className="w-4 h-4" />
+                <div className="p-2 rounded-xl bg-blue-100 dark:bg-blue-950/60 text-blue-600">
+                  <Film className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white">Daily 5-Venues Challenge</h4>
-                  <p className="text-[11px] text-slate-500">Earn +₹50 Bonus Per Venue Today</p>
+                  <h4 className="text-sm font-black text-slate-900 dark:text-white">Royalty Program 2</h4>
+                  <p className="text-[11px] text-slate-500">₹200 Listing + ₹100 Verified Reel</p>
                 </div>
               </div>
-              <span className="text-xs font-black text-amber-600 px-2 py-0.5 bg-amber-50 dark:bg-amber-950/40 rounded-full border border-amber-200 dark:border-amber-800">
-                +₹250 Bonus
-              </span>
+              {activeProgram === 'program_2' && (
+                <span className="text-xs font-black text-green-600 px-2.5 py-0.5 bg-green-50 dark:bg-green-950/40 rounded-full border border-green-200 dark:border-green-800">
+                  Active
+                </span>
+              )}
             </div>
 
             <div className="my-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex justify-between items-center">
               <div>
-                <p className="text-[11px] text-slate-500 font-semibold">Today&apos;s Verified Count</p>
+                <p className="text-[11px] text-slate-500 font-semibold">Verified Venue Reels</p>
                 <p className="text-xl font-black text-slate-900 dark:text-white mt-0.5">
-                  {challenges?.todayVerifiedCount || 0} / {challenges?.dailyTarget || 5}
+                  {activeStatus.verifiedReelsCount || 0} Reels
                 </p>
               </div>
               <div className="text-right">
-                <p className="text-[11px] text-slate-500 font-semibold">Daily Bonus Earned</p>
-                <p className="text-base font-black text-green-600 mt-0.5">
-                  ₹{challenges?.dailyBonusEarned || 0}
+                <p className="text-[11px] text-slate-500 font-semibold">Reel Bonus Earned</p>
+                <p className="text-base font-black text-emerald-600 mt-0.5">
+                  ₹{(stats?.reelBonusEarnings || 0).toLocaleString('en-IN')}
                 </p>
               </div>
             </div>
+            <p className="text-[11px] text-slate-500">
+              Total <strong>₹300/- per venue</strong> (with verified reel). No booking commission under Program 2.
+            </p>
           </div>
 
           <Link
             href="/ambassador/challenges"
-            className="w-full py-2 text-center rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center justify-center gap-1 mt-2"
+            className="w-full py-2.5 text-center rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center justify-center gap-1 mt-3"
           >
-            View Weekly &amp; Monthly Streaks <ChevronRight className="w-4 h-4" />
+            Manage Royalty Program <ChevronRight className="w-4 h-4" />
           </Link>
         </div>
       </div>
 
       {/* Main Metric Cards Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-        
         {/* Wallet Balance */}
         <div className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
           <div className="flex justify-between items-center mb-2">
@@ -407,10 +271,10 @@ export default function AmbassadorDashboardPage() {
           </p>
         </div>
 
-        {/* Instant Listing Rewards */}
+        {/* Listing Income (₹200/venue) */}
         <div className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
           <div className="flex justify-between items-center mb-2">
-            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">Instant Listing Income</span>
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">Listing Income</span>
             <div className="p-2 bg-amber-100 dark:bg-amber-950/60 text-amber-600 rounded-xl">
               <Award className="w-4 h-4" />
             </div>
@@ -418,14 +282,14 @@ export default function AmbassadorDashboardPage() {
           <p className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white">
             ₹{(stats?.instantListingEarnings || 0).toLocaleString('en-IN')}
           </p>
-          <p className="text-[11px] text-slate-500 mt-2.5 font-medium">From approved venue listings</p>
+          <p className="text-[11px] text-slate-500 mt-2.5 font-medium">₹200 per approved venue</p>
         </div>
 
-        {/* 25% Booking Revenue Share */}
+        {/* 25% Booking Share */}
         <div className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
           <div className="flex justify-between items-center mb-2">
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400">25% Booking Share</span>
-            <div className={`p-2 rounded-xl ${profitShareStatus?.profitShareUnlocked ? 'bg-purple-100 dark:bg-purple-950/60 text-purple-600' : 'bg-amber-100 dark:bg-amber-950/60 text-amber-600'}`}>
+            <div className={`p-2 rounded-xl ${activeStatus.profitShareUnlocked ? 'bg-purple-100 dark:bg-purple-950/60 text-purple-600' : 'bg-amber-100 dark:bg-amber-950/60 text-amber-600'}`}>
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
@@ -433,9 +297,9 @@ export default function AmbassadorDashboardPage() {
             <p className="text-2xl sm:text-3xl font-black text-purple-600">
               ₹{(stats?.bookingShareEarnings || 0).toLocaleString('en-IN')}
             </p>
-            {profitShareStatus?.profitShareUnlocked ? (
+            {activeStatus.profitShareUnlocked ? (
               <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-green-100 text-green-700">
-                🔓 1-Yr Active
+                🔓 Active
               </span>
             ) : (
               <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">
@@ -444,18 +308,15 @@ export default function AmbassadorDashboardPage() {
             )}
           </div>
           <p className="text-[11px] text-slate-500 mt-2 font-medium">
-            {profitShareStatus?.profitShareUnlocked
-              ? `Active for 1 Year (${profitShareStatus?.daysRemaining || 365} days left)`
-              : `Requires 7-Day Streak to unlock 1-Yr 25% Share (${profitShareStatus?.streakDaysCompleted || 0}/7 Days)`
-            }
+            {activeStatus.profitShareUnlocked
+              ? 'Program 1: 25% platform fee for 1 year/venue'
+              : `Program 1: ${monthlyCount}/100 venues in 30 days`}
           </p>
         </div>
       </div>
 
       {/* Tables: Recent Venues & Recent Rewards */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
-        {/* Recent Listed Venues */}
         <div className="lg:col-span-7 bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
           <div className="flex justify-between items-center">
             <div>
@@ -498,9 +359,7 @@ export default function AmbassadorDashboardPage() {
                   {recentVenues.map((v, idx) => (
                     <tr key={v._id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                       <td className="py-2.5 pr-3 font-semibold text-slate-500">{idx + 1}</td>
-                      <td className="py-2.5 font-bold text-slate-900 dark:text-white">
-                        {v.businessName}
-                      </td>
+                      <td className="py-2.5 font-bold text-slate-900 dark:text-white">{v.businessName}</td>
                       <td className="py-2.5 text-slate-500">{v.location?.city || 'N/A'}</td>
                       <td className="py-2.5">
                         {v.status === 'approved' ? (
@@ -564,9 +423,9 @@ export default function AmbassadorDashboardPage() {
                 >
                   <div className="overflow-hidden pr-2">
                     <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {r.rewardType === 'listing_reward' ? 'Instant Listing Reward' :
-                       r.rewardType === 'daily_challenge' ? 'Daily Challenge Bonus' :
-                       r.rewardType === 'booking_revenue_share' ? '25% Booking Profit Share' : 'Achievement Bonus'}
+                      {r.rewardType === 'listing_reward' ? 'Listing Reward (₹200)' :
+                       r.rewardType === 'reel_bonus' ? 'Reel Verification Bonus (₹100)' :
+                       r.rewardType === 'booking_revenue_share' ? '25% Platform Fee Share' : 'Reward Credit'}
                     </p>
                     <p className="text-[10px] text-slate-400 truncate mt-0.5">{r.description}</p>
                   </div>

@@ -1374,23 +1374,34 @@ exports.sendAmbassadorStatusEmail = async ({ email, name, ambassadorId, status, 
 exports.sendAmbassadorStreakUnlockEmail = async ({ email, name, rewardType, bonusAmount, expiryDate }) => {
   if (!email) return;
   try {
-    const isMonthly = rewardType === 'monthly_champion';
-    const streakName = isMonthly ? '30-Day Monthly Champion' : '7-Day Power Streak';
     const expStr = expiryDate ? new Date(expiryDate).toLocaleDateString('en-IN') : '1 Year';
+    const isProgram1 = rewardType === 'program_1_unlocked';
+    const streakName = isProgram1
+      ? 'Royalty Program 1 — 100 Venues Milestone'
+      : (rewardType === 'monthly_champion' ? '30-Day Monthly Champion' : '7-Day Power Streak');
+    const summaryText = isProgram1
+      ? `Congratulations! You have achieved <strong>100 approved venues within 1 month</strong> under <strong>Royalty Program 1</strong>. You now earn <strong>25% of RentalMeet's platform fee</strong> on bookings at your listed venues for 1 full year from each venue's listing date!`
+      : `Congratulations! You completed the <strong>${streakName}</strong> challenge. A bonus of <strong>₹${Number(bonusAmount || 0).toLocaleString('en-IN')}</strong> has been credited to your wallet and <strong>25% Booking Profit Share</strong> is now unlocked for 1 full year!`;
+    const rows = isProgram1
+      ? [
+          { label: 'Program', value: 'Royalty Program 1 (100 Venues / Month)' },
+          { label: 'Commission Unlocked', value: '25% of Platform Fee (1 Year / Venue)', style: 'color:#15803D;font-weight:800;' }
+        ]
+      : [
+          { label: 'Milestone', value: streakName },
+          { label: 'Cash Bonus Credited', value: `₹${Number(bonusAmount || 0).toLocaleString('en-IN')}`, style: 'color:#15803D;font-weight:800;' },
+          { label: '25% Profit Share Valid Until', value: expStr }
+        ];
     const html = getHtmlTemplate(
       `🏆 ${streakName} Unlocked!`,
       name || 'Ambassador Partner',
-      `Congratulations! You completed the <strong>${streakName}</strong> challenge. A bonus of <strong>₹${Number(bonusAmount || 0).toLocaleString('en-IN')}</strong> has been credited to your wallet and <strong>25% Booking Profit Share</strong> is now unlocked for 1 full year!`,
-      [
-        { label: 'Milestone', value: streakName },
-        { label: 'Cash Bonus Credited', value: `₹${Number(bonusAmount || 0).toLocaleString('en-IN')}`, style: 'color:#15803D;font-weight:800;' },
-        { label: '25% Profit Share Valid Until', value: expStr }
-      ]
+      summaryText,
+      rows
     );
 
     await exports.sendEmail({
       email,
-      subject: `🏆 ${streakName} Bonus & 25% Royalty Unlocked! - RentalMeet`,
+      subject: isProgram1 ? `🏆 25% Booking Commission Unlocked (Royalty Program 1) - RentalMeet` : `🏆 ${streakName} Bonus & 25% Royalty Unlocked! - RentalMeet`,
       html
     });
   } catch (err) {

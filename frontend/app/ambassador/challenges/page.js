@@ -3,285 +3,325 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
+import toast from 'react-hot-toast';
 import {
-  Zap,
-  Target,
-  Trophy,
-  Award,
+  TrendingUp,
+  Film,
   CheckCircle2,
-  Clock,
-  Flame,
-  ArrowRight,
-  Sparkles,
   PlusCircle,
-  AlertTriangle
+  AlertTriangle,
+  Sparkles,
+  Award,
+  IndianRupee,
+  ShieldCheck,
+  Loader2,
+  Building2
 } from 'lucide-react';
 
-export default function AmbassadorChallengesPage() {
+export default function AmbassadorRoyaltyProgramsPage() {
   const { token } = useAuthStore();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [switching, setSwitching] = useState('');
+
+  const fetchStatus = async () => {
+    if (!token) return;
+    setLoading(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/ambassador/dashboard`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const json = await res.json();
+      if (json.success) setData(json.data);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    if (!token) return;
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/ambassador/dashboard`, {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-      .then((r) => r.json())
-      .then((j) => {
-        if (j.success) setData(j.data);
-      })
-      .catch((err) => console.error(err))
-      .finally(() => setLoading(false));
+    fetchStatus();
   }, [token]);
 
-  const { challenges, profile, profitShareStatus } = data || {};
-  const todayCount = challenges?.todayVerifiedCount || 0;
-  const dailyTarget = 5;
+  const activeProgram = data?.royaltyStatus?.royaltyProgram || data?.profile?.royaltyProgram || 'program_1';
+  const royaltyStatus = data?.royaltyStatus || data?.profitShareStatus || {};
+  const monthlyCount = royaltyStatus.monthlyProgram1Venues || 0;
+  const monthlyTarget = royaltyStatus.monthlyTarget || 100;
+  const monthlyProgress = Math.min(100, Math.round((monthlyCount / monthlyTarget) * 100));
+  const verifiedReelsCount = royaltyStatus.verifiedReelsCount || 0;
 
-  const dailyProgress = Math.min(100, Math.round((todayCount / dailyTarget) * 100));
+  const handleSelectProgram = async (program) => {
+    if (!token || switching || activeProgram === program) return;
+    setSwitching(program);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/ambassador/royalty-program`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ royaltyProgram: program })
+      });
+      const json = await res.json();
+      if (json.success) {
+        toast.success(json.message || 'Royalty Program updated!');
+        await fetchStatus();
+      } else {
+        toast.error(json.message || 'Failed to update program');
+      }
+    } catch {
+      toast.error('Network error while switching program');
+    } finally {
+      setSwitching('');
+    }
+  };
 
   return (
     <div className="space-y-8 animate-fade-in">
-      
-      {/* Header */}
-      <div className="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white p-6 sm:p-8 rounded-3xl shadow-xl relative overflow-hidden">
+      {/* Header Banner */}
+      <div className="bg-gradient-to-r from-amber-500 via-primary-600 to-indigo-700 text-white p-6 sm:p-8 rounded-3xl shadow-xl relative overflow-hidden">
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-sm text-white text-xs font-bold uppercase tracking-wider mb-2">
-              <Flame className="w-3.5 h-3.5 text-amber-300" /> HIGH PERFORMANCE STREAKS
+              <Sparkles className="w-3.5 h-3.5 text-amber-200" /> Official Ambassador Earning Plans
             </div>
             <h1 className="text-2xl sm:text-3xl font-black">
-              Daily, Weekly &amp; <span className="text-amber-300">Monthly Challenges</span>
+              Royalty Programs <span className="text-amber-200">(Choose Plan 1 or Plan 2)</span>
             </h1>
-            <p className="text-xs text-blue-100 font-light mt-1 max-w-xl">
-              Accelerate your earnings with bonus payouts for consistent venue acquisition streaks.
+            <p className="text-xs text-amber-50 font-medium mt-1.5 max-w-2xl">
+              Har verified venue listing par flat <strong>₹200/-</strong> paayein. Apne kaam ke hisab se <strong>Royalty Program 1</strong> (Booking Commission) ya <strong>Royalty Program 2</strong> (Venue Reel Bonus) chunein.
             </p>
           </div>
 
           <Link
             href="/ambassador/add-venue"
-            className="px-6 py-3.5 bg-white text-slate-900 hover:bg-slate-100 rounded-2xl font-black text-xs flex items-center gap-2 shadow-lg active:scale-95 transition-all self-start sm:self-auto"
+            className="px-6 py-3.5 bg-white text-slate-900 hover:bg-slate-100 rounded-2xl font-black text-xs flex items-center gap-2 shadow-lg active:scale-95 transition-all self-start sm:self-auto flex-shrink-0"
           >
             <PlusCircle className="w-4 h-4 text-primary-600" /> List Venue Now
           </Link>
         </div>
       </div>
 
-      {/* Challenge Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        
-        {/* Challenge 1: Daily 5-Venues */}
-        <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-          <div>
-            <div className="flex justify-between items-center mb-4">
-              <div className="p-3 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-600">
-                <Zap className="w-6 h-6" />
+      {loading ? (
+        <div className="py-16 text-center">
+          <Loader2 className="w-8 h-8 animate-spin text-primary-500 mx-auto" />
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* OPTION 1: ROYALTY PROGRAM 1 */}
+          <div
+            className={`rounded-3xl p-6 sm:p-8 border-2 transition-all flex flex-col justify-between shadow-sm ${
+              activeProgram === 'program_1'
+                ? 'bg-gradient-to-b from-amber-50/70 to-white dark:from-amber-950/30 dark:to-slate-900 border-amber-500 shadow-amber-500/10'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-3 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-600">
+                    <TrendingUp className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-black uppercase tracking-wider text-amber-600">Option 1</span>
+                    <h2 className="text-xl font-black text-slate-900 dark:text-white">Royalty Program 1</h2>
+                  </div>
+                </div>
+                {activeProgram === 'program_1' && (
+                  <span className="px-3 py-1 rounded-full bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300 text-xs font-black inline-flex items-center gap-1 border border-green-200 dark:border-green-800">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Active Plan
+                  </span>
+                )}
               </div>
-              <span className="text-xs font-black text-amber-600 px-3 py-1 bg-amber-50 dark:bg-amber-950/40 rounded-full border border-amber-200">
-                Daily Streak
-              </span>
+
+              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                <strong>Listing + 25% Booking Commission:</strong> Venue listing income ke saath 1 saal tak har booking ki platform fee ka 25% hissa paayein.
+              </p>
+
+              {/* Key Highlights */}
+              <div className="my-5 grid grid-cols-2 gap-3">
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-100 dark:border-slate-700">
+                  <p className="text-[11px] text-slate-500 font-semibold">Per Venue Listing</p>
+                  <p className="text-2xl font-black text-amber-600 mt-1">₹200/-</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Instant on venue approval</p>
+                </div>
+                <div className="p-4 rounded-2xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800">
+                  <p className="text-[11px] text-purple-600 dark:text-purple-300 font-semibold">Booking Royalty</p>
+                  <p className="text-2xl font-black text-purple-700 dark:text-purple-300 mt-1">25% Share</p>
+                  <p className="text-[10px] text-purple-500 dark:text-purple-400 mt-0.5">Of platform fee for 1 Year</p>
+                </div>
+              </div>
+
+              {/* 100 Venues / Month Progress */}
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 mb-5">
+                <div className="flex justify-between text-xs font-bold mb-1.5">
+                  <span className="text-slate-600 dark:text-slate-300">1-Month Commission Target (100 Venues)</span>
+                  <span className="text-amber-600 font-black">{monthlyCount} / {monthlyTarget} Venues</span>
+                </div>
+                <div className="w-full h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-500 to-orange-500 rounded-full transition-all duration-300"
+                    style={{ width: `${monthlyProgress}%` }}
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2">
+                  {royaltyStatus.profitShareUnlocked
+                    ? `🔓 25% Booking Commission Unlocked! Valid for 1 year from each venue's listing date.`
+                    : `1 month (30 days) me ${Math.max(0, monthlyTarget - monthlyCount)} aur approved venues list karne par sabhi listed venues par 25% platform fee commission unlock hoga.`}
+                </p>
+              </div>
+
+              {/* Calculation Box */}
+              <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900/80 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
+                <p className="font-bold text-slate-800 dark:text-slate-200">Earning Calculation Example:</p>
+                <div className="flex justify-between">
+                  <span>100 Approved Venues × ₹200</span>
+                  <span className="font-bold">₹20,000/-</span>
+                </div>
+                <div className="flex justify-between text-purple-600 font-bold">
+                  <span>25% Platform Fee Share (Every Booking)</span>
+                  <span>+ 1 Year / Venue</span>
+                </div>
+                <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
+                <p className="text-[11px] text-slate-500">
+                  * Har listed venue ke approval/listing date se next 12 months (365 days) tak us venue ki har paid booking par RentalMeet platform fee ka 25% aapke wallet me credit hoga.
+                </p>
+              </div>
             </div>
 
-            <h3 className="text-xl font-black text-slate-900 dark:text-white">Daily 5-Venues Challenge</h3>
-            <p className="text-xs text-slate-500 mt-1">Minimum 5 Verified Venues in 1 Day.</p>
-
-            <div className="my-6 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-              <div className="flex justify-between text-xs font-bold text-slate-600 dark:text-slate-400 mb-1.5">
-                <span>Today&apos;s Progress</span>
-                <span className="text-slate-900 dark:text-white">{todayCount} / {dailyTarget} Venues</span>
-              </div>
-              <div className="w-full h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-amber-500 rounded-full transition-all duration-300"
-                  style={{ width: `${dailyProgress}%` }}
-                />
-              </div>
+            <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                disabled={activeProgram === 'program_1' || switching === 'program_1'}
+                onClick={() => handleSelectProgram('program_1')}
+                className={`w-full py-3.5 rounded-2xl font-black text-xs transition-all flex items-center justify-center gap-2 ${
+                  activeProgram === 'program_1'
+                    ? 'bg-green-600 text-white cursor-default'
+                    : 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-lg shadow-amber-500/20 active:scale-[0.99]'
+                }`}
+              >
+                {switching === 'program_1' ? (
+                  <><Loader2 className="w-4 h-4 animate-spin" /> Selecting Program 1...</>
+                ) : activeProgram === 'program_1' ? (
+                  <><CheckCircle2 className="w-4 h-4" /> Royalty Program 1 Selected</>
+                ) : (
+                  'Select Royalty Program 1'
+                )}
+              </button>
             </div>
-
-            <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-              <p className="font-bold text-slate-800 dark:text-slate-200 mb-1">Sample Payout Calculation:</p>
-              <div className="flex justify-between">
-                <span>5 × ₹100</span>
-                <span className="font-bold">₹500/-</span>
-              </div>
-              <div className="flex justify-between text-amber-600 font-bold">
-                <span>Bonus 5 × ₹50</span>
-                <span>₹250/-</span>
-              </div>
-              <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
-              <div className="flex justify-between text-sm font-black text-slate-900 dark:text-white">
-                <span>Total Potential:</span>
-                <span className="text-green-600">₹750/- Per Day</span>
-              </div>
-            </div>
-
-            <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-3 italic">
-              *Note - You will get ₹50/- bonus for listing each venue after 5 venues in a day (verified on same day).
-            </p>
           </div>
 
-          <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
-            {todayCount >= dailyTarget ? (
-              <span className="text-xs font-bold text-green-600 flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4" /> Today&apos;s Goal Achieved! Bonus Credited.
-              </span>
-            ) : (
-              <span className="text-xs font-medium text-slate-400">
-                {dailyTarget - todayCount} more venues needed today for +₹250 bonus.
-              </span>
-            )}
+          {/* OPTION 2: ROYALTY PROGRAM 2 */}
+          <div
+            className={`rounded-3xl p-6 sm:p-8 border-2 transition-all flex flex-col justify-between shadow-sm ${
+              activeProgram === 'program_2'
+                ? 'bg-gradient-to-b from-blue-50/70 to-white dark:from-blue-950/30 dark:to-slate-900 border-blue-500 shadow-blue-500/10'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-3 rounded-2xl bg-blue-100 dark:bg-blue-950/60 text-blue-600">
+                    <Film className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-black uppercase tracking-wider text-blue-600">Option 2</span>
+                    <h2 className="text-xl font-black text-slate-900 dark:text-white">Royalty Program 2</h2>
+                  </div>
+                </div>
+                {activeProgram === 'program_2' && (
+                  <span className="px-3 py-1 rounded-full bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300 text-xs font-black inline-flex items-center gap-1 border border-green-200 dark:border-green-800">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Active Plan
+                  </span>
+                )}
+              </div>
+
+              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                <strong>Listing + Verified Reel Bonus:</strong> Har venue listing par ₹200 aur saath me 1 venue reel upload karke verify hone par ₹100 extra paayein. <strong>(Isme booking commission nahi rahega)</strong>
+              </p>
+
+              {/* Key Highlights */}
+              <div className="my-5 grid grid-cols-2 gap-3">
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-100 dark:border-slate-700">
+                  <p className="text-[11px] text-slate-500 font-semibold">Per Venue Listing</p>
+                  <p className="text-2xl font-black text-blue-600 mt-1">₹200/-</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">On venue approval</p>
+                </div>
+                <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800">
+                  <p className="text-[11px] text-emerald-600 dark:text-emerald-300 font-semibold">+ 1 Verified Reel</p>
+                  <p className="text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-1">+ ₹100/-</p>
+                  <p className="text-[10px] text-emerald-500 dark:text-emerald-400 mt-0.5">Total ₹300/- per venue</p>
+                </div>
+              </div>
+
+              {/* Reel Verification Summary Box */}
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 mb-5 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-slate-700 dark:text-slate-200">Verified Venue Reels</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Add Venue karte waqt ya My Venues se reel upload karein.
+                  </p>
+                </div>
+                <div className="text-right flex-shrink-0">
+                  <p className="text-xl font-black text-blue-600">{verifiedReelsCount}</p>
+                  <p className="text-[10px] text-slate-400 font-bold">₹{(verifiedReelsCount * 100).toLocaleString('en-IN')} earned</p>
+                </div>
+              </div>
+
+              {/* Calculation Box */}
+              <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900/80 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
+                <p className="font-bold text-slate-800 dark:text-slate-200">Earning Calculation Example:</p>
+                <div className="flex justify-between">
+                  <span>1 Approved Venue Listing</span>
+                  <span className="font-bold">₹200/-</span>
+                </div>
+                <div className="flex justify-between text-emerald-600 font-bold">
+                  <span>1 Venue Reel (Admin Verified hone par)</span>
+                  <span>+ ₹100/-</span>
+                </div>
+                <div className="flex justify-between text-sm font-black text-slate-900 dark:text-white pt-1 border-t border-slate-100 dark:border-slate-800">
+                  <span>Total Per Venue (With Verified Reel):</span>
+                  <span className="text-green-600">₹300/-</span>
+                </div>
+                <p className="text-[11px] text-red-500 dark:text-red-400 font-semibold pt-1">
+                  * Note: Royalty Program 2 ke venues par 25% booking commission लागू (applicable) nahi hoga.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                disabled={activeProgram === 'program_2' || switching === 'program_2'}
+                onClick={() => handleSelectProgram('program_2')}
+                className={`w-full py-3.5 rounded-2xl font-black text-xs transition-all flex items-center justify-center gap-2 ${
+                  activeProgram === 'program_2'
+                    ? 'bg-green-600 text-white cursor-default'
+                    : 'bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-600/20 active:scale-[0.99]'
+                }`}
+              >
+                {switching === 'program_2' ? (
+                  <><Loader2 className="w-4 h-4 animate-spin" /> Selecting Program 2...</>
+                ) : activeProgram === 'program_2' ? (
+                  <><CheckCircle2 className="w-4 h-4" /> Royalty Program 2 Selected</>
+                ) : (
+                  'Select Royalty Program 2'
+                )}
+              </button>
+            </div>
           </div>
         </div>
+      )}
 
-        {/* Challenge 2: 7-Day Power Streak */}
-        <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-          <div>
-            <div className="flex justify-between items-center mb-4">
-              <div className="p-3 rounded-2xl bg-blue-100 dark:bg-blue-950/60 text-blue-600">
-                <Target className="w-6 h-6" />
-              </div>
-              <span className="text-xs font-black text-blue-600 px-3 py-1 bg-blue-50 dark:bg-blue-950/40 rounded-full border border-blue-200">
-                Weekly Streak
-              </span>
-            </div>
-
-            <h3 className="text-xl font-black text-slate-900 dark:text-white">7-Day Power Streak</h3>
-            <p className="text-xs text-slate-500 mt-1">5 Venues Daily or 35 Venues per Week.</p>
-
-            <div className="my-6 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-              <p className="text-xs text-slate-500 font-semibold mb-1">Fixed Incentive</p>
-              <p className="text-2xl font-black text-blue-600">₹1,000/- Fixed</p>
-            </div>
-
-            <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-              <p className="font-bold text-slate-800 dark:text-slate-200 mb-1">Sample Payout Calculation:</p>
-              <div className="flex justify-between">
-                <span>35 × ₹100:</span>
-                <span className="font-bold">₹3,500/-</span>
-              </div>
-              <div className="flex justify-between text-amber-600 font-bold">
-                <span>Bonus 35 × ₹50:</span>
-                <span>₹1,750/-</span>
-              </div>
-              <div className="flex justify-between text-blue-600 font-bold">
-                <span>Fixed Incentive:</span>
-                <span>₹1,000/-</span>
-              </div>
-              <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
-              <div className="flex justify-between text-sm font-black text-slate-900 dark:text-white">
-                <span>Total Potential:</span>
-                <span className="text-green-600">₹6,250/- Per Week</span>
-              </div>
-            </div>
-
-            <div className="mt-3 p-2.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-xs font-bold text-purple-700 dark:text-purple-300">
-              ⚡ Unlock 25% Royalty Income for 12 Months
-            </div>
-          </div>
-
-          <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-400">
-            Payout processed weekly every Monday.
-          </div>
-        </div>
-
-        {/* Challenge 3: 30-Day Monthly Champion */}
-        <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-          <div>
-            <div className="flex justify-between items-center mb-4">
-              <div className="p-3 rounded-2xl bg-purple-100 dark:bg-purple-950/60 text-purple-600">
-                <Trophy className="w-6 h-6" />
-              </div>
-              <span className="text-xs font-black text-purple-600 px-3 py-1 bg-purple-50 dark:bg-purple-950/40 rounded-full border border-purple-200">
-                Monthly Champion
-              </span>
-            </div>
-
-            <h3 className="text-xl font-black text-slate-900 dark:text-white">30-Day Venue Champion</h3>
-            <p className="text-xs text-slate-500 mt-1">150 Venues in 1 Month.</p>
-
-            <div className="my-6 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-              <p className="text-xs text-slate-500 font-semibold mb-1">Fixed Monthly Incentive</p>
-              <p className="text-2xl font-black text-purple-600">₹5,000/- Fixed</p>
-            </div>
-
-            <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
-              <p className="font-bold text-slate-800 dark:text-slate-200">Sample Payout Calculation:</p>
-              <div className="flex justify-between">
-                <span>50 × ₹100 (Lv-1):</span>
-                <span>₹5,000/-</span>
-              </div>
-              <div className="flex justify-between">
-                <span>50 × ₹125 (Lv-2):</span>
-                <span>₹6,250/-</span>
-              </div>
-              <div className="flex justify-between">
-                <span>50 × ₹150 (Lv-3):</span>
-                <span>₹7,500/-</span>
-              </div>
-              <div className="flex justify-between text-amber-600 font-bold">
-                <span>Bonus 150 × ₹50:</span>
-                <span>₹7,500/-</span>
-              </div>
-              <div className="flex justify-between text-purple-600 font-bold">
-                <span>Fixed Incentive:</span>
-                <span>₹5,000/-</span>
-              </div>
-              <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
-              <div className="flex justify-between text-sm font-black text-slate-900 dark:text-white">
-                <span>Total Potential:</span>
-                <span className="text-green-600">₹36,250/- Per Month</span>
-              </div>
-            </div>
-
-            <div className="mt-3 p-2.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-xs font-bold text-purple-700 dark:text-purple-300">
-              🏆 Unlock 25% Royalty Income for 12 Months
-            </div>
-          </div>
-
-          <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-400">
-            Monthly awards announced on the 1st of following month.
-          </div>
-        </div>
-      </div>
-
-      {/* 7-DAYS or 30-DAYS POWER STREAK UNLOCKABLE REWARD (2 CARDS) */}
-      <div className="bg-slate-900 text-white p-6 sm:p-8 rounded-3xl border border-purple-800/40 shadow-xl space-y-6">
-        <div>
-          <span className="text-xs font-black uppercase tracking-wider text-amber-400">
-            7-DAYS or 30-DAYS POWER STREAK UNLOCKABLE REWARD
-          </span>
-          <h2 className="text-xl sm:text-2xl font-black mt-1">
-            25% Share of Platform Profit For 1 Full Year (365 Days)
-          </h2>
-          <p className="text-xs text-slate-300 font-light mt-1">
-            Your earning does not stop at venue listing. Complete your <strong>7-Days or 30-Days Power Streak</strong> to unlock a <strong>25% cut of RentalMeet&apos;s profit</strong> on every customer booking across all your listed venues for a full 12 months (1 Year).
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="p-5 rounded-2xl bg-slate-800/90 border border-amber-500/40 space-y-2">
-            <span className="text-xs font-bold text-amber-400">Option 1: 7-Day Power Streak</span>
-            <p className="text-sm font-bold text-white">5 Venues Daily OR 35 Venues in a Week</p>
-            <p className="text-xs text-slate-300">Unlocks ₹1,000 Cash Bonus + 25% Recurring Profit Share on all bookings for 1 Full Year (365 Days)!</p>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-slate-800/90 border border-purple-500/40 space-y-2">
-            <span className="text-xs font-bold text-purple-400">Option 2: 30-Day Venue Champion</span>
-            <p className="text-sm font-bold text-white">150 Venues in 1 Month</p>
-            <p className="text-xs text-slate-300">Unlocks ₹5,000 Cash Bonus + 25% Recurring Profit Share on all bookings for 1 Full Year (365 Days)!</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Inactivity & Disqualification Warning Card */}
+      {/* Important Ambassador Inactivity Rules */}
       <div className="p-5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-slate-700 dark:text-slate-300 space-y-1.5">
         <p className="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
-          <AlertTriangle className="w-4 h-4 text-amber-600" /> Important Ambassador Inactivity Rules:
+          <AlertTriangle className="w-4 h-4 text-amber-600" /> Important Ambassador Rules:
         </p>
-        <p>• <strong>Inactive Ambassador:</strong> If you do not list even 1 venue within 30 days, your Ambassador ID will be blocked/deactivated.</p>
-        <p>• <strong>Reactivation Fee:</strong> To reactivate a blocked/deactivated Ambassador ID, a fee of ₹500/- must be paid.</p>
-        <p>• <strong>Repeated Inactivity:</strong> If inactive again for 30 days after reactivation, the ID will be permanently deactivated without refund.</p>
+        <p>• <strong>Venue Approval Rate:</strong> Both Royalty Program 1 and Program 2 pay flat <strong>₹200/-</strong> upon venue approval.</p>
+        <p>• <strong>Inactive Ambassador Rule:</strong> If you do not list even 1 venue within 30 days, your Ambassador ID may be deactivated (Reactivation fee: ₹500/-).</p>
       </div>
     </div>
   );

@@ -68,6 +68,24 @@ const venueSchema = new mongoose.Schema({
   ambassadorProfitShareExpiresAt: {
     type: Date
   },
+  ambassadorProgram: {
+    type: String,
+    enum: ['program_1', 'program_2', 'legacy'],
+    default: 'program_1'
+  },
+  ambassadorReel: {
+    url: { type: String, default: '' },
+    publicId: { type: String, default: '' },
+    status: {
+      type: String,
+      enum: ['none', 'pending', 'approved', 'rejected'],
+      default: 'none'
+    },
+    rejectionReason: { type: String, default: '' },
+    submittedAt: { type: Date },
+    verifiedAt: { type: Date },
+    verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+  },
   
   // SKU for URL-friendly unique identifier
   sku: {

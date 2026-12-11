@@ -1414,17 +1414,12 @@ export default function AdminAmbassadorsPage() {
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold text-gray-700 block mb-1">Assign Tier / Level</label>
-                    <select
-                      value={customLevel}
-                      onChange={(e) => setCustomLevel(e.target.value)}
-                      className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-semibold"
-                    >
-                      <option value="LV.1 Venue Explorer">LV.1 Venue Explorer (₹100/venue)</option>
-                      <option value="LV.2 Venue Champion">LV.2 Venue Champion (₹125/venue)</option>
-                      <option value="LV.3 Venue Master">LV.3 Venue Master (₹150/venue)</option>
-                      <option value="LV.4 City Venue Partner">LV.4 City Venue Partner (₹200/venue)</option>
-                    </select>
+                    <label className="text-xs font-bold text-gray-700 block mb-1">Selected Royalty Program</label>
+                    <div className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-semibold bg-gray-50 text-gray-700">
+                      {selectedAmbassador?.royaltyProgram === 'program_2'
+                        ? 'Royalty Program 2 (₹200/venue + ₹100 Verified Reel)'
+                        : 'Royalty Program 1 (₹200/venue + 25% Comm. @ 100/mo)'}
+                    </div>
                   </div>
                 </div>
 

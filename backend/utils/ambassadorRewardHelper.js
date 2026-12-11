@@ -3,43 +3,88 @@ const User = require('../models/User');
 const AmbassadorProfile = require('../models/AmbassadorProfile');
 const AmbassadorReward = require('../models/AmbassadorReward');
 const { sendAmbassadorStreakUnlockEmail } = require('./emailService');
+const { startOfDayIST } = require('./istDate');
+
+const LISTING_REWARD_AMOUNT = 200;
+const REEL_BONUS_AMOUNT = 100;
+const PROGRAM_1_MONTHLY_TARGET = 100;
+const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const ONE_MONTH_DAYS = 30;
 
 /**
- * Get Level and Listing Rate based on total approved venues
- * Level-1: Venue Ambassador (0-50 Verified Venues) -> Rs. 100/-
- * Level-2: Venue Explorer (51-100 Verified Venues) -> Rs. 125/-
- * Level-3: Venue Champion (101-150 Verified Venues) -> Rs. 150/-
- * Level-4: Venue Master (150+ Verified Venues) -> Rs. 200/-
+ * Legacy helper kept for backward compatibility with older callers.
+ * Under the unified Royalty Program 1 & 2 rules, every approved venue earns flat Rs. 200.
  */
-const getAmbassadorTier = (approvedCount) => {
-  if (approvedCount > 150) {
-    return { level: 'LV.4', title: 'Venue Master', rate: 200 };
-  } else if (approvedCount >= 101) {
-    return { level: 'LV.3', title: 'Venue Champion', rate: 150 };
-  } else if (approvedCount >= 51) {
-    return { level: 'LV.2', title: 'Venue Explorer', rate: 125 };
-  } else {
-    return { level: 'LV.1', title: 'Venue Ambassador', rate: 100 };
-  }
+const getAmbassadorTier = () => ({
+  level: 'PRO',
+  title: 'RentalMeet Ambassador',
+  rate: LISTING_REWARD_AMOUNT
+});
+
+const getAmbassadorBadge = (approvedCount = 0) => {
+  if (approvedCount >= 100) return 'Royalty Partner';
+  return 'Active Partner';
 };
 
 /**
- * Get Badge based on total approved venues
+ * Credit Rs. 100 Reel Verification Bonus for Royalty Program 2 venues
+ * once BOTH the venue is approved AND the uploaded reel is verified by Admin.
  */
-const getAmbassadorBadge = (approvedCount) => {
-  if (approvedCount > 150) {
-    return 'City Legend';
-  } else if (approvedCount >= 101) {
-    return 'Gold Master';
-  } else if (approvedCount >= 51) {
-    return 'Silver Champion';
-  } else {
-    return 'Bronze Explorer';
+const processVenueReelReward = async (venueId, existingProfile = null) => {
+  const venue = await Venue.findById(venueId);
+  if (!venue || !venue.ambassador) return null;
+
+  const program = venue.ambassadorProgram || 'program_1';
+  if (program !== 'program_2') {
+    return { ineligible: true, message: 'Reel bonus applies only to Royalty Program 2 venues.' };
   }
+
+  if (venue.status !== 'approved') {
+    return { pendingVenueApproval: true, message: 'Reel bonus unlocks once the venue listing is also approved.' };
+  }
+
+  if (venue.ambassadorReel?.status !== 'approved') {
+    return { pendingReelVerification: true, message: 'Reel is not yet verified by admin.' };
+  }
+
+  const existingReelReward = await AmbassadorReward.findOne({
+    venue: venue._id,
+    rewardType: 'reel_bonus'
+  });
+  if (existingReelReward) {
+    return { alreadyCredited: true, reward: existingReelReward };
+  }
+
+  const profile = existingProfile || (await AmbassadorProfile.findOne({ user: venue.ambassador }));
+  if (!profile) return null;
+
+  const reelReward = await AmbassadorReward.create({
+    ambassador: venue.ambassador,
+    profile: profile._id,
+    rewardType: 'reel_bonus',
+    program: 'program_2',
+    venue: venue._id,
+    amount: REEL_BONUS_AMOUNT,
+    description: `Royalty Program 2 Reel Verification Bonus for ${venue.businessName} (₹${REEL_BONUS_AMOUNT})`
+  });
+
+  profile.walletBalance = (profile.walletBalance || 0) + REEL_BONUS_AMOUNT;
+  profile.totalEarnings = (profile.totalEarnings || 0) + REEL_BONUS_AMOUNT;
+  if (!existingProfile) await profile.save();
+
+  return {
+    success: true,
+    reelReward,
+    newWalletBalance: profile.walletBalance
+  };
 };
 
 /**
- * Process listing reward & daily challenge bonus when a venue is approved by Admin
+ * Process listing reward when a venue is approved by Admin:
+ * - Both Royalty Program 1 & Program 2: Rs. 200 instant credit on venue approval.
+ * - Royalty Program 1: If 100 approved Program-1 venues reached within 1 month (30 days),
+ *   unlocks 25% of booking platform fee per venue for 1 full year from each venue's listing date.
+ * - Royalty Program 2: If Reel is already approved, also credits Rs. 100 reel_bonus (total Rs. 300). No booking commission.
  */
 const processVenueApprovalReward = async (venueId) => {
   try {
@@ -53,214 +98,99 @@ const processVenueApprovalReward = async (venueId) => {
       return null;
     }
 
-    // Check if listing reward already awarded for this venue
+    const program = ['program_1', 'program_2'].includes(venue.ambassadorProgram)
+      ? venue.ambassadorProgram
+      : (profile.royaltyProgram || 'program_1');
+
+    if (venue.ambassadorProgram !== program) {
+      venue.ambassadorProgram = program;
+    }
+
     const existingListingReward = await AmbassadorReward.findOne({
       venue: venue._id,
       rewardType: 'listing_reward'
     });
 
+    const now = new Date();
+
     if (existingListingReward) {
-      return { message: 'Reward already processed for this venue' };
+      let reelResult = null;
+      if (program === 'program_2' && venue.ambassadorReel?.status === 'approved') {
+        reelResult = await processVenueReelReward(venue._id, profile);
+        if (reelResult?.success) await profile.save();
+      }
+      return {
+        message: 'Listing reward already processed for this venue',
+        reelResult
+      };
     }
 
-    // Determine current tier & listing reward amount
-    const currentApprovedCount = profile.totalVenuesApproved || 0;
-    const tier = getAmbassadorTier(currentApprovedCount);
-    const listingRewardAmount = tier.rate;
-
-    // Create Instant Listing Reward
     const listingReward = await AmbassadorReward.create({
       ambassador: venue.ambassador,
       profile: profile._id,
       rewardType: 'listing_reward',
+      program,
       venue: venue._id,
-      amount: listingRewardAmount,
-      description: `Instant Listing Reward for verified venue: ${venue.businessName} (${tier.level} - ₹${listingRewardAmount})`,
-      levelAtReward: tier.level
+      amount: LISTING_REWARD_AMOUNT,
+      description: `${program === 'program_2' ? 'Royalty Program 2' : 'Royalty Program 1'} Listing Reward for verified venue: ${venue.businessName} (₹${LISTING_REWARD_AMOUNT})`
     });
 
-    // Update Venue Attribution & 12-Month Profit Share Window
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000); // 12 months
-    venue.ambassadorListingApprovedAt = now;
-    venue.ambassadorProfitShareExpiresAt = expiresAt;
+    // Listing approval date starts the 1-year commission window for Program 1 venues
+    venue.ambassadorListingApprovedAt = venue.ambassadorListingApprovedAt || now;
+    if (program === 'program_1') {
+      venue.ambassadorProfitShareExpiresAt = new Date(venue.ambassadorListingApprovedAt.getTime() + ONE_YEAR_MS);
+    } else {
+      venue.ambassadorProfitShareExpiresAt = null;
+    }
     await venue.save();
 
-    // Update Ambassador Profile metrics
-    const newApprovedCount = currentApprovedCount + 1;
-    const newTier = getAmbassadorTier(newApprovedCount);
-    const newBadge = getAmbassadorBadge(newApprovedCount);
+    const approvedCount = await Venue.countDocuments({ ambassador: venue.ambassador, status: 'approved' });
+    profile.totalVenuesApproved = approvedCount;
+    profile.badge = getAmbassadorBadge(approvedCount);
+    profile.walletBalance = (profile.walletBalance || 0) + LISTING_REWARD_AMOUNT;
+    profile.totalEarnings = (profile.totalEarnings || 0) + LISTING_REWARD_AMOUNT;
 
-    profile.totalVenuesApproved = newApprovedCount;
-    profile.assignedLevel = newTier.level;
-    profile.badge = newBadge;
-    profile.walletBalance = (profile.walletBalance || 0) + listingRewardAmount;
-    profile.totalEarnings = (profile.totalEarnings || 0) + listingRewardAmount;
-
-    // Daily 5-Venue Challenge Check (IST / Asia/Kolkata)
-    const { startOfDayIST, endOfDayIST } = require('./istDate');
-    const startOfDay = startOfDayIST(now);
-    const endOfDay = endOfDayIST(now);
-
-    const todayRewardsCount = await AmbassadorReward.countDocuments({
-      ambassador: venue.ambassador,
-      rewardType: 'listing_reward',
-      createdAt: { $gte: startOfDay, $lte: endOfDay }
-    });
-
-    // Daily 5-Venue Challenge & extra ₹50/venue bonus after 5 venues in a day
-    if (todayRewardsCount === 5) {
-      const existingDailyBonus = await AmbassadorReward.findOne({
+    // Program 1: Check 100 approved Program-1 venues within 1 month (rolling 30 IST days)
+    if (program === 'program_1') {
+      const thirtyDaysAgo = startOfDayIST(new Date(now.getTime() - (ONE_MONTH_DAYS - 1) * 24 * 60 * 60 * 1000));
+      const monthlyProgram1Count = await AmbassadorReward.countDocuments({
         ambassador: venue.ambassador,
-        rewardType: 'daily_challenge',
-        createdAt: { $gte: startOfDay, $lte: endOfDay }
-      });
-
-      if (!existingDailyBonus) {
-        const challengeBonusAmount = 250; // Rs. 50 bonus x 5 venues = Rs. 250
-        await AmbassadorReward.create({
-          ambassador: venue.ambassador,
-          profile: profile._id,
-          rewardType: 'daily_challenge',
-          amount: challengeBonusAmount,
-          description: `Daily 5-Venues Challenge Bonus completed on ${todayStr} (₹50 x 5 = ₹250 bonus)`
-        });
-
-        profile.walletBalance += challengeBonusAmount;
-        profile.totalEarnings += challengeBonusAmount;
-        profile.dailyStreak = {
-          date: todayStr,
-          approvedCount: todayRewardsCount,
-          bonusAwarded: true
-        };
-      }
-    } else if (todayRewardsCount > 5) {
-      // Extra ₹50 bonus for each venue listed after 5 venues in a single day
-      const extraBonusAmount = 50;
-      await AmbassadorReward.create({
-        ambassador: venue.ambassador,
-        profile: profile._id,
-        rewardType: 'daily_challenge',
-        amount: extraBonusAmount,
-        description: `Daily Extra Venue Bonus for venue #${todayRewardsCount} on ${todayStr} (+₹50 bonus)`
-      });
-
-      profile.walletBalance += extraBonusAmount;
-      profile.totalEarnings += extraBonusAmount;
-    }
-
-    // 7-Day Power Streak Check (+₹1,000 bonus + 25% Royalty Unlock for 12 Months)
-    // 5 venues daily or 35 venues per week
-    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    const venuesPast7Days = await AmbassadorReward.countDocuments({
-      ambassador: venue.ambassador,
-      rewardType: 'listing_reward',
-      createdAt: { $gte: sevenDaysAgo }
-    });
-    const dailyChallengesPast7Days = await AmbassadorReward.countDocuments({
-      ambassador: venue.ambassador,
-      rewardType: 'daily_challenge',
-      createdAt: { $gte: sevenDaysAgo }
-    });
-
-    if (venuesPast7Days >= 35 || dailyChallengesPast7Days >= 7) {
-      const existingWeeklyBonus = await AmbassadorReward.findOne({
-        ambassador: venue.ambassador,
-        rewardType: 'weekly_streak',
-        createdAt: { $gte: sevenDaysAgo }
-      });
-
-      if (!existingWeeklyBonus) {
-        const weeklyBonusAmount = 1000; // ₹1,000 bonus
-        await AmbassadorReward.create({
-          ambassador: venue.ambassador,
-          profile: profile._id,
-          rewardType: 'weekly_streak',
-          amount: weeklyBonusAmount,
-          description: `7-Day Power Streak Bonus completed (35 venues / 7-day streak - ₹1,000 cash reward + 25% 1-Year Royalty Unlock)`
-        });
-
-        profile.walletBalance += weeklyBonusAmount;
-        profile.totalEarnings += weeklyBonusAmount;
-        
-        // UNLOCK 25% BOOKING PROFIT SHARE FOR 1 YEAR (365 DAYS)
-        profile.profitShareUnlocked = true;
-        profile.profitShareUnlockedAt = now;
-        profile.profitShareExpiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
-        const { toISTDateKey } = require('./istDate');
-        profile.weeklyStreak = {
-          weekStart: toISTDateKey(sevenDaysAgo),
-          approvedCount: venuesPast7Days,
-          bonusAwarded: true
-        };
-
-        console.log(`[AMBASSADOR STREAK] ⚡ 7-Day Power Streak Bonus of ₹1,000 & 1-Year 25% Profit Share UNLOCKED for ambassador: ${venue.ambassador}`);
-        User.findById(venue.ambassador).select('name email').lean()
-          .then((u) => sendAmbassadorStreakUnlockEmail({
-            email: profile.personalInfo?.email || u?.email,
-            name: profile.personalInfo?.fullName || u?.name,
-            rewardType: 'weekly_streak',
-            bonusAmount: weeklyBonusAmount,
-            expiryDate: profile.profitShareExpiresAt
-          }))
-          .catch(() => {});
-      }
-    }
-
-    // 30-Day Monthly Champion Check (+₹5,000 bonus + 25% Royalty Unlock for 12 Months)
-    // 150 venues in 1 month
-    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-    const venuesApprovedPast30Days = await AmbassadorReward.countDocuments({
-      ambassador: venue.ambassador,
-      rewardType: 'listing_reward',
-      createdAt: { $gte: thirtyDaysAgo }
-    });
-
-    if (venuesApprovedPast30Days >= 150) {
-      const existingMonthlyBonus = await AmbassadorReward.findOne({
-        ambassador: venue.ambassador,
-        rewardType: 'monthly_champion',
+        rewardType: 'listing_reward',
+        program: { $in: ['program_1', null] },
         createdAt: { $gte: thirtyDaysAgo }
       });
 
-      if (!existingMonthlyBonus) {
-        const monthlyBonusAmount = 5000; // ₹5,000 bonus
-        await AmbassadorReward.create({
-          ambassador: venue.ambassador,
-          profile: profile._id,
-          rewardType: 'monthly_champion',
-          amount: monthlyBonusAmount,
-          description: `30-Day Monthly Champion Bonus completed (150+ verified venues - ₹5,000 cash reward + 25% 1-Year Royalty Unlock)`
-        });
-
-        profile.walletBalance += monthlyBonusAmount;
-        profile.totalEarnings += monthlyBonusAmount;
-
-        // UNLOCK 25% BOOKING PROFIT SHARE FOR 1 YEAR (365 DAYS)
+      if (monthlyProgram1Count >= PROGRAM_1_MONTHLY_TARGET && !profile.profitShareUnlocked) {
         profile.profitShareUnlocked = true;
         profile.profitShareUnlockedAt = now;
-        profile.profitShareExpiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
+        profile.profitShareExpiresAt = new Date(now.getTime() + ONE_YEAR_MS);
 
-        console.log(`[AMBASSADOR STREAK] 🏆 30-Day Monthly Champion Bonus of ₹5,000 & 1-Year 25% Profit Share UNLOCKED for ambassador: ${venue.ambassador}`);
+        console.log(`[AMBASSADOR PROGRAM 1] 25% Booking Commission UNLOCKED for ambassador ${venue.ambassador} (${monthlyProgram1Count}/100 venues in 30 days)`);
         User.findById(venue.ambassador).select('name email').lean()
           .then((u) => sendAmbassadorStreakUnlockEmail({
             email: profile.personalInfo?.email || u?.email,
             name: profile.personalInfo?.fullName || u?.name,
-            rewardType: 'monthly_champion',
-            bonusAmount: monthlyBonusAmount,
+            rewardType: 'program_1_unlocked',
+            bonusAmount: 0,
             expiryDate: profile.profitShareExpiresAt
           }))
           .catch(() => {});
       }
+    }
+
+    // Program 2: If admin verified the reel before approving the venue, credit Rs. 100 bonus too
+    let reelResult = null;
+    if (program === 'program_2' && venue.ambassadorReel?.status === 'approved') {
+      reelResult = await processVenueReelReward(venue._id, profile);
     }
 
     await profile.save();
 
     return {
       success: true,
+      program,
       listingReward,
-      currentLevel: newTier.level,
-      badge: newBadge,
+      reelResult,
       newWalletBalance: profile.walletBalance
     };
   } catch (error) {
@@ -270,90 +200,66 @@ const processVenueApprovalReward = async (venueId) => {
 };
 
 /**
- * Get current 7-Day Streak and 25% 1-Year Profit Share Status for an Ambassador
+ * Get current Royalty Program 1 & Program 2 status for an Ambassador
  */
-const getAmbassadorStreakAndProfitShareStatus = async (ambassadorId) => {
+const getAmbassadorRoyaltyStatus = async (ambassadorId) => {
   try {
     const profile = await AmbassadorProfile.findOne({ user: ambassadorId });
     if (!profile) return null;
 
     const now = new Date();
-    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const thirtyDaysAgo = startOfDayIST(new Date(now.getTime() - (ONE_MONTH_DAYS - 1) * 24 * 60 * 60 * 1000));
 
-    const { startOfDayIST, endOfDayIST } = require('./istDate');
-    const startOfDay = startOfDayIST(now);
-    const endOfDay = endOfDayIST(now);
+    const [monthlyProgram1Venues, totalProgram1Venues, totalProgram2Venues, verifiedReelsCount] = await Promise.all([
+      AmbassadorReward.countDocuments({
+        ambassador: ambassadorId,
+        rewardType: 'listing_reward',
+        program: { $in: ['program_1', null] },
+        createdAt: { $gte: thirtyDaysAgo }
+      }),
+      Venue.countDocuments({ ambassador: ambassadorId, status: 'approved', ambassadorProgram: { $in: ['program_1', null] } }),
+      Venue.countDocuments({ ambassador: ambassadorId, status: 'approved', ambassadorProgram: 'program_2' }),
+      AmbassadorReward.countDocuments({ ambassador: ambassadorId, rewardType: 'reel_bonus' })
+    ]);
 
-    // Count today's approved venues
-    const todayVerifiedCount = await AmbassadorReward.countDocuments({
-      ambassador: ambassadorId,
-      rewardType: 'listing_reward',
-      createdAt: { $gte: startOfDay, $lte: endOfDay }
-    });
-
-    // Count completed daily challenge days (5+ venues/day) in the last 7 days
-    const dailyChallengeDaysCount = await AmbassadorReward.countDocuments({
-      ambassador: ambassadorId,
-      rewardType: 'daily_challenge',
-      createdAt: { $gte: sevenDaysAgo }
-    });
-
-    // Count total venues approved during the 7-day window
-    const totalStreakVenues = await AmbassadorReward.countDocuments({
-      ambassador: ambassadorId,
-      rewardType: 'listing_reward',
-      createdAt: { $gte: sevenDaysAgo }
-    });
-
-    const streakDaysCompleted = Math.min(7, dailyChallengeDaysCount);
-    const streakTarget = 7;
-    const streakDaysRemaining = Math.max(0, streakTarget - streakDaysCompleted);
-
-    // Check if streak was already completed or profile flag is set (either 7-Day or 30-Day streak)
-    const hasWeeklyReward = await AmbassadorReward.exists({
-      ambassador: ambassadorId,
-      rewardType: 'weekly_streak'
-    });
-    const hasMonthlyReward = await AmbassadorReward.exists({
-      ambassador: ambassadorId,
-      rewardType: 'monthly_champion'
-    });
-
-    const isUnlocked = Boolean(profile.profitShareUnlocked || hasWeeklyReward || hasMonthlyReward);
-    const unlockedAt = profile.profitShareUnlockedAt || profile.updatedAt || now;
-    const expiresAt = profile.profitShareExpiresAt || new Date(new Date(unlockedAt).getTime() + 365 * 24 * 60 * 60 * 1000);
-
-    const isExpired = isUnlocked && expiresAt < now;
-    const daysRemaining = isUnlocked && !isExpired
+    const isUnlocked = Boolean(profile.profitShareUnlocked || monthlyProgram1Venues >= PROGRAM_1_MONTHLY_TARGET);
+    const unlockedAt = profile.profitShareUnlockedAt || (isUnlocked ? now : null);
+    const expiresAt = profile.profitShareExpiresAt || (unlockedAt ? new Date(new Date(unlockedAt).getTime() + ONE_YEAR_MS) : null);
+    const isExpired = Boolean(isUnlocked && expiresAt && expiresAt < now);
+    const daysRemaining = isUnlocked && !isExpired && expiresAt
       ? Math.max(0, Math.ceil((expiresAt - now) / (1000 * 60 * 60 * 24)))
       : 0;
 
     return {
+      royaltyProgram: profile.royaltyProgram || 'program_1',
+      listingRate: LISTING_REWARD_AMOUNT,
+      reelBonusRate: REEL_BONUS_AMOUNT,
+      monthlyProgram1Venues,
+      monthlyTarget: PROGRAM_1_MONTHLY_TARGET,
+      monthlyVenuesRemaining: Math.max(0, PROGRAM_1_MONTHLY_TARGET - monthlyProgram1Venues),
+      monthlyProgressPercentage: Math.min(100, Math.round((monthlyProgram1Venues / PROGRAM_1_MONTHLY_TARGET) * 100)),
+      totalProgram1Venues,
+      totalProgram2Venues,
+      verifiedReelsCount,
       profitShareUnlocked: isUnlocked && !isExpired,
       isExpired,
-      streakDaysCompleted,
-      streakTarget: 7,
-      streakDaysRemaining,
-      dailyTarget: 5,
-      todayVerifiedCount,
-      totalStreakVenues,
-      totalVenuesTarget: 35, // 7 days x 5 venues/day
-      streakProgressPercentage: Math.min(100, Math.round((streakDaysCompleted / 7) * 100)),
-      venuesProgressPercentage: Math.min(100, Math.round((Math.min(35, totalStreakVenues) / 35) * 100)),
       profitShareUnlockedAt: isUnlocked ? unlockedAt : null,
       profitShareExpiresAt: isUnlocked ? expiresAt : null,
       daysRemaining,
-      ruleTitle: '7-Day or 30-Day Power Streak Rule (25% 1-Year Profit Share Unlock)',
-      ruleText: '7-Days Streak (5 venues/day = 35 venues) ya 30-Days Streak (150 venues/month) complete karke 1 Full Year (365 Days) ke liye 25% Royalty Booking Profit Share unlock karein!'
+      ruleTitle: 'Royalty Program 1 & Royalty Program 2',
+      ruleText: 'Program 1: Rs. 200/venue + 100 venues in 1 month unlocks 25% of platform fee for 1 year from listing date. Program 2: Rs. 200/venue + Rs. 100 on verified reel (no booking commission).'
     };
   } catch (err) {
-    console.error('Error getting streak and profit share status:', err);
+    console.error('Error getting royalty program status:', err);
     return null;
   }
 };
 
 /**
- * Process 25% Booking Profit Share when a booking is completed / settled
+ * Process 25% Platform Fee Booking Commission when a booking settles:
+ * - Only applies to Royalty Program 1 venues (`venue.ambassadorProgram !== 'program_2'`).
+ * - Requires `profile.profitShareUnlocked === true` (unlocked via 100 venues in 1 month).
+ * - Valid for 1 year (365 days) from that venue's listing/approval date (`venue.ambassadorProfitShareExpiresAt`).
  */
 const processBookingProfitShare = async (booking) => {
   try {
@@ -366,73 +272,67 @@ const processBookingProfitShare = async (booking) => {
 
     if (!venue || !venue.ambassador) return null;
 
+    if (venue.ambassadorProgram === 'program_2') {
+      return {
+        ineligible: true,
+        message: 'Royalty Program 2 venues do not include booking commission.'
+      };
+    }
+
     const profile = await AmbassadorProfile.findOne({ user: venue.ambassador });
     if (!profile) return null;
 
-    const now = new Date();
-
-    // Check if Ambassador has unlocked 25% profit share by completing 7-Day Power Streak
-    const hasWeeklyReward = await AmbassadorReward.exists({
-      ambassador: venue.ambassador,
-      rewardType: 'weekly_streak'
-    });
-
-    const isUnlocked = Boolean(profile.profitShareUnlocked || hasWeeklyReward);
-    if (!isUnlocked) {
-      console.log(`[AMBASSADOR 25% SHARE] 🔒 Locked for ambassador ${venue.ambassador}. 7-Day Streak completion required to unlock 1-Year profit share.`);
+    if (!profile.profitShareUnlocked) {
       return {
         locked: true,
-        message: '25% Booking Profit Share is locked. Ambassador must complete 7-Day Power Streak to unlock 1-Year profit share.'
+        message: '25% Booking Commission is locked until 100 Program-1 venues are approved within 1 month.'
       };
     }
 
-    // Check if within 1-Year (365-day) profit share eligibility window
-    const expiresAt = profile.profitShareExpiresAt || (venue.ambassadorProfitShareExpiresAt || new Date(new Date(venue.ambassadorListingApprovedAt || venue.createdAt).getTime() + 365 * 24 * 60 * 60 * 1000));
-    if (expiresAt && expiresAt < now) {
+    const now = new Date();
+    const baseDate = venue.ambassadorListingApprovedAt || venue.createdAt || now;
+    const venueExpiry = venue.ambassadorProfitShareExpiresAt || new Date(new Date(baseDate).getTime() + ONE_YEAR_MS);
+    if (venueExpiry < now) {
       return {
         expired: true,
-        message: '1-Year Profit Share validity period has expired for this ambassador/venue.'
+        message: '1-Year Commission window from listing date has expired for this venue.'
       };
     }
 
-    // Check if share already processed for this booking
     const existingShare = await AmbassadorReward.findOne({
       booking: booking._id,
       rewardType: 'booking_revenue_share'
     });
-
     if (existingShare) {
       return { message: 'Booking profit share already credited' };
     }
 
-    // Calculate Platform Profit
     let platformProfit = 0;
     if (booking.priceBreakdown && booking.priceBreakdown.platformFee) {
-      platformProfit = booking.priceBreakdown.platformFee;
+      platformProfit = Number(booking.priceBreakdown.platformFee);
     } else if (booking.platformInvoice && booking.platformInvoice.platformFee) {
-      platformProfit = booking.platformInvoice.platformFee;
+      platformProfit = Number(booking.platformInvoice.platformFee);
     } else {
-      platformProfit = Math.round((booking.amount || 0) * 0.15); // Fallback: 15%
+      platformProfit = Math.round(Number(booking.totalAmount || booking.amount || 0) * 0.05);
     }
 
     if (platformProfit <= 0) return null;
 
-    // Ambassador gets 25% of RentalMeet profit
     const sharePercentage = 25;
     const ambassadorShare = Math.round(platformProfit * 0.25);
-
     if (ambassadorShare <= 0) return null;
 
     const reward = await AmbassadorReward.create({
       ambassador: venue.ambassador,
       profile: profile._id,
       rewardType: 'booking_revenue_share',
+      program: 'program_1',
       venue: venue._id,
       booking: booking._id,
       amount: ambassadorShare,
-      description: `25% Booking Profit Share for booking #${booking.bookingNumber || booking._id} on venue: ${venue.businessName} (Platform profit: ₹${platformProfit})`,
+      description: `25% Platform Fee Commission for booking #${booking.bookingNumber || booking._id} on venue: ${venue.businessName} (Platform fee: ₹${platformProfit})`,
       profitShareDetails: {
-        bookingAmount: booking.amount,
+        bookingAmount: booking.totalAmount || booking.amount,
         platformProfit,
         profitSharePercentage: sharePercentage,
         calculatedShare: ambassadorShare
@@ -456,9 +356,14 @@ const processBookingProfitShare = async (booking) => {
 };
 
 module.exports = {
+  LISTING_REWARD_AMOUNT,
+  REEL_BONUS_AMOUNT,
+  PROGRAM_1_MONTHLY_TARGET,
   getAmbassadorTier,
   getAmbassadorBadge,
   processVenueApprovalReward,
+  processVenueReelReward,
   processBookingProfitShare,
-  getAmbassadorStreakAndProfitShareStatus
+  getAmbassadorRoyaltyStatus,
+  getAmbassadorStreakAndProfitShareStatus: getAmbassadorRoyaltyStatus
 };

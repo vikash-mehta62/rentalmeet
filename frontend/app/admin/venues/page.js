@@ -10,7 +10,7 @@ import PermissionGuard from '@/components/admin/PermissionGuard';
 import {
   Building2, Eye, Search, Filter, Download,
   ChevronDown, ChevronLeft, ChevronRight, Award, User, Loader2,
-  Edit3, Check, X, Pencil, Sparkles, Calendar, Shield, Plus, CheckCircle2, Info
+  Edit3, Check, X, Pencil, Sparkles, Calendar, Shield, Plus, CheckCircle2, Info, Film
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { normalizeCustomGST, normalizeCustomPlatformFee } from '@/lib/venuePricing';
@@ -43,6 +43,7 @@ export default function AdminVenues() {
   const [sourceFilter, setSourceFilter] = useState('all'); // 'all' | 'owner' | 'ambassador'
   const [hasRemarkFilter, setHasRemarkFilter] = useState('all'); // 'all' | 'true'
   const [stateFilter, setStateFilter] = useState('all');
+  const [verifyingReelId, setVerifyingReelId] = useState(null);
   const [cityFilter, setCityFilter] = useState('all');
   const [hasMapPinFilter, setHasMapPinFilter] = useState('all'); // 'all' | 'true' | 'false'
   const [venueTypes, setVenueTypes] = useState([]);
@@ -342,6 +343,32 @@ export default function AdminVenues() {
     } catch {
       toast.error('Failed to update status');
       return null;
+    }
+  };
+
+  const handleVerifyReel = async (venueId, action) => {
+    let reason = '';
+    if (action === 'reject') {
+      reason = window.prompt('Enter Reel rejection reason (optional):') || '';
+    }
+    setVerifyingReelId(venueId);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/venues/${venueId}/reel-verify`, {
+        method: 'PUT',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, reason })
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || 'Reel status updated!');
+        fetchVenues(currentPage);
+      } else {
+        toast.error(data.message || 'Failed to update reel status');
+      }
+    } catch {
+      toast.error('Failed to verify reel');
+    } finally {
+      setVerifyingReelId(null);
     }
   };
 
@@ -694,10 +721,53 @@ export default function AdminVenues() {
                                 const isAdmin = venue.listingSource === 'admin' || !!venue.addedByAdmin || !!adminCreator;
 
                                 if (isAmb) {
+                                  const prog = venue.ambassadorProgram === 'program_2' ? 'Program 2' : 'Program 1';
+                                  const reel = venue.ambassadorReel;
                                   return (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px] border border-amber-200" title={venue.ambassador?.email || ''}>
-                                      <Award className="w-3 h-3 text-amber-600" /> Amb: {venue.ambassador?.name || 'Ambassador Partner'}
-                                    </span>
+                                    <>
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px] border border-amber-200" title={venue.ambassador?.email || ''}>
+                                        <Award className="w-3 h-3 text-amber-600" /> Amb: {venue.ambassador?.name || 'Ambassador Partner'}
+                                      </span>
+                                      <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${venue.ambassadorProgram === 'program_2' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-purple-50 text-purple-700 border-purple-200'}`}>
+                                        {prog}
+                                      </span>
+                                      {reel?.url && (
+                                        <div className="w-full mt-1 flex flex-wrap items-center gap-1.5">
+                                          <a
+                                            href={reel.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-bold border border-slate-200"
+                                          >
+                                            <Film className="w-3 h-3 text-blue-600" /> Watch Reel
+                                          </a>
+                                          {reel.status === 'approved' ? (
+                                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">✓ Reel Verified (+₹100)</span>
+                                          ) : reel.status === 'rejected' ? (
+                                            <span className="px-2 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-bold">✗ Reel Rejected</span>
+                                          ) : (
+                                            <>
+                                              <button
+                                                type="button"
+                                                disabled={verifyingReelId === venue._id}
+                                                onClick={() => handleVerifyReel(venue._id, 'approve')}
+                                                className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold disabled:opacity-50"
+                                              >
+                                                {verifyingReelId === venue._id ? '...' : 'Approve Reel (+₹100)'}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                disabled={verifyingReelId === venue._id}
+                                                onClick={() => handleVerifyReel(venue._id, 'reject')}
+                                                className="px-2 py-0.5 rounded bg-red-100 hover:bg-red-200 text-red-700 text-[10px] font-bold disabled:opacity-50"
+                                              >
+                                                Reject
+                                              </button>
+                                            </>
+                                          )}
+                                        </div>
+                                      )}
+                                    </>
                                   );
                                 }
 

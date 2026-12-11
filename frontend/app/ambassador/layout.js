@@ -29,10 +29,10 @@ import {
 const NAV_ITEMS = [
   { href: '/ambassador/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/ambassador/venues', label: 'My Listed Venues', icon: Building2 },
-  { href: '/ambassador/bookings', label: 'Venue Bookings (25%)', icon: Calendar },
+  { href: '/ambassador/bookings', label: 'Venue Bookings', icon: Calendar },
   { href: '/ambassador/add-venue', label: 'List New Venue', icon: PlusCircle, highlight: true },
   { href: '/ambassador/earnings', label: 'Earnings & Wallet', icon: IndianRupee },
-  { href: '/ambassador/challenges', label: 'Challenges & Streaks', icon: Zap },
+  { href: '/ambassador/challenges', label: 'Royalty Programs', icon: Zap },
   { href: '/ambassador/profile', label: 'Ambassador Profile', icon: User }
 ];
 

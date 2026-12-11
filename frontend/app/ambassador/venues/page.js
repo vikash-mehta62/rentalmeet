@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
+import { uploadToStorage } from '@/lib/storage';
 import ListFilterBar from '@/components/common/ListFilterBar';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import VenueDetailsModal from '@/components/venue/VenueDetailsModal';
@@ -22,7 +23,10 @@ import {
   Coins,
   TrendingUp,
   Sparkles,
-  MessageSquare
+  MessageSquare,
+  Film,
+  Upload,
+  Loader2
 } from 'lucide-react';
 
 export default function AmbassadorVenuesPage() {
@@ -37,6 +41,11 @@ export default function AmbassadorVenuesPage() {
   const [remarkModalVenue, setRemarkModalVenue] = useState(null);
   const [remarkText, setRemarkText] = useState('');
   const [savingRemark, setSavingRemark] = useState(false);
+  const [reelModalVenue, setReelModalVenue] = useState(null);
+  const [reelUrlInput, setReelUrlInput] = useState('');
+  const [reelPublicId, setReelPublicId] = useState('');
+  const [uploadingReelFile, setUploadingReelFile] = useState(false);
+  const [savingReel, setSavingReel] = useState(false);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
@@ -63,6 +72,51 @@ export default function AmbassadorVenuesPage() {
       toast.error('Error saving remark');
     } finally {
       setSavingRemark(false);
+    }
+  };
+
+  const handleUploadReelFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024) return toast.error('Reel video must be under 50MB');
+    setUploadingReelFile(true);
+    try {
+      toast.loading('Uploading reel video...', { id: 'venue-reel-up' });
+      const up = await uploadToStorage(file, 'venues/reels');
+      setReelUrlInput(up.url);
+      setReelPublicId(up.publicId || '');
+      toast.success('Video uploaded! Click Submit Reel to send for Admin verification.', { id: 'venue-reel-up' });
+    } catch {
+      toast.error('Failed to upload reel video', { id: 'venue-reel-up' });
+    } finally {
+      setUploadingReelFile(false);
+    }
+  };
+
+  const handleSubmitReel = async (e) => {
+    e.preventDefault();
+    if (!reelModalVenue || !reelUrlInput.trim()) return toast.error('Please upload a video or enter a reel URL');
+    setSavingReel(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/ambassador/venues/${reelModalVenue._id}/reel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ reelUrl: reelUrlInput.trim(), publicId: reelPublicId })
+      });
+      const json = await res.json();
+      if (json.success) {
+        toast.success(json.message || 'Reel submitted!');
+        setReelModalVenue(null);
+        setReelUrlInput('');
+        setReelPublicId('');
+        fetchVenues();
+      } else {
+        toast.error(json.message || 'Failed to submit reel');
+      }
+    } catch {
+      toast.error('Error submitting reel');
+    } finally {
+      setSavingReel(false);
     }
   };
 
@@ -129,7 +183,7 @@ export default function AmbassadorVenuesPage() {
         </Link>
       </div>
 
-      {/* 7-Day Streak & 25% 1-Year Profit Share Notice */}
+      {/* Royalty Programs 1 & 2 Notice */}
       <div className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs ${
         profitShareStatus?.profitShareUnlocked
           ? 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800 text-purple-900 dark:text-purple-200'
@@ -139,17 +193,15 @@ export default function AmbassadorVenuesPage() {
           <Sparkles className="w-4 h-4 flex-shrink-0 text-amber-500" />
           <span>
             {profitShareStatus?.profitShareUnlocked ? (
-              <span><strong>🎉 25% Recurring Profit Share Active:</strong> You earn 25% platform profit on all bookings across your listed venues for 1 Full Year (365 Days - {profitShareStatus?.daysRemaining || 365} days remaining).</span>
+              <span><strong>🎉 Royalty Program 1 Commission Active:</strong> You earn 25% of RentalMeet platform fee on Program 1 venues for 1 Year from each venue listing date.</span>
             ) : (
-              <span><strong>⚡ Earning Sharing Rule:</strong> 7-Day Power Streak (Roz 5 Venues × 7 Din = <strong>Total 35 Venues</strong>) complete hone par <strong>1 Year (365 Days)</strong> ke liye <strong>25% Booking Profit Share</strong> unlock ho jayega! (Streak Progress: <strong>{profitShareStatus?.streakDaysCompleted || 0}/7 Days</strong> • Total: <strong>{profitShareStatus?.totalStreakVenues || 0}/35 Venues</strong>)</span>
+              <span><strong>⚡ Royalty Rules:</strong> <strong>Program 1:</strong> ₹200/venue + 100 venues in 1 month unlocks <strong>25% platform fee commission for 1 Year</strong> (Progress: <strong>{profitShareStatus?.monthlyProgram1Venues || 0}/100</strong>) • <strong>Program 2:</strong> ₹200/venue + <strong>+₹100 Verified Reel Bonus</strong> (No commission).</span>
             )}
           </span>
         </div>
-        {!profitShareStatus?.profitShareUnlocked && (
-          <span className="font-mono font-bold text-amber-700 dark:text-amber-300 text-[10px] whitespace-nowrap bg-amber-100 dark:bg-amber-900/60 px-2.5 py-1 rounded-full border border-amber-300 dark:border-amber-700">
-            {profitShareStatus?.streakDaysRemaining || 7} Days Left ({profitShareStatus?.totalStreakVenues || 0}/35 Venues) 🔓
-          </span>
-        )}
+        <span className="font-mono font-bold text-amber-800 dark:text-amber-300 text-[10px] whitespace-nowrap bg-amber-100 dark:bg-amber-900/60 px-2.5 py-1 rounded-full border border-amber-300 dark:border-amber-700">
+          {profitShareStatus?.royaltyProgram === 'program_2' ? 'Active: Program 2 (+₹100 Reel)' : `Active: Program 1 (${profitShareStatus?.monthlyProgram1Venues || 0}/100)`}
+        </span>
       </div>
 
       {/* Summary KPI Cards */}
@@ -340,12 +392,46 @@ export default function AmbassadorVenuesPage() {
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                         Vol: ₹{(v.grossRevenue || v.totalEarnings || 0).toLocaleString('en-IN')}
                       </div>
-                      <div className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-bold text-[10px]">
-                        🏆 25% Share: ₹{(v.ambassadorProfitShare || 0).toLocaleString('en-IN')}
-                      </div>
+                      {v.ambassadorProgram === 'program_2' ? (
+                        <div className="mt-1 space-y-1">
+                          <span className="inline-block px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-bold text-[10px]">
+                            Program 2 • ₹200 + Reel ₹100
+                          </span>
+                          <div>
+                            {v.ambassadorReel?.status === 'approved' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 font-bold text-[10px]">✓ Reel Verified (+₹100)</span>
+                            ) : v.ambassadorReel?.status === 'pending' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold text-[10px]">⏳ Reel Pending Check</span>
+                            ) : v.ambassadorReel?.status === 'rejected' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-100 text-red-700 font-bold text-[10px]">✗ Reel Rejected</span>
+                            ) : (
+                              <span className="text-[10px] text-slate-400">No reel uploaded</span>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="mt-1 space-y-1">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-bold text-[10px]">
+                            Program 1 • 25% Share: ₹{(v.ambassadorProfitShare || 0).toLocaleString('en-IN')}
+                          </span>
+                          {v.ambassadorProfitShareExpiresAt && (
+                            <p className="text-[10px] text-slate-400">Valid till {new Date(v.ambassadorProfitShareExpiresAt).toLocaleDateString('en-IN')}</p>
+                          )}
+                        </div>
+                      )}
                     </td>
 
                     <td className="p-4 text-right space-x-1 whitespace-nowrap">
+                      {v.ambassadorProgram === 'program_2' && v.ambassadorReel?.status !== 'approved' && (
+                        <button
+                          type="button"
+                          onClick={() => { setReelModalVenue(v); setReelUrlInput(v.ambassadorReel?.url || ''); setReelPublicId(v.ambassadorReel?.publicId || ''); }}
+                          className="px-2.5 py-1.5 inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                          title="Upload or submit Reel for ₹100 verification bonus"
+                        >
+                          <Film className="w-3.5 h-3.5" /> {v.ambassadorReel?.url ? 'Update Reel' : 'Upload Reel'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => { setRemarkModalVenue(v); setRemarkText(v.ambassadorRemark || ''); }}
@@ -389,6 +475,49 @@ export default function AmbassadorVenuesPage() {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* Upload / Submit Reel Modal (Program 2) */}
+      {reelModalVenue && (
+        <div className="fixed inset-0 bg-slate-900/60 z-50 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleSubmitReel} className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
+            <div className="flex justify-between items-center">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Film className="w-4 h-4 text-blue-600" />
+                Submit Venue Reel (+₹100 Bonus)
+              </h3>
+              <button type="button" onClick={() => setReelModalVenue(null)} className="p-1 text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Venue: <strong className="text-slate-800 dark:text-slate-200">{reelModalVenue.businessName}</strong>
+            </p>
+            {reelModalVenue.ambassadorReel?.status === 'rejected' && reelModalVenue.ambassadorReel?.rejectionReason && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                <strong>Previous Rejection Reason:</strong> {reelModalVenue.ambassadorReel.rejectionReason}
+              </div>
+            )}
+            <label className="w-full py-3 px-4 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/50 dark:bg-blue-950/20 flex items-center justify-center gap-2 text-xs font-bold text-blue-700 dark:text-blue-300 cursor-pointer hover:bg-blue-50">
+              {uploadingReelFile ? <><Loader2 className="w-4 h-4 animate-spin" /> Uploading video...</> : <><Upload className="w-4 h-4" /> Choose Reel Video (MP4/MOV, Max 50MB)</>}
+              <input type="file" accept="video/mp4,video/quicktime,video/webm,video/*" disabled={uploadingReelFile} onChange={handleUploadReelFile} className="hidden" />
+            </label>
+            <input
+              type="url"
+              required
+              value={reelUrlInput}
+              onChange={(e) => setReelUrlInput(e.target.value)}
+              placeholder="Or paste Reel / Video URL (https://...)"
+              className="w-full px-3.5 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl text-xs bg-white dark:bg-slate-800 outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setReelModalVenue(null)} className="flex-1 py-2.5 border border-slate-200 rounded-xl text-xs font-bold text-slate-700">Cancel</button>
+              <button type="submit" disabled={savingReel || uploadingReelFile} className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold disabled:opacity-50">
+                {savingReel ? 'Submitting...' : 'Submit for Verification'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

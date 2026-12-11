@@ -44,99 +44,62 @@ import {
   LogIn
 } from 'lucide-react';
 
-// ── Tier Ladder Data ──────────────────────────────────────────────────────────
+// ── Royalty Programs 1 & 2 Data ──────────────────────────────────────────────
 const TIERS = [
   {
-    level: 'Level 1',
-    title: 'Venue Ambassador',
-    range: '0–50 verified venues',
-    payout: '₹100',
-    note: 'per verified venue',
+    level: 'Program 1',
+    title: 'Listing + 25% Commission',
+    range: '100 venues in 1 month unlocks 1-year commission',
+    payout: '₹200',
+    note: 'per verified venue + 25% fee share',
     color: '#b7791f',
     bgLight: 'bg-amber-50 dark:bg-amber-950/30',
     border: 'border-amber-200 dark:border-amber-800/60',
-    icon: Compass
-  },
-  {
-    level: 'Level 2',
-    title: 'Venue Explorer',
-    range: '51–100 verified venues',
-    payout: '₹125',
-    note: '25% higher payout',
-    color: '#c05621',
-    bgLight: 'bg-orange-50 dark:bg-orange-950/30',
-    border: 'border-orange-200 dark:border-orange-800/60',
-    icon: Zap
-  },
-  {
-    level: 'Level 3',
-    title: 'Venue Champion',
-    range: '101–150 verified venues',
-    payout: '₹150',
-    note: '50% higher payout',
-    color: '#b83280',
-    bgLight: 'bg-pink-50 dark:bg-pink-950/30',
-    border: 'border-pink-200 dark:border-pink-800/60',
     icon: Trophy
   },
   {
-    level: 'Level 4',
-    title: 'Venue Master',
-    range: '150+ verified venues',
-    payout: '₹200',
-    note: '100% higher payout',
-    color: '#805ad5',
-    bgLight: 'bg-purple-50 dark:bg-purple-950/30',
-    border: 'border-purple-200 dark:border-purple-800/60',
-    icon: Crown
+    level: 'Program 2',
+    title: 'Listing + Venue Reel Bonus',
+    range: '₹200/venue + ₹100 after reel verification',
+    payout: '₹300',
+    note: 'with verified reel (no booking commission)',
+    color: '#2563eb',
+    bgLight: 'bg-blue-50 dark:bg-blue-950/30',
+    border: 'border-blue-200 dark:border-blue-800/60',
+    icon: Zap
   }
 ];
 
-// ── Streaks & Challenges ──────────────────────────────────────────────────────
 const STREAKS = [
   {
-    label: 'Daily streak',
-    title: 'Daily 5-Venue Challenge',
-    target: 'List at least 5 verified venues in one day.',
+    label: 'Royalty Program 1',
+    title: 'Listing + 25% Booking Commission',
+    target: 'Earn ₹200 per approved venue. List 100 approved venues within 1 month to unlock 25% of RentalMeet platform fee for 1 year from each venue listing date.',
     calculation: [
-      '5 × ₹100 = ₹500',
-      '5 × ₹50 bonus = ₹250',
-      'Total potential = ₹750 / day'
+      'Per Venue Listing = ₹200',
+      '100 Venues in 1 Month = ₹20,000',
+      'Platform Fee Share = 25% per booking',
+      'Validity = 1 Full Year from listing date'
     ],
-    reward: '₹50 bonus for every venue listed after the first 5 that day.',
-    icon: Flame,
+    reward: 'Ideal for active partners building recurring 1-year booking commissions.',
+    icon: Trophy,
     color: 'bg-amber-500 text-amber-500',
     badgeBg: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
   },
   {
-    label: 'Weekly streak',
-    title: '7-Day Power Streak',
-    target: 'List 5 venues daily, or 35 verified venues in one week.',
+    label: 'Royalty Program 2',
+    title: 'Listing + Verified Reel Bonus',
+    target: 'Earn ₹200 per approved venue listing plus ₹100 extra when 1 uploaded Venue Reel is verified by Admin. No booking commission under this plan.',
     calculation: [
-      '35 × ₹100 = ₹3,500',
-      '35 × ₹50 bonus = ₹1,750',
-      'Fixed incentive = ₹1,000',
-      'Total potential = ₹6,250 / week'
+      'Per Venue Listing = ₹200',
+      'Verified Reel Bonus = +₹100',
+      'Booking Commission = Not applicable',
+      'Total Potential = ₹300 / venue'
     ],
-    reward: 'Unlocks 25% recurring royalty income for 12 months.',
+    reward: 'Earn instant ₹300 per venue with verified reel without monthly targets.',
     icon: Zap,
-    color: 'bg-orange-600 text-orange-600',
-    badgeBg: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300'
-  },
-  {
-    label: 'Monthly champion',
-    title: '30-Day Venue Champion',
-    target: 'List 150 verified venues in one calendar month.',
-    calculation: [
-      'Level payouts = ₹18,750',
-      '150 × ₹50 bonus = ₹7,500',
-      'Fixed incentive = ₹5,000',
-      'Total potential = ₹36,250 / month'
-    ],
-    reward: 'Unlocks 25% recurring royalty income for 12 months.',
-    icon: Trophy,
-    color: 'bg-purple-600 text-purple-600',
-    badgeBg: 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300'
+    color: 'bg-blue-600 text-blue-600',
+    badgeBg: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300'
   }
 ];
 
@@ -208,7 +171,7 @@ const FAQS = [
   },
   {
     question: 'When and how will I receive my payments?',
-    answer: 'Per-venue payouts and streak bonuses are processed weekly every Monday. Monthly Champion Awards are processed on the 1st of the following month, and royalty income is processed on the 7th of the following month. Payments are made through UPI or bank transfer only.'
+    answer: 'Approved venue listing rewards (₹200), verified reel bonuses (₹100), and 25% platform fee commissions are credited directly to your Ambassador Wallet and can be withdrawn via UPI or bank transfer.'
   },
   {
     question: 'Do I need to pay any fee to join?',
@@ -259,28 +222,23 @@ const FAQS = [
 // ── Terms Categories ──────────────────────────────────────────────────────────
 const PROGRAM_TERMS = [
   {
-    title: 'Streak conditions',
-    icon: Flame,
+    title: 'Royalty Program 1 conditions',
+    icon: Percent,
     items: [
-      'The five venues must be verified on the same calendar day for the Daily Streak.',
-      "All venues must meet RentalMeet's verification standards and be new listings.",
-      'Weekly streaks require consistent daily activity of at least 5 venues per day; a missed day may reduce or forfeit the bonus.',
-      'Weekly payouts are processed every Monday for the previous week.',
-      'The 150 venues for the Monthly Champion challenge must be verified within a single calendar month.',
-      'Monthly awards are announced on the 1st of the following month.'
+      'Every approved venue under Royalty Program 1 earns a flat ₹200 listing reward.',
+      'Listing 100 approved venues within 1 month (30 days) unlocks 25% commission on RentalMeet booking platform fees.',
+      'The 25% platform fee commission runs for 1 full year (365 days) from each venue listing date.',
+      'Commission applies only on completed, paid bookings and excludes cancelled or refunded orders.'
     ]
   },
   {
-    title: 'Royalty conditions',
-    icon: Percent,
+    title: 'Royalty Program 2 conditions',
+    icon: Flame,
     items: [
-      'Royalty applies only to venues listed by the Ambassador and is calculated on the platform fee, not the total booking amount.',
-      'Complete either the 7-Day Streak (5 venues daily or 35 weekly) or the 30-Day Streak (150 venues in one month) to qualify.',
-      'If neither streak is completed, the Ambassador is not eligible for 25% royalty income.',
-      'Royalty eligibility is calculated monthly based on streak completion.',
-      'Once eligible, royalty applies to all eligible venues listed during that streak period for 12 months from verification.',
-      'Royalty is non-transferable, non-inheritable, and does not apply to cancelled, refunded, or disputed bookings.',
-      'After 12 months, no royalty is paid on bookings for that venue.'
+      'Every approved venue under Royalty Program 2 earns a flat ₹200 listing reward.',
+      'Uploading 1 Venue Reel with the listing earns an extra ₹100 bonus once verified by Admin (₹300 total).',
+      'Royalty Program 2 venues do not carry booking commission.',
+      'Reels must showcase the real property clearly to pass Admin verification.'
     ]
   },
   {
@@ -437,10 +395,10 @@ export default function VenueAmbassadorPage() {
         <section className="border-y border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
           <div className="mx-auto grid max-w-7xl grid-cols-2 divide-x divide-slate-200 dark:divide-slate-800 px-4 py-6 sm:grid-cols-4 sm:px-6 lg:px-8">
             {[
-              ['₹200', 'top per-venue payout'],
-              ['₹750', 'daily earning potential'],
-              ['₹36,250', 'monthly champion potential'],
-              ['365 days', 'royalty earning window']
+              ['₹200', 'per verified venue'],
+              ['+₹100', 'extra per verified reel (Plan 2)'],
+              ['100 venues/mo', 'unlocks 25% share (Plan 1)'],
+              ['365 days', 'commission window from listing']
             ].map(([val, label], idx) => (
               <div key={idx} className="px-3 text-center first:pl-0 last:pr-0 sm:px-6">
                 <p className="font-serif text-2xl font-bold text-primary-600 dark:text-primary-400 sm:text-3xl font-mono">
@@ -543,7 +501,7 @@ export default function VenueAmbassadorPage() {
                 High performance streaks
               </span>
               <h2 className="font-serif text-3xl font-bold sm:text-4xl text-slate-900 dark:text-white">
-                Daily, weekly & monthly challenges
+                Royalty Program 1 & Royalty Program 2
               </h2>
               <p className="mt-3 text-sm sm:text-base text-slate-600 dark:text-slate-400">
                 Consistency unlocks bonus payouts and a recurring share of RentalMeet&apos;s platform profit.
@@ -620,7 +578,7 @@ export default function VenueAmbassadorPage() {
                       25% share of platform profit
                     </h2>
                     <p className="mt-4 text-sm sm:text-base leading-relaxed text-white/85">
-                      Complete either the 7-Day or 30-Day Power Streak and earn a share of RentalMeet&apos;s platform fee on bookings across the venues you listed.
+                      List 100 approved venues within 1 month under Royalty Program 1 to earn 25% of RentalMeet&apos;s platform fee for 1 year from each venue listing date.
                     </p>
                   </div>
 
@@ -788,11 +746,9 @@ export default function VenueAmbassadorPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {[
-                    ['Per-venue payout', 'Weekly', 'Every Monday'],
-                    ['Daily streak bonus', 'Weekly', 'Every Monday'],
-                    ['Weekly streak bonus', 'Weekly', 'Every Monday'],
-                    ['Monthly Champion Award', 'Monthly', '1st of following month'],
-                    ['Royalty income', 'Monthly', '7th of following month']
+                    ['Venue Listing Reward (Plan 1 & 2)', 'Instant on Approval', '₹200 / venue'],
+                    ['Verified Reel Bonus (Plan 2)', 'Instant on Reel Verify', '+₹100 / venue'],
+                    ['25% Platform Fee Commission (Plan 1)', 'On Booking Settlement', '1 Year from listing date']
                   ].map(([type, freq, proc], idx) => (
                     <tr key={idx} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
                       <td className="px-5 py-4 font-semibold text-slate-800 dark:text-slate-200">{type}</td>

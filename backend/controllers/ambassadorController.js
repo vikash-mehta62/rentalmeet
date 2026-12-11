@@ -8,11 +8,15 @@ const AmbassadorPayout = require('../models/AmbassadorPayout');
 const Counter = require('../models/Counter');
 const { encrypt, decrypt } = require('../utils/encryption');
 const {
+  LISTING_REWARD_AMOUNT,
+  REEL_BONUS_AMOUNT,
+  PROGRAM_1_MONTHLY_TARGET,
   getAmbassadorTier,
   getAmbassadorBadge,
   processVenueApprovalReward,
+  processVenueReelReward,
   processBookingProfitShare,
-  getAmbassadorStreakAndProfitShareStatus
+  getAmbassadorRoyaltyStatus
 } = require('../utils/ambassadorRewardHelper');
 const { sendAmbassadorPayoutStatusEmail } = require('../utils/emailService');
 
@@ -320,6 +324,10 @@ exports.getAmbassadorDashboard = async (req, res) => {
       .filter(r => r.rewardType === 'listing_reward')
       .reduce((sum, r) => sum + (r.amount || 0), 0);
 
+    const reelBonusEarnings = rewards
+      .filter(r => r.rewardType === 'reel_bonus')
+      .reduce((sum, r) => sum + (r.amount || 0), 0);
+
     const challengeBonusEarnings = rewards
       .filter(r => ['daily_challenge', 'weekly_streak', 'monthly_champion', 'monthly_award'].includes(r.rewardType))
       .reduce((sum, r) => sum + (r.amount || 0), 0);
@@ -328,61 +336,20 @@ exports.getAmbassadorDashboard = async (req, res) => {
       .filter(r => r.rewardType === 'booking_revenue_share')
       .reduce((sum, r) => sum + (r.amount || 0), 0);
 
-    const totalEarnings = instantListingEarnings + challengeBonusEarnings + bookingShareEarnings;
+    const totalEarnings = instantListingEarnings + reelBonusEarnings + challengeBonusEarnings + bookingShareEarnings;
 
-    // Calculate current tier level & badge
     const approvedCount = approvedVenues.length;
-    const tier = getAmbassadorTier(approvedCount);
     const badge = getAmbassadorBadge(approvedCount);
-
-    // Calculate next level progress (LV.1: 0-50, LV.2: 51-100, LV.3: 101-150, LV.4: 150+)
-    let nextTierTarget = 50;
-    let currentTierBase = 0;
-    if (approvedCount > 150) {
-      nextTierTarget = approvedCount;
-      currentTierBase = 150;
-    } else if (approvedCount >= 101) {
-      nextTierTarget = 150;
-      currentTierBase = 101;
-    } else if (approvedCount >= 51) {
-      nextTierTarget = 100;
-      currentTierBase = 51;
-    } else {
-      nextTierTarget = 50;
-      currentTierBase = 0;
-    }
-
-    const progressPercentage = approvedCount > 150
-      ? 100
-      : Math.min(100, Math.round(((approvedCount - currentTierBase) / (nextTierTarget - currentTierBase)) * 100)) || 0;
-
-    // Today & Month challenge progress (strictly in IST / Asia/Kolkata)
-    const { startOfDayIST, endOfDayIST, startOfMonthIST } = require('../utils/istDate');
-    const now = new Date();
-    const startOfDay = startOfDayIST(now);
-    const endOfDay = endOfDayIST(now);
-    const startOfMonth = startOfMonthIST(now);
-
-    const todayVerifiedCount = await AmbassadorReward.countDocuments({
-      ambassador: req.user._id,
-      rewardType: 'listing_reward',
-      createdAt: { $gte: startOfDay, $lte: endOfDay }
-    });
-
-    const thisMonthVerifiedCount = await AmbassadorReward.countDocuments({
-      ambassador: req.user._id,
-      rewardType: 'listing_reward',
-      createdAt: { $gte: startOfMonth }
-    });
+    const royaltyStatus = await getAmbassadorRoyaltyStatus(req.user._id);
 
     res.json({
       success: true,
       data: {
         profile: {
           ambassadorId: profileToUse?.ambassadorId || (req.user.phone ? `RMA${req.user.phone.replace(/\D/g, '').slice(-10)}` : 'RMA0000000000'),
-          assignedLevel: tier.level,
-          tierTitle: tier.title,
-          listingRate: tier.rate,
+          royaltyProgram: profileToUse?.royaltyProgram || 'program_1',
+          listingRate: LISTING_REWARD_AMOUNT,
+          reelBonusRate: REEL_BONUS_AMOUNT,
           badge,
           walletBalance: profileToUse?.walletBalance || 0,
           totalEarnings,
@@ -394,27 +361,13 @@ exports.getAmbassadorDashboard = async (req, res) => {
           pendingCount: pendingVenues.length,
           rejectedCount: rejectedVenues.length,
           instantListingEarnings,
+          reelBonusEarnings,
           challengeBonusEarnings,
           bookingShareEarnings,
           totalEarnings
         },
-        progress: {
-          currentLevel: tier.level,
-          tierTitle: tier.title,
-          currentRate: tier.rate,
-          nextTierTarget,
-          approvedCount,
-          progressPercentage
-        },
-        challenges: {
-          todayVerifiedCount,
-          dailyTarget: 5,
-          dailyBonusRate: 50,
-          dailyBonusEarned: todayVerifiedCount >= 5 ? 250 : 0,
-          thisMonthVerifiedCount,
-          monthlyTarget: 150
-        },
-        profitShareStatus: await getAmbassadorStreakAndProfitShareStatus(req.user._id),
+        royaltyStatus,
+        profitShareStatus: royaltyStatus,
         recentVenues: venues.slice(0, 5),
         recentRewards: rewards.slice(0, 5)
       }
@@ -429,7 +382,7 @@ exports.getAmbassadorDashboard = async (req, res) => {
 };
 
 const AMBASSADOR_SAFE_VENUE_SELECT =
-  'venueId businessName sku description venueType venueTypeIds foodType capacity areaSqft yearEstablished floor seatingArrangements servicesAvailable location amenities cateringFacility additionalFacilities pricing availability taxSettings images socialLinks rulesAndPolicies cancellationPolicy termsAccepted owner ownerInfo.fullName ownerInfo.mobile ownerInfo.email ownerInfo.alternatePhone ownerInfo.role ownerInfo.hasGST ownerInfo.gstNumber ownerInfo.authorisedPerson status rejectionReason suspensionReason statusReason isBookingStopped stopBookingReason listingSource onboardingPhase isProvisional isVerified profileCompletion ambassadorRemark ambassadorRemarkUpdatedAt totalBookings totalEarnings createdAt updatedAt ambassadorListingApprovedAt ambassadorProfitShareExpiresAt';
+  'venueId businessName sku description venueType venueTypeIds foodType capacity areaSqft yearEstablished floor seatingArrangements servicesAvailable location amenities cateringFacility additionalFacilities pricing availability taxSettings images socialLinks rulesAndPolicies cancellationPolicy termsAccepted owner ownerInfo.fullName ownerInfo.mobile ownerInfo.email ownerInfo.alternatePhone ownerInfo.role ownerInfo.hasGST ownerInfo.gstNumber ownerInfo.authorisedPerson status rejectionReason suspensionReason statusReason isBookingStopped stopBookingReason listingSource onboardingPhase isProvisional isVerified profileCompletion ambassadorRemark ambassadorRemarkUpdatedAt totalBookings totalEarnings createdAt updatedAt ambassadorListingApprovedAt ambassadorProfitShareExpiresAt ambassadorProgram ambassadorReel';
 
 // @desc    Get all venues submitted by Ambassador
 // @route   GET /api/ambassador/venues
@@ -493,23 +446,29 @@ exports.getAmbassadorVenues = async (req, res) => {
       rewardMap[r._id.toString()] = r.ambassadorShare;
     });
 
+    const profile = await AmbassadorProfile.findOne({ user: req.user._id }).select('profitShareUnlocked royaltyProgram').lean();
     const enrichedVenues = venues.map(v => {
       const bStat = bookingMap[v._id.toString()] || {};
       const count = bStat.totalBookings || v.totalBookings || 0;
       const grossAmount = bStat.grossBookingAmount || v.totalEarnings || 0;
-      const share = rewardMap[v._id.toString()] !== undefined
-        ? rewardMap[v._id.toString()]
-        : Math.round((bStat.totalCommission || (grossAmount * 0.15)) * 0.25);
+      const isProgram2 = v.ambassadorProgram === 'program_2';
+      const creditedShare = rewardMap[v._id.toString()];
+      const share = isProgram2
+        ? 0
+        : (creditedShare !== undefined
+            ? creditedShare
+            : (profile?.profitShareUnlocked ? Math.round((bStat.totalCommission || (grossAmount * 0.05)) * 0.25) : 0));
 
       return {
         ...v,
+        ambassadorProgram: v.ambassadorProgram || 'program_1',
         totalBookings: count,
         grossRevenue: grossAmount,
         ambassadorProfitShare: share
       };
     });
 
-    const profitShareStatus = await getAmbassadorStreakAndProfitShareStatus(req.user._id);
+    const profitShareStatus = await getAmbassadorRoyaltyStatus(req.user._id);
 
     res.json({
       success: true,
@@ -586,6 +545,10 @@ exports.getAmbassadorEarnings = async (req, res) => {
       .filter(r => r.rewardType === 'listing_reward')
       .reduce((sum, r) => sum + (r.amount || 0), 0);
 
+    const reelBonusEarnings = rewards
+      .filter(r => r.rewardType === 'reel_bonus')
+      .reduce((sum, r) => sum + (r.amount || 0), 0);
+
     const challengeBonusEarnings = rewards
       .filter(r => ['daily_challenge', 'weekly_streak', 'monthly_champion', 'monthly_award'].includes(r.rewardType))
       .reduce((sum, r) => sum + (r.amount || 0), 0);
@@ -594,7 +557,7 @@ exports.getAmbassadorEarnings = async (req, res) => {
       .filter(r => r.rewardType === 'booking_revenue_share')
       .reduce((sum, r) => sum + (r.amount || 0), 0);
 
-    const totalEarnings = instantListingEarnings + challengeBonusEarnings + bookingShareEarnings;
+    const totalEarnings = instantListingEarnings + reelBonusEarnings + challengeBonusEarnings + bookingShareEarnings;
 
     const { decrypt } = require('../utils/encryption');
     let bankDetailsObj = profile?.bankDetails ? (profile.bankDetails.toObject ? profile.bankDetails.toObject() : { ...profile.bankDetails }) : {};
@@ -605,18 +568,21 @@ exports.getAmbassadorEarnings = async (req, res) => {
       } catch {}
     }
 
-    const profitShareStatus = await getAmbassadorStreakAndProfitShareStatus(req.user._id);
+    const profitShareStatus = await getAmbassadorRoyaltyStatus(req.user._id);
 
     const payload = {
+      royaltyProgram: profile?.royaltyProgram || 'program_1',
       walletBalance: profile?.walletBalance || 0,
       totalEarnings,
       breakdown: {
         listingRewards: instantListingEarnings,
+        reelBonuses: reelBonusEarnings,
         challengeBonuses: challengeBonusEarnings,
         bookingShare: bookingShareEarnings
       },
       summary: {
         instantListingEarnings,
+        reelBonusEarnings,
         challengeBonusEarnings,
         bookingShareEarnings
       },
@@ -888,24 +854,38 @@ exports.updateAmbassadorProfile = async (req, res) => {
 // @access  Private (Ambassador)
 exports.getAmbassadorBookings = async (req, res) => {
   try {
-    const venues = await Venue.find({ ambassador: req.user._id }).select('_id businessName sku location venueType ambassadorProfitShareExpiresAt');
+    const profile = await AmbassadorProfile.findOne({ user: req.user._id }).select('profitShareUnlocked royaltyProgram').lean();
+    const venues = await Venue.find({ ambassador: req.user._id }).select('_id businessName sku location venueType ambassadorProgram ambassadorProfitShareExpiresAt');
     const venueIds = venues.map(v => v._id);
 
     const bookings = await Booking.find({ venue: { $in: venueIds } })
-      .populate('venue', 'businessName sku location venueType ambassadorProfitShareExpiresAt')
+      .populate('venue', 'businessName sku location venueType ambassadorProgram ambassadorProfitShareExpiresAt')
       .populate('customer', 'name email phone')
       .sort('-createdAt');
 
-    // Calculate profit share for each booking
-    const now = new Date();
+    const bookingIds = bookings.map(b => b._id);
+    const creditedRewards = await AmbassadorReward.find({
+      ambassador: req.user._id,
+      booking: { $in: bookingIds },
+      rewardType: 'booking_revenue_share'
+    }).select('booking amount').lean();
+    const creditedMap = new Map(creditedRewards.map(r => [String(r.booking), r.amount]));
+
+    // Calculate profit share for each booking (only Program 1 venues within 1 year of listing, once unlocked)
     const bookingsWithShare = bookings.map(b => {
       const obj = b.toObject();
-      const platformProfit = b.commissionAmount || Math.round((b.totalAmount || b.amount || 0) * 0.15);
-      const isEligible = b.venue?.ambassadorProfitShareExpiresAt ? new Date(b.venue.ambassadorProfitShareExpiresAt) >= new Date(b.bookingDate || b.createdAt) : true;
-      const profitShare = isEligible ? Math.round(platformProfit * 0.25) : 0;
+      const platformProfit = b.priceBreakdown?.platformFee || b.platformInvoice?.platformFee || Math.round((b.totalAmount || b.amount || 0) * 0.05);
+      const isProgram2 = b.venue?.ambassadorProgram === 'program_2';
+      const withinWindow = b.venue?.ambassadorProfitShareExpiresAt
+        ? new Date(b.venue.ambassadorProfitShareExpiresAt) >= new Date(b.bookingDate || b.createdAt)
+        : true;
+      const isEligible = !isProgram2 && Boolean(profile?.profitShareUnlocked) && withinWindow;
+      const actualCredited = creditedMap.get(String(b._id));
+      const profitShare = actualCredited !== undefined ? actualCredited : (isEligible ? Math.round(platformProfit * 0.25) : 0);
       obj.platformProfit = platformProfit;
       obj.ambassadorShare = profitShare;
       obj.isShareEligible = isEligible;
+      obj.venueProgram = b.venue?.ambassadorProgram || 'program_1';
       return obj;
     });
 
@@ -998,4 +978,91 @@ exports.updateAmbassadorVenueRemark = async (req, res) => {
     res.status(500).json({ success: false, message: error.message || 'Error saving remark' });
   }
 };
+
+// @desc    Select or Switch Ambassador Royalty Program (program_1 | program_2)
+// @route   PUT /api/ambassador/royalty-program
+// @access  Private (Ambassador)
+exports.selectRoyaltyProgram = async (req, res) => {
+  try {
+    const program = String(req.body.royaltyProgram || req.body.program || '').trim();
+    if (!['program_1', 'program_2'].includes(program)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid royalty program. Choose program_1 or program_2.'
+      });
+    }
+
+    const profile = await AmbassadorProfile.findOne({ user: req.user._id });
+    if (!profile) {
+      return res.status(404).json({ success: false, message: 'Ambassador profile not found' });
+    }
+
+    profile.royaltyProgram = program;
+    profile.royaltyProgramUpdatedAt = new Date();
+    await profile.save({ validateBeforeSave: false });
+
+    const royaltyStatus = await getAmbassadorRoyaltyStatus(req.user._id);
+
+    res.json({
+      success: true,
+      message: program === 'program_1'
+        ? 'Royalty Program 1 selected (₹200/venue + 25% booking commission on 100 venues/month).'
+        : 'Royalty Program 2 selected (₹200/venue + ₹100 on verified reel, no booking commission).',
+      royaltyProgram: profile.royaltyProgram,
+      royaltyStatus
+    });
+  } catch (error) {
+    console.error('Select royalty program error:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Error updating royalty program'
+    });
+  }
+};
+
+// @desc    Upload or submit Venue Reel URL for Admin Verification (Royalty Program 2)
+// @route   POST /api/ambassador/venues/:id/reel
+// @access  Private (Ambassador)
+exports.submitVenueReel = async (req, res) => {
+  try {
+    const reelUrl = String(req.body.reelUrl || req.body.url || '').trim();
+    const publicId = String(req.body.publicId || '').trim();
+    if (!reelUrl) {
+      return res.status(400).json({ success: false, message: 'Please upload a reel video or provide a valid reel URL.' });
+    }
+
+    const venue = await Venue.findOne({ _id: req.params.id, ambassador: req.user._id });
+    if (!venue) {
+      return res.status(404).json({ success: false, message: 'Venue not found under your ambassador account' });
+    }
+
+    if (venue.ambassadorReel?.status === 'approved') {
+      return res.status(400).json({ success: false, message: 'Reel for this venue is already verified.' });
+    }
+
+    venue.ambassadorReel = {
+      url: reelUrl,
+      publicId,
+      status: 'pending',
+      rejectionReason: '',
+      submittedAt: new Date()
+    };
+    await venue.save({ validateBeforeSave: false });
+
+    res.json({
+      success: true,
+      message: venue.ambassadorProgram === 'program_2'
+        ? 'Venue Reel submitted for Admin verification. ₹100 bonus will be credited once verified!'
+        : 'Venue Reel attached and submitted for Admin verification.',
+      ambassadorReel: venue.ambassadorReel
+    });
+  } catch (error) {
+    console.error('Submit venue reel error:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Error submitting venue reel'
+    });
+  }
+};
+
 

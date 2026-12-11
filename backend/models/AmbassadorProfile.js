@@ -19,13 +19,11 @@ const ambassadorProfileSchema = new mongoose.Schema({
   // Level & Badge
   assignedLevel: {
     type: String,
-    enum: ['LV.1', 'LV.2', 'LV.3', 'LV.4'],
-    default: 'LV.1'
+    default: 'PRO'
   },
   badge: {
     type: String,
-    enum: ['Bronze Explorer', 'Silver Champion', 'Gold Master', 'City Legend'],
-    default: 'Bronze Explorer'
+    default: 'Active Partner'
   },
 
   // PART A: Personal Information
@@ -181,7 +179,16 @@ const ambassadorProfileSchema = new mongoose.Schema({
   totalVenuesApproved: { type: Number, default: 0 },
   totalVenuesRejected: { type: Number, default: 0 },
   
-  // 25% 1-Year Recurring Profit Share Status (Unlocked upon 7-Day Power Streak)
+  // Royalty Program Selection ('program_1' = Listing Rs.200 + 25% Booking Commission on 100 venues/month;
+  //                            'program_2' = Listing Rs.200 + Rs.100 Verified Reel Bonus, No Booking Commission)
+  royaltyProgram: {
+    type: String,
+    enum: ['program_1', 'program_2'],
+    default: 'program_1'
+  },
+  royaltyProgramUpdatedAt: { type: Date },
+
+  // 25% 1-Year Recurring Profit Share Status (Unlocked upon 100 Program-1 Venues in 1 Month)
   profitShareUnlocked: { type: Boolean, default: false },
   profitShareUnlockedAt: { type: Date },
   profitShareExpiresAt: { type: Date },

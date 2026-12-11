@@ -233,7 +233,7 @@ export default function AmbassadorProfilePage() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-3 py-1 bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-black uppercase tracking-widest rounded-full flex items-center gap-1.5">
               <Award className="w-3.5 h-3.5 text-amber-400" />
-              {profile?.assignedLevel || profile?.level || 'LV.1'} • {profile?.badge || 'Bronze Explorer'}
+              {profile?.royaltyProgram === 'program_2' ? 'Royalty Program 2 (₹200 + ₹100 Reel)' : 'Royalty Program 1 (₹200 + 25% Comm.)'}
             </span>
             <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider ${
               profile?.applicationStatus === 'approved' ? 'bg-green-500/20 text-green-300 border border-green-500/40' : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'

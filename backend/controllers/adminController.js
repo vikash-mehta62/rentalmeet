@@ -4266,4 +4266,63 @@ exports.updateAmbassadorPayoutStatus = async (req, res) => {
   }
 };
 
+// @desc    Verify or Reject Ambassador Venue Reel (+Rs. 100 Bonus for Royalty Program 2)
+// @route   PUT /api/admin/venues/:id/reel-verify
+// @access  Private (Admin)
+exports.verifyAmbassadorReel = async (req, res) => {
+  try {
+    const action = String(req.body.action || req.body.status || '').toLowerCase();
+    const reason = String(req.body.reason || req.body.rejectionReason || '').trim();
+
+    if (!['approve', 'approved', 'reject', 'rejected'].includes(action)) {
+      return res.status(400).json({ success: false, message: 'Invalid action. Use approve or reject.' });
+    }
+
+    const venue = await Venue.findById(req.params.id);
+    if (!venue) {
+      return res.status(404).json({ success: false, message: 'Venue not found' });
+    }
+    if (!venue.ambassadorReel?.url) {
+      return res.status(400).json({ success: false, message: 'No ambassador reel submitted for this venue.' });
+    }
+
+    const isApprove = action === 'approve' || action === 'approved';
+    venue.ambassadorReel.status = isApprove ? 'approved' : 'rejected';
+    venue.ambassadorReel.rejectionReason = isApprove ? '' : (reason || 'Reel did not meet verification guidelines.');
+    venue.ambassadorReel.verifiedAt = new Date();
+    venue.ambassadorReel.verifiedBy = req.user._id;
+    await venue.save({ validateBeforeSave: false });
+
+    let rewardResult = null;
+    if (isApprove && venue.ambassador && venue.ambassadorProgram === 'program_2' && venue.status === 'approved') {
+      const { processVenueReelReward } = require('../utils/ambassadorRewardHelper');
+      rewardResult = await processVenueReelReward(venue._id);
+    }
+
+    logAudit(req, {
+      category: 'VENUE',
+      action: isApprove ? 'AMBASSADOR_REEL_VERIFIED' : 'AMBASSADOR_REEL_REJECTED',
+      status: 'SUCCESS',
+      targetType: 'Venue',
+      targetId: venue._id,
+      targetName: venue.businessName,
+      reason: isApprove ? 'Reel verified by Admin' : venue.ambassadorReel.rejectionReason,
+      details: { program: venue.ambassadorProgram, reelUrl: venue.ambassadorReel.url, rewardResult }
+    });
+
+    res.json({
+      success: true,
+      message: isApprove
+        ? (rewardResult?.success ? 'Reel verified & ₹100 bonus credited to Ambassador!' : 'Reel verified successfully!')
+        : 'Reel rejected.',
+      ambassadorReel: venue.ambassadorReel,
+      rewardResult
+    });
+  } catch (error) {
+    console.error('Verify ambassador reel error:', error);
+    res.status(500).json({ success: false, message: error.message || 'Failed to verify reel' });
+  }
+};
+
+
 

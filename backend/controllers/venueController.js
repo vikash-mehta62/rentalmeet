@@ -68,10 +68,12 @@ exports.createVenue = async (req, res) => {
     const isAdminOnboarding = (req.user.role === 'admin' || req.user.role === 'subadmin') && venueData.ownerInfo && (venueData.ownerInfo.mobile || venueData.ownerInfo.email);
 
     // Set Owner & Ambassador or Admin Onboarding
+    let ambassadorProfileRef = null;
     if (req.user.role === 'ambassador' || isAdminOnboarding) {
       if (req.user.role === 'ambassador') {
       const AmbassadorProfile = require('../models/AmbassadorProfile');
       const ambProfile = await AmbassadorProfile.findOne({ user: req.user.id });
+      ambassadorProfileRef = ambProfile;
       if (ambProfile) {
         const approvedTime = ambProfile.verifiedAt ? new Date(ambProfile.verifiedAt).getTime() : new Date(ambProfile.createdAt).getTime();
         const daysSinceApproval = Math.floor((Date.now() - approvedTime) / (1000 * 60 * 60 * 24));
@@ -237,6 +239,18 @@ exports.createVenue = async (req, res) => {
         venueData.listingSource = 'ambassador';
         venueData.onboardingPhase = 1;
         venueData.isProvisional = true;
+        const selectedProgram = ['program_1', 'program_2'].includes(req.body.ambassadorProgram)
+          ? req.body.ambassadorProgram
+          : (ambassadorProfileRef?.royaltyProgram || 'program_1');
+        venueData.ambassadorProgram = selectedProgram;
+        if (req.body.ambassadorReelUrl && String(req.body.ambassadorReelUrl).trim()) {
+          venueData.ambassadorReel = {
+            url: String(req.body.ambassadorReelUrl).trim(),
+            publicId: String(req.body.ambassadorReelPublicId || '').trim(),
+            status: 'pending',
+            submittedAt: new Date()
+          };
+        }
       } else {
         venueData.listingSource = 'admin';
         venueData.addedByAdmin = req.user._id || req.user.id;

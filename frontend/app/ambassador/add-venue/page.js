@@ -28,6 +28,7 @@ import {
   ShieldCheck,
   Sparkles,
   Camera,
+  Film,
   Check,
   Layers,
   IndianRupee,
@@ -190,12 +191,34 @@ export default function AmbassadorAddVenuePage() {
     // Photos: array of { url, publicId, category, isFeatured }
     photos: [],
 
+    // Ambassador Royalty Program & Venue Reel (for Program 2: +₹100 after verification)
+    ambassadorProgram: 'program_1',
+    ambassadorReelUrl: '',
+    ambassadorReelPublicId: '',
+
     // Optional remark for Admin
     ambassadorRemark: '',
 
     // Terms
     termsAccepted: false
   });
+
+  const [uploadingReel, setUploadingReel] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    fetch(`${process.env.NEXT_PUBLIC_API_URL}/ambassador/dashboard`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+      .then((r) => r.json())
+      .then((j) => {
+        const prog = j?.data?.royaltyStatus?.royaltyProgram || j?.data?.profile?.royaltyProgram;
+        if (prog && ['program_1', 'program_2'].includes(prog)) {
+          setFormData((prev) => ({ ...prev, ambassadorProgram: prog }));
+        }
+      })
+      .catch(() => {});
+  }, [token]);
 
   const availableCategories = Array.from(new Set([
     ...apiVenueCategories,
@@ -429,6 +452,31 @@ export default function AmbassadorAddVenuePage() {
       toast.error('Network error verifying OTP');
     } finally {
       setVerifyingOtp(false);
+    }
+  };
+
+  const handleReelUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024) {
+      toast.error('Reel video size must be under 50MB');
+      return;
+    }
+    setUploadingReel(true);
+    try {
+      toast.loading('Uploading Venue Reel video...', { id: 'reel-upload-toast' });
+      const uploaded = await uploadToStorage(file, 'venues/reels');
+      setFormData((prev) => ({
+        ...prev,
+        ambassadorReelUrl: uploaded.url,
+        ambassadorReelPublicId: uploaded.publicId || ''
+      }));
+      toast.success('Venue Reel uploaded! Admin will verify for +₹100 bonus.', { id: 'reel-upload-toast' });
+    } catch (err) {
+      console.error('Reel upload failed:', err);
+      toast.error('Failed to upload reel video. Try a smaller file or paste a reel link.', { id: 'reel-upload-toast' });
+    } finally {
+      setUploadingReel(false);
     }
   };
 
@@ -699,12 +747,15 @@ export default function AmbassadorAddVenuePage() {
           }
         },
 
-        // Photos
+        // Photos & Royalty Program / Reel
         images: formData.photos.map((p) => ({
           url: p.url,
           category: p.category,
           isFeatured: p.isFeatured
-        }))
+        })),
+        ambassadorProgram: formData.ambassadorProgram,
+        ambassadorReelUrl: formData.ambassadorReelUrl?.trim() || '',
+        ambassadorReelPublicId: formData.ambassadorReelPublicId || ''
       };
 
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues`, {
@@ -1909,6 +1960,104 @@ export default function AmbassadorAddVenuePage() {
                 </div>
               );
             })}
+          </div>
+
+          {/* Royalty Program & Optional/Program-2 Venue Reel */}
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Film className="w-4 h-4 text-blue-600" />
+                  Royalty Plan &amp; Venue Reel Upload
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Program 1: ₹200/venue + 25% booking commission (at 100/month) • Program 2: ₹200/venue + ₹100 verified reel bonus
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => handleChange('ambassadorProgram', 'program_1')}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
+                    formData.ambassadorProgram === 'program_1'
+                      ? 'bg-amber-500 text-slate-950 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Program 1 (Commission)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleChange('ambassadorProgram', 'program_2')}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
+                    formData.ambassadorProgram === 'program_2'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Program 2 (+₹100 Reel)
+                </button>
+              </div>
+            </div>
+
+            {formData.ambassadorProgram === 'program_2' && (
+              <div className="p-4 rounded-2xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold text-blue-900 dark:text-blue-200">
+                      Upload 1 Venue Reel Video (Earn extra ₹100 after verification)
+                    </p>
+                    <p className="text-[11px] text-blue-700 dark:text-blue-300">
+                      Upload short MP4/MOV/WebM video (max 50MB) ya Reel link paste karein.
+                    </p>
+                  </div>
+                  <label className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto">
+                    {uploadingReel ? (
+                      <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Uploading Reel...</>
+                    ) : (
+                      <><Upload className="w-3.5 h-3.5" /> {formData.ambassadorReelUrl ? 'Replace Reel' : 'Upload Reel Video'}</>
+                    )}
+                    <input
+                      type="file"
+                      accept="video/mp4,video/quicktime,video/webm,video/*"
+                      disabled={uploadingReel}
+                      onChange={handleReelUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input
+                    type="url"
+                    value={formData.ambassadorReelUrl}
+                    onChange={(e) => handleChange('ambassadorReelUrl', e.target.value)}
+                    placeholder="Or paste Venue Reel / Video URL (https://...)"
+                    className="flex-1 px-3.5 py-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                  {formData.ambassadorReelUrl && (
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={formData.ambassadorReelUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-2 rounded-xl bg-emerald-100 text-emerald-700 text-xs font-bold whitespace-nowrap"
+                      >
+                        ✓ Preview Reel
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setFormData((p) => ({ ...p, ambassadorReelUrl: '', ambassadorReelPublicId: '' }))}
+                        className="p-2 rounded-xl bg-red-100 text-red-600 hover:bg-red-200"
+                        title="Remove reel"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

@@ -15,16 +15,22 @@ const ambassadorRewardSchema = new mongoose.Schema({
   rewardType: {
     type: String,
     enum: [
-      'listing_reward',        // Instant listing reward on venue approval (Rs. 100 - Rs. 200)
-      'daily_challenge',       // Daily 5-venue challenge (+Rs. 50/venue bonus)
-      'weekly_streak',         // 7-day power streak (Rs. 1,000 fixed bonus)
-      'monthly_champion',      // 30-day champion (Rs. 5,000 fixed bonus)
-      'booking_revenue_share', // 25% of RentalMeet profit for 12 months
-      'monthly_award',         // Star Performer awards (Rs. 25k, Rs. 15k, Rs. 10k)
+      'listing_reward',        // Rs. 200 instant listing reward on venue approval (Program 1 & Program 2)
+      'reel_bonus',            // Rs. 100 bonus on verified reel upload (Royalty Program 2)
+      'booking_revenue_share', // 25% of RentalMeet platform fee for 12 months (Royalty Program 1)
+      'daily_challenge',       // Legacy
+      'weekly_streak',         // Legacy
+      'monthly_champion',      // Legacy
+      'monthly_award',         // Star Performer awards
       'referral_bonus'         // Referral bonus
     ],
     required: true,
     index: true
+  },
+  program: {
+    type: String,
+    enum: ['program_1', 'program_2', 'legacy'],
+    default: 'program_1'
   },
   venue: {
     type: mongoose.Schema.Types.ObjectId,
