@@ -1056,8 +1056,11 @@ export default function AdminAmbassadorsPage() {
                 <p className="text-xs text-gray-500 font-semibold">Ambassador 25% Share</p>
                 <p className="text-2xl font-black text-purple-600 mt-1">
                   ₹{filteredAmbBookings
-                    .filter(b => b.paymentStatus === 'paid')
-                    .reduce((sum, b) => sum + Math.round((b.commissionAmount || ((b.amount || 0) * 0.15)) * 0.25), 0)
+                    .filter(b => b.paymentStatus === 'paid' && b.venue?.ambassadorProgram !== 'program_2')
+                    .reduce((sum, b) => {
+                      const fee = Number(b.priceBreakdown?.platformFee || b.platformInvoice?.platformFee || Math.round((b.totalAmount || b.amount || 0) * 0.05));
+                      return sum + Math.round(fee * 0.25);
+                    }, 0)
                     .toLocaleString('en-IN')}
                 </p>
                 <p className="text-[11px] text-gray-400 mt-1">25% profit share credited to partners</p>
@@ -1176,8 +1179,10 @@ export default function AdminAmbassadorsPage() {
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {filteredAmbBookings.map((b, idx) => {
-                      const grandTotal = b.amount || b.totalAmount || 0;
-                      const profitShare = Math.round((b.commissionAmount || (grandTotal * 0.15)) * 0.25);
+                      const grandTotal = b.totalAmount || b.amount || 0;
+                      const isProgram2 = b.venue?.ambassadorProgram === 'program_2';
+                      const platformFee = Number(b.priceBreakdown?.platformFee || b.platformInvoice?.platformFee || Math.round(grandTotal * 0.05));
+                      const profitShare = isProgram2 ? 0 : Math.round(platformFee * 0.25);
                       return (
                         <tr key={b._id} className="hover:bg-gray-50/60">
                           <td className="p-4 font-bold text-gray-500">{idx + 1}</td>
@@ -1207,7 +1212,11 @@ export default function AdminAmbassadorsPage() {
                             ₹{grandTotal.toLocaleString('en-IN')}
                           </td>
                           <td className="p-4 font-black text-purple-700 text-sm">
-                            ₹{profitShare.toLocaleString('en-IN')}
+                            {isProgram2 ? (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">Creator Reel Plan (No Comm.)</span>
+                            ) : (
+                              <>₹{profitShare.toLocaleString('en-IN')}</>
+                            )}
                           </td>
                           <td className="p-4">
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${

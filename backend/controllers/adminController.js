@@ -381,15 +381,6 @@ exports.updateVenueStatus = async (req, res) => {
       venue.verificationTimeline = venue.verificationTimeline || {};
       venue.verificationTimeline.listingActivation = venue.verificationTimeline.listingActivation || new Date();
 
-      if (venue.ambassador && previousStatus !== 'approved') {
-        try {
-          const { processVenueApprovalReward } = require('../utils/ambassadorRewardHelper');
-          await processVenueApprovalReward(venue._id);
-        } catch (rewardErr) {
-          console.error('[AMBASSADOR] Error processing listing reward:', rewardErr.message);
-        }
-      }
-
       try {
         if (venue.owner?.email) {
           await sendVenueApprovalEmail(venue.owner.email, venue.businessName);
@@ -434,6 +425,15 @@ exports.updateVenueStatus = async (req, res) => {
     });
 
     await venue.save();
+
+    if (venue.ambassador && venue.status === 'approved') {
+      try {
+        const { processVenueApprovalReward } = require('../utils/ambassadorRewardHelper');
+        await processVenueApprovalReward(venue._id);
+      } catch (rewardErr) {
+        console.error('[AMBASSADOR] Error processing listing reward:', rewardErr.message);
+      }
+    }
 
     logStatusChange(req, {
       category: 'VENUE',
@@ -917,6 +917,15 @@ exports.adminQuickEditVenue = async (req, res) => {
 
     await venue.save();
     memoryCache.delByPrefix('venues:');
+
+    if (venue.ambassador && venue.status === 'approved') {
+      try {
+        const { processVenueApprovalReward } = require('../utils/ambassadorRewardHelper');
+        await processVenueApprovalReward(venue._id);
+      } catch (rewardErr) {
+        console.error('[AMBASSADOR] Error checking reward eligibility on admin quick-edit:', rewardErr.message);
+      }
+    }
 
     const { safeDecryptBankDetails } = require('../utils/encryption');
     const venueObj = venue.toObject ? venue.toObject() : { ...venue };

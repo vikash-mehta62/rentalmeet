@@ -13,7 +13,8 @@ const {
   getAmbassadorBookings,
   updateAmbassadorVenueRemark,
   selectRoyaltyProgram,
-  submitVenueReel
+  submitVenueReel,
+  getAmbassadorNearbyMap
 } = require('../controllers/ambassadorController');
 const { protect, authorize } = require('../middleware/auth');
 
@@ -27,6 +28,7 @@ router.get('/leaderboard', getAmbassadorLeaderboard);
 router.use(protect);
 
 router.get('/dashboard', authorize('ambassador', 'admin'), getAmbassadorDashboard);
+router.get('/nearby-map', authorize('ambassador', 'admin'), getAmbassadorNearbyMap);
 router.put('/royalty-program', authorize('ambassador'), selectRoyaltyProgram);
 router.get('/venues', authorize('ambassador', 'admin'), getAmbassadorVenues);
 router.get('/venues/:id', authorize('ambassador', 'admin'), getAmbassadorVenueById);

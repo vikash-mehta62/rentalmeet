@@ -23,11 +23,13 @@ import {
   ChevronRight,
   Home,
   ExternalLink,
-  Calendar
+  Calendar,
+  MapPin
 } from 'lucide-react';
 
 const NAV_ITEMS = [
   { href: '/ambassador/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/ambassador/map', label: 'Nearby Map', icon: MapPin },
   { href: '/ambassador/venues', label: 'My Listed Venues', icon: Building2 },
   { href: '/ambassador/bookings', label: 'Venue Bookings', icon: Calendar },
   { href: '/ambassador/add-venue', label: 'List New Venue', icon: PlusCircle, highlight: true },
@@ -234,7 +236,20 @@ export default function AmbassadorLayout({ children }) {
           </div>
 
           {/* Right Header Actions */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <Link
+              href="/ambassador/map"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all shadow-sm active:scale-95 ${
+                pathname === '/ambassador/map'
+                  ? 'bg-slate-900 text-amber-400 border-slate-900'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
+              }`}
+              title="View Nearby Venues & RentalMeet Pins"
+            >
+              <MapPin className="w-3.5 h-3.5" />
+              <span className="hidden xs:inline sm:inline">Nearby Map</span>
+            </Link>
+
             <Link
               href="/ambassador/add-venue"
               className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 bg-primary-500 hover:bg-primary-600 text-slate-950 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95"

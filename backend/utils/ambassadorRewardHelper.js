@@ -8,7 +8,40 @@ const { getISTComponents, startOfMonthIST, endOfMonthIST } = require('./istDate'
 const LISTING_REWARD_AMOUNT = 200;
 const REEL_BONUS_AMOUNT = 100;
 const PROGRAM_1_MONTHLY_TARGET = 100;
+const MIN_PAYOUT_PROFILE_COMPLETION = 70;
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+
+function getVenueVerificationMetrics(venue) {
+  if (!venue) return { profileCompletion: 0, isVerified: false };
+  const hasRichFields = venue.pricing !== undefined || venue.images !== undefined;
+  const computed = (hasRichFields && typeof Venue.calculateProfileCompletion === 'function')
+    ? Venue.calculateProfileCompletion(venue)
+    : null;
+  const profileCompletion = computed ? Number(computed.profileCompletion || 0) : Number(venue.profileCompletion || 0);
+  const isVerified = computed ? Boolean(computed.isVerified) : Boolean(venue.isVerified);
+  return { profileCompletion, isVerified };
+}
+
+function isVenuePayoutQualified(venue) {
+  const { profileCompletion, isVerified } = getVenueVerificationMetrics(venue);
+  if (!venue || venue.status !== 'approved') {
+    return {
+      qualified: false,
+      profileCompletion,
+      isVerified,
+      reason: 'Venue must be approved by Admin before payout unlocks.'
+    };
+  }
+  if (profileCompletion < MIN_PAYOUT_PROFILE_COMPLETION || !isVerified) {
+    return {
+      qualified: false,
+      profileCompletion,
+      isVerified,
+      reason: `Payout unlocks once venue reaches ${MIN_PAYOUT_PROFILE_COMPLETION}%+ profile completion & Verified status (currently ${profileCompletion}%, ${isVerified ? 'Verified' : 'Not Verified'}).`
+    };
+  }
+  return { qualified: true, profileCompletion, isVerified };
+}
 
 const PLAN_METADATA = {
   program_1: {
@@ -108,8 +141,15 @@ const processVenueReelReward = async (venueId, existingProfile = null) => {
     return { ineligible: true, message: 'Reel bonus applies only to Creator Reel Plan (Option 2) venues.' };
   }
 
-  if (venue.status !== 'approved') {
-    return { pendingVenueApproval: true, message: 'Reel bonus unlocks once the venue listing is also approved.' };
+  const qual = isVenuePayoutQualified(venue);
+  if (!qual.qualified) {
+    return {
+      pendingVenueApproval: venue.status !== 'approved',
+      pendingProfileCompletion: true,
+      profileCompletion: qual.profileCompletion,
+      isVerified: qual.isVerified,
+      message: qual.reason
+    };
   }
 
   if (venue.ambassadorReel?.status !== 'approved') {
@@ -160,6 +200,17 @@ const processVenueApprovalReward = async (venueId) => {
     const venue = await Venue.findById(venueId);
     if (!venue || !venue.ambassador) return null;
 
+    const qual = isVenuePayoutQualified(venue);
+    if (!qual.qualified) {
+      return {
+        eligible: false,
+        pendingProfileCompletion: true,
+        profileCompletion: qual.profileCompletion,
+        isVerified: qual.isVerified,
+        message: qual.reason
+      };
+    }
+
     const profile = await AmbassadorProfile.findOne({ user: venue.ambassador });
     if (!profile) return null;
 
@@ -201,6 +252,8 @@ const processVenueApprovalReward = async (venueId) => {
       description: `${PLAN_METADATA[program].name} Listing Reward for verified venue: ${venue.businessName} (Rs. ${LISTING_REWARD_AMOUNT})`
     });
 
+    venue.profileCompletion = qual.profileCompletion;
+    venue.isVerified = qual.isVerified;
     venue.ambassadorListingApprovedAt = venue.ambassadorListingApprovedAt || now;
     if (program === 'program_1') {
       venue.ambassadorProfitShareExpiresAt = new Date(venue.ambassadorListingApprovedAt.getTime() + ONE_YEAR_MS);
@@ -347,6 +400,11 @@ const getAmbassadorRoyaltyStatus = async (ambassadorId) => {
 function isVenueCommissionEligible(venue, profile, bookingDate = new Date()) {
   if (!venue || venue.ambassadorProgram === 'program_2') return { eligible: false, reason: 'Creator Reel Plan excludes booking commission' };
 
+  const qual = isVenuePayoutQualified(venue);
+  if (!qual.qualified) {
+    return { eligible: false, reason: qual.reason };
+  }
+
   const approvalDate = venue.ambassadorListingApprovedAt || venue.createdAt || bookingDate;
   const venueMonthKey = toISTMonthKey(approvalDate);
   const unlockedMonths = profile?.unlockedProgram1Months || [];
@@ -461,11 +519,14 @@ module.exports = {
   LISTING_REWARD_AMOUNT,
   REEL_BONUS_AMOUNT,
   PROGRAM_1_MONTHLY_TARGET,
+  MIN_PAYOUT_PROFILE_COMPLETION,
   PLAN_METADATA,
   toISTMonthKey,
   getNextMonthISTKey,
   formatMonthLabel,
   syncAmbassadorMonthlyPlan,
+  getVenueVerificationMetrics,
+  isVenuePayoutQualified,
   isVenueCommissionEligible,
   getAmbassadorTier,
   getAmbassadorBadge,

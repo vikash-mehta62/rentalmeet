@@ -620,6 +620,15 @@ router.put('/venues/:id', async (req, res) => {
     await venue.save();
     memoryCache.delByPrefix('venues:');
 
+    if (venue.ambassador && venue.status === 'approved') {
+      try {
+        const { processVenueApprovalReward } = require('../utils/ambassadorRewardHelper');
+        await processVenueApprovalReward(venue._id);
+      } catch (rewardErr) {
+        console.error('[AMBASSADOR] Error checking reward eligibility on owner update:', rewardErr.message);
+      }
+    }
+
     const { safeDecryptBankDetails } = require('../utils/encryption');
     const venueObj = venue.toObject ? venue.toObject() : { ...venue };
     if (venueObj.bankDetails) venueObj.bankDetails = safeDecryptBankDetails(venueObj.bankDetails);

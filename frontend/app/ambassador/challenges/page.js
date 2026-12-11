@@ -242,7 +242,7 @@ export default function AmbassadorRoyaltyPlansPage() {
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-100 dark:border-slate-700">
                   <p className="text-[11px] text-slate-500 font-semibold">Per Venue Listing</p>
                   <p className="text-2xl font-black text-amber-600 mt-1">₹200</p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">Credited upon venue approval</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Unlocked at 70%+ profile &amp; Verified</p>
                 </div>
                 <div className="p-4 rounded-2xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800">
                   <p className="text-[11px] text-purple-600 dark:text-purple-300 font-semibold">Booking Commission</p>
@@ -283,7 +283,7 @@ export default function AmbassadorRoyaltyPlansPage() {
                 </div>
                 <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
                 <p className="text-[11px] text-slate-500 leading-relaxed">
-                  * Counters reset strictly on the 1st of each calendar month. Qualified venues retain their 1-year commission window from their individual listing date.
+                  * Counters reset strictly on the 1st of each calendar month. Venue payouts (₹200) and milestone qualification unlock once a listing is Admin-approved with at least <strong>70% profile completion &amp; Verified</strong> status, retaining its 1-year commission window from qualification date.
                 </p>
               </div>
             </div>
@@ -369,7 +369,7 @@ export default function AmbassadorRoyaltyPlansPage() {
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-100 dark:border-slate-700">
                   <p className="text-[11px] text-slate-500 font-semibold">Per Venue Listing</p>
                   <p className="text-2xl font-black text-blue-600 mt-1">₹200</p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">Credited upon venue approval</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Unlocked at 70%+ profile &amp; Verified</p>
                 </div>
                 <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800">
                   <p className="text-[11px] text-emerald-600 dark:text-emerald-300 font-semibold">+ 1 Verified Reel</p>

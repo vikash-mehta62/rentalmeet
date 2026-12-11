@@ -270,7 +270,7 @@ export default function AmbassadorDashboardPage() {
           <p className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white">
             ₹{(stats?.instantListingEarnings || 0).toLocaleString('en-IN')}
           </p>
-          <p className="text-[11px] text-slate-500 mt-2.5 font-medium">Flat ₹200 per approved venue</p>
+          <p className="text-[11px] text-slate-500 mt-2.5 font-medium">Flat ₹200 after 70%+ Verified approval</p>
         </div>
 
         <div className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">

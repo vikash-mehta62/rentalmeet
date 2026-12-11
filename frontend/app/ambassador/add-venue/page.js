@@ -220,6 +220,39 @@ export default function AmbassadorAddVenuePage() {
       .catch(() => {});
   }, [token]);
 
+  // Pre-fill venue fields when launched from Ambassador Nearby Map
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const pName = sp.get('venueName') || '';
+    const pAddr = sp.get('address') || '';
+    const pCity = sp.get('city') || '';
+    const pState = sp.get('state') || '';
+    const pPin = sp.get('pincode') || '';
+    const pGmap = sp.get('googleMapLink') || '';
+    const pType = sp.get('venueType') || '';
+    const pLat = sp.get('lat');
+    const pLng = sp.get('lng');
+    if (!pName && !pGmap) return;
+
+    const matchedState = State.getStatesOfCountry('IN').find(
+      (s) => s.name.toLowerCase() === pState.toLowerCase()
+    );
+    setFormData((prev) => ({
+      ...prev,
+      venueName: pName || prev.venueName,
+      address: pAddr || prev.address,
+      city: pCity || prev.city,
+      state: matchedState ? matchedState.name : (pState || prev.state),
+      stateCode: matchedState ? matchedState.isoCode : prev.stateCode,
+      pincode: pPin || prev.pincode,
+      googleMapLink: pGmap || prev.googleMapLink,
+      latitude: pLat ? Number(pLat) : prev.latitude,
+      longitude: pLng ? Number(pLng) : prev.longitude,
+      categories: pType && !prev.categories.includes(pType) ? [pType, ...prev.categories] : prev.categories,
+    }));
+  }, []);
+
   const availableCategories = Array.from(new Set([
     ...apiVenueCategories,
     ...(formData?.categories || formData?.venueType || [])

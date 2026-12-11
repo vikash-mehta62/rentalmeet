@@ -25,6 +25,7 @@ const {
   getAmbassadorRoyaltyStatus
 } = require('../utils/ambassadorRewardHelper');
 const { sendAmbassadorPayoutStatusEmail } = require('../utils/emailService');
+const memoryCache = require('../utils/cache');
 
 // Helper to generate JWT Token
 const generateToken = (id) => {
@@ -298,7 +299,7 @@ exports.getAmbassadorDashboard = async (req, res) => {
     
     // Get all venues submitted by this ambassador
     const venues = await Venue.find({ ambassador: req.user._id })
-      .select('businessName sku location status images createdAt totalBookings totalEarnings')
+      .select('businessName sku location status isVerified profileCompletion images createdAt totalBookings totalEarnings')
       .sort({ createdAt: -1 });
 
     const totalSubmitted = venues.length;
@@ -306,8 +307,9 @@ exports.getAmbassadorDashboard = async (req, res) => {
     const pendingVenues = venues.filter(v => v.status === 'pending');
     const rejectedVenues = venues.filter(v => v.status === 'rejected');
 
-    // Auto catch-up any approved venues missing their instant listing reward
+    // Auto catch-up approved venues that already meet 70%+ Verified qualification
     for (const av of approvedVenues) {
+      if ((av.profileCompletion || 0) < 70 || !av.isVerified) continue;
       const alreadyRewarded = await AmbassadorReward.exists({ venue: av._id, rewardType: 'listing_reward' });
       if (!alreadyRewarded) {
         try {
@@ -403,9 +405,9 @@ exports.getAmbassadorVenues = async (req, res) => {
 
     const venueIds = venues.map(v => v._id);
 
-    // Auto catch-up any approved venues missing their instant listing reward
+    // Auto catch-up approved venues that already meet 70%+ Verified qualification
     for (const v of venues) {
-      if (v.status === 'approved') {
+      if (v.status === 'approved' && (v.profileCompletion || 0) >= 70 && v.isVerified) {
         const alreadyRewarded = await AmbassadorReward.exists({ venue: v._id, rewardType: 'listing_reward' });
         if (!alreadyRewarded) {
           try {
@@ -425,8 +427,8 @@ exports.getAmbassadorVenues = async (req, res) => {
         $group: {
           _id: '$venue',
           totalBookings: { $sum: 1 },
-          grossBookingAmount: { $sum: '$totalAmount' },
-          totalCommission: { $sum: { $ifNull: ['$commissionAmount', { $multiply: ['$totalAmount', 0.15] }] } }
+          grossBookingAmount: { $sum: { $ifNull: ['$priceBreakdown.totalAmount', '$amount'] } },
+          totalPlatformFees: { $sum: { $ifNull: ['$priceBreakdown.platformFee', { $multiply: ['$amount', 0.05] }] } }
         }
       }
     ]);
@@ -465,7 +467,7 @@ exports.getAmbassadorVenues = async (req, res) => {
         ? 0
         : (creditedShare !== undefined
             ? creditedShare
-            : (elig.eligible ? Math.round((bStat.totalCommission || (grossAmount * 0.05)) * 0.25) : 0));
+            : (elig.eligible ? Math.round((bStat.totalPlatformFees || (grossAmount * 0.05)) * 0.25) : 0));
 
       return {
         ...v,
@@ -532,7 +534,9 @@ exports.getAmbassadorVenueById = async (req, res) => {
 // @access  Private (Ambassador)
 exports.getAmbassadorEarnings = async (req, res) => {
   try {
-    const venues = await Venue.find({ ambassador: req.user._id, status: 'approved' });
+    const venues = await Venue.find({ ambassador: req.user._id, status: 'approved', isVerified: true, profileCompletion: { $gte: 70 } })
+      .select('_id status isVerified profileCompletion')
+      .lean();
     for (const v of venues) {
       const alreadyRewarded = await AmbassadorReward.exists({ venue: v._id, rewardType: 'listing_reward' });
       if (!alreadyRewarded) {
@@ -632,6 +636,12 @@ exports.requestPayout = async (req, res) => {
     const profile = await AmbassadorProfile.findOne({ user: req.user._id });
     if (!profile) {
       return res.status(404).json({ success: false, message: 'Profile not found' });
+    }
+    if (profile.applicationStatus !== 'approved') {
+      return res.status(403).json({
+        success: false,
+        message: 'Your Ambassador account must be approved before requesting payouts.'
+      });
     }
 
     if ((profile.walletBalance || 0) < requestedAmount) {
@@ -863,11 +873,11 @@ exports.updateAmbassadorProfile = async (req, res) => {
 exports.getAmbassadorBookings = async (req, res) => {
   try {
     const profile = await AmbassadorProfile.findOne({ user: req.user._id }).select('profitShareUnlocked unlockedProgram1Months royaltyProgram').lean();
-    const venues = await Venue.find({ ambassador: req.user._id }).select('_id businessName sku location venueType ambassadorProgram ambassadorListingApprovedAt ambassadorProfitShareExpiresAt createdAt');
+    const venues = await Venue.find({ ambassador: req.user._id }).select('_id businessName sku location venueType status isVerified profileCompletion ambassadorProgram ambassadorListingApprovedAt ambassadorProfitShareExpiresAt createdAt');
     const venueIds = venues.map(v => v._id);
 
     const bookings = await Booking.find({ venue: { $in: venueIds } })
-      .populate('venue', 'businessName sku location venueType ambassadorProgram ambassadorListingApprovedAt ambassadorProfitShareExpiresAt createdAt')
+      .populate('venue', 'businessName sku location venueType status isVerified profileCompletion ambassadorProgram ambassadorListingApprovedAt ambassadorProfitShareExpiresAt createdAt')
       .populate('customer', 'name email phone')
       .sort('-createdAt');
 
@@ -1127,6 +1137,228 @@ exports.submitVenueReel = async (req, res) => {
     res.status(500).json({
       success: false,
       message: error.message || 'Error submitting venue reel'
+    });
+  }
+};
+
+function extractVenueCoords(v) {
+  const geo = v?.location?.geoLocation?.coordinates;
+  if (Array.isArray(geo) && geo.length === 2) {
+    const lng = Number(geo[0]);
+    const lat = Number(geo[1]);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      return { lat, lng };
+    }
+  }
+  const link = String(v?.location?.googleMapLink || '');
+  if (!link) return null;
+  const patterns = [
+    /@(-?\d+\.\d+),(-?\d+\.\d+)/,
+    /[?&](?:q|ll|destination|center)=(-?\d+\.\d+),(-?\d+\.\d+)/,
+    /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/
+  ];
+  for (const re of patterns) {
+    const m = link.match(re);
+    if (m) {
+      const lat = parseFloat(m[1]);
+      const lng = parseFloat(m[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+        return { lat, lng };
+      }
+    }
+  }
+  return null;
+}
+
+function haversineDistanceKm(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function normalizePlaceName(name = '') {
+  return String(name).toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function mapOsmTagsToCategory(tags = {}) {
+  if (tags.tourism === 'hotel') return 'Hotel';
+  if (tags.tourism === 'guest_house' || tags.tourism === 'hostel') return 'Guest House';
+  if (tags.tourism === 'resort') return 'Farm House';
+  if (tags.amenity === 'banquet_hall' || tags.amenity === 'events_venue') return 'Banquet Hall';
+  if (tags.amenity === 'conference_centre') return 'Conference Hall';
+  if (tags.amenity === 'community_centre') return 'Meeting Hall';
+  if (tags.amenity === 'coworking_space') return 'Co-Work Space';
+  if (tags.amenity === 'restaurant' || tags.amenity === 'cafe') return 'Restaurant';
+  if (tags.leisure) return 'Turf & Club';
+  return 'Venue';
+}
+
+async function fetchNearbyOsmVenues(lat, lng, radiusMeters) {
+  const r = Math.min(5000, Math.max(500, Math.round(radiusMeters || 3000)));
+  const cacheKey = `amb:osm:${lat.toFixed(3)}:${lng.toFixed(3)}:${r}`;
+  const cached = memoryCache.get(cacheKey);
+  if (cached) return { places: cached, status: 'cached' };
+
+  const query = `[out:json][timeout:4];(node["tourism"~"^(hotel|guest_house|resort|hostel)$"](around:${r},${lat},${lng});way["tourism"~"^(hotel|guest_house|resort|hostel)$"](around:${r},${lat},${lng});node["amenity"~"^(conference_centre|events_venue|banquet_hall|community_centre|restaurant|coworking_space)$"](around:${r},${lat},${lng});way["amenity"~"^(conference_centre|events_venue|banquet_hall|community_centre|restaurant|coworking_space)$"](around:${r},${lat},${lng});node["leisure"~"^(sports_centre|stadium)$"](around:${r},${lat},${lng}););out center 80;`;
+
+  const endpoints = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter'
+  ];
+
+  for (const url of endpoints) {
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: AbortSignal.timeout(4500)
+      });
+      if (!resp.ok) continue;
+      const json = await resp.json();
+      const elements = Array.isArray(json?.elements) ? json.elements : [];
+      const seen = new Set();
+      const places = [];
+      for (const el of elements) {
+        const pLat = el.lat ?? el.center?.lat;
+        const pLng = el.lon ?? el.center?.lon;
+        const rawName = String(el.tags?.name || '').trim();
+        if (!rawName || !Number.isFinite(pLat) || !Number.isFinite(pLng)) continue;
+        const dedupeKey = `${normalizePlaceName(rawName)}:${pLat.toFixed(4)}:${pLng.toFixed(4)}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        const addrParts = [
+          el.tags['addr:housenumber'],
+          el.tags['addr:street'],
+          el.tags['addr:suburb'] || el.tags['addr:neighbourhood'],
+          el.tags['addr:city'] || el.tags['addr:town']
+        ].filter(Boolean);
+        places.push({
+          id: `osm-${el.type}-${el.id}`,
+          name: rawName,
+          suggestedVenueType: mapOsmTagsToCategory(el.tags),
+          rawTag: el.tags.tourism || el.tags.amenity || el.tags.leisure || 'venue',
+          address: addrParts.join(', '),
+          city: el.tags['addr:city'] || el.tags['addr:town'] || '',
+          state: el.tags['addr:state'] || '',
+          pincode: el.tags['addr:postcode'] || '',
+          coordinates: { lat: pLat, lng: pLng },
+          distanceKm: Number(haversineDistanceKm(lat, lng, pLat, pLng).toFixed(2))
+        });
+      }
+      places.sort((a, b) => a.distanceKm - b.distanceKm);
+      memoryCache.set(cacheKey, places, 120);
+      return { places, status: 'ok' };
+    } catch {
+      // try next mirror or fail gracefully
+    }
+  }
+  return { places: [], status: 'unavailable' };
+}
+
+// @desc    Get Ambassador Nearby Map (RentalMeet listed pins + nearby unlisted map prospects around Ambassador's live location)
+// @route   GET /api/ambassador/nearby-map
+// @access  Private (Ambassador / Admin)
+exports.getAmbassadorNearbyMap = async (req, res) => {
+  try {
+    const userLat = req.query.lat !== undefined && req.query.lat !== '' ? parseFloat(req.query.lat) : null;
+    const userLng = req.query.lng !== undefined && req.query.lng !== '' ? parseFloat(req.query.lng) : null;
+    const hasGeo = Number.isFinite(userLat) && Number.isFinite(userLng);
+    const radiusKm = req.query.radiusKm !== undefined && req.query.radiusKm !== '' ? Math.max(0, parseFloat(req.query.radiusKm) || 0) : 5;
+    const includeOsm = req.query.includeOsm !== 'false';
+
+    const dbVenues = await Venue.find({
+      status: { $in: ['approved', 'pending', 'resubmitted'] },
+      isActive: { $ne: false }
+    })
+      .select('businessName sku venueType capacity location pricing startingPrice images status isVerified profileCompletion ambassador')
+      .lean();
+
+    const rentalMeetPins = [];
+    for (const v of dbVenues) {
+      const coords = extractVenueCoords(v);
+      if (!coords) continue;
+      const distanceKm = hasGeo
+        ? Number(haversineDistanceKm(userLat, userLng, coords.lat, coords.lng).toFixed(2))
+        : null;
+      if (hasGeo && radiusKm > 0 && distanceKm > radiusKm) continue;
+
+      const rawFirstImg = Array.isArray(v.images) ? v.images[0] : null;
+      const imgUrl = typeof rawFirstImg === 'string' ? rawFirstImg : (rawFirstImg?.url || '');
+      const comp = (!v.profileCompletion || v.isVerified === undefined) && Venue.calculateProfileCompletion
+        ? Venue.calculateProfileCompletion(v)
+        : null;
+
+      rentalMeetPins.push({
+        _id: v._id,
+        sku: v.sku,
+        businessName: v.businessName,
+        venueType: Array.isArray(v.venueType) ? v.venueType : [v.venueType].filter(Boolean),
+        capacity: v.capacity,
+        status: v.status,
+        isVerified: comp ? Boolean(comp.isVerified) : Boolean(v.isVerified),
+        profileCompletion: comp ? Number(comp.profileCompletion || 0) : Number(v.profileCompletion || 0),
+        isListedByMe: Boolean(v.ambassador && String(v.ambassador) === String(req.user._id)),
+        startingPrice: Number(v.startingPrice || 0),
+        location: {
+          address: v.location?.address || '',
+          area: v.location?.area || '',
+          city: v.location?.city || '',
+          state: v.location?.state || ''
+        },
+        img: imgUrl && !imgUrl.startsWith('data:') ? imgUrl : '',
+        coordinates: coords,
+        distanceKm
+      });
+    }
+
+    if (hasGeo) {
+      rentalMeetPins.sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
+    }
+
+    let osmResult = { places: [], status: 'skipped' };
+    if (hasGeo && includeOsm) {
+      osmResult = await fetchNearbyOsmVenues(userLat, userLng, (radiusKm > 0 ? radiusKm : 5) * 1000);
+    }
+
+    // Remove OSM places already listed on RentalMeet (within 80m or matching normalized name)
+    const unlistedNearby = (osmResult.places || []).filter((p) => {
+      const normOsm = normalizePlaceName(p.name);
+      return !rentalMeetPins.some((rm) => {
+        const dist = haversineDistanceKm(p.coordinates.lat, p.coordinates.lng, rm.coordinates.lat, rm.coordinates.lng);
+        const normRm = normalizePlaceName(rm.businessName);
+        if (dist <= 0.08) return true;
+        if (dist <= 0.3 && normOsm && normRm && (normRm.includes(normOsm) || normOsm.includes(normRm))) return true;
+        return false;
+      });
+    });
+
+    const myListedCount = rentalMeetPins.filter((v) => v.isListedByMe).length;
+
+    res.json({
+      success: true,
+      center: hasGeo ? { lat: userLat, lng: userLng } : null,
+      radiusKm,
+      summary: {
+        rentalMeetCount: rentalMeetPins.length,
+        myListedCount,
+        unlistedNearbyCount: unlistedNearby.length,
+        totalNearbyCount: rentalMeetPins.length + unlistedNearby.length,
+        osmStatus: osmResult.status
+      },
+      rentalMeetVenues: rentalMeetPins.slice(0, 200),
+      unlistedNearbyVenues: unlistedNearby.slice(0, 80)
+    });
+  } catch (error) {
+    console.error('Ambassador nearby map error:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to load nearby map data'
     });
   }
 };

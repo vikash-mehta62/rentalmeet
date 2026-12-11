@@ -222,7 +222,7 @@ export default function AmbassadorEarningsPage() {
           <p className="text-2xl font-black text-slate-900 dark:text-white">
             ₹{(breakdown?.listingRewards || 0).toLocaleString('en-IN')}
           </p>
-          <p className="text-[11px] text-slate-400 mt-2">Earned from approved venue listings</p>
+          <p className="text-[11px] text-slate-400 mt-2">Unlocked at 70%+ profile &amp; Verified status</p>
         </div>
 
         {/* Reel Verification Bonuses (Program 2) */}

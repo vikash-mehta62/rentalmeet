@@ -608,6 +608,15 @@ exports.uploadImages = async (req, res) => {
     venue.images.push(...newImages);
     await venue.save();
     memoryCache.delByPrefix('venues:');
+
+    if (venue.ambassador && venue.status === 'approved') {
+      try {
+        const { processVenueApprovalReward } = require('../utils/ambassadorRewardHelper');
+        await processVenueApprovalReward(venue._id);
+      } catch (rewardErr) {
+        console.error('[AMBASSADOR] Error checking reward eligibility on venue update:', rewardErr.message);
+      }
+    }
     
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.json({
@@ -1988,6 +1997,15 @@ exports.updateVenue = async (req, res) => {
 
     await venue.save();
     memoryCache.delByPrefix('venues:');
+
+    if (venue.ambassador && venue.status === 'approved') {
+      try {
+        const { processVenueApprovalReward } = require('../utils/ambassadorRewardHelper');
+        await processVenueApprovalReward(venue._id);
+      } catch (rewardErr) {
+        console.error('[AMBASSADOR] Error checking reward eligibility on venue update:', rewardErr.message);
+      }
+    }
     
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.json({

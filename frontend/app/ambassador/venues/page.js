@@ -368,9 +368,22 @@ export default function AmbassadorVenuesPage() {
 
                     <td className="p-4">
                       {v.status === 'approved' ? (
-                        <span className="px-2.5 py-1 rounded-full bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300 font-bold text-[10px] inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3" /> Approved
-                        </span>
+                        <div className="space-y-1">
+                          <span className="px-2.5 py-1 rounded-full bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300 font-bold text-[10px] inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" /> Approved
+                          </span>
+                          <div>
+                            {v.isVerified && (v.profileCompletion || 0) >= 70 ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                                ✓ Verified ({v.profileCompletion || 0}%) • Payout Unlocked
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                                ⏳ {v.profileCompletion || 0}% Profile • Needs 70%+ &amp; Verified for Payout
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       ) : v.status === 'rejected' ? (
                         <button
                           onClick={() => setSelectedRejection(v)}
