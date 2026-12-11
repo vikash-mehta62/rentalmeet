@@ -46,17 +46,18 @@ function isVenuePayoutQualified(venue) {
 const PLAN_METADATA = {
   program_1: {
     key: 'program_1',
-    name: 'Royalty Commission Plan',
-    subtitle: 'Listing Bonus + 25% Platform Fee Commission',
+    name: 'Listing + Royalty',
+    subtitle: '₹200/Listing + 25% Booking Royalty (100 Venues/Mo)',
     listingRate: LISTING_REWARD_AMOUNT,
     commissionPct: 25
   },
   program_2: {
     key: 'program_2',
-    name: 'Creator Reel Plan',
-    subtitle: 'Listing Bonus + Verified Reel Bonus (No Booking Commission)',
+    name: 'Listing + Reel + Royalty',
+    subtitle: '₹200/Listing + ₹100 Verified Reel + 25% Booking Royalty (100 Venues/Mo)',
     listingRate: LISTING_REWARD_AMOUNT,
-    reelBonus: REEL_BONUS_AMOUNT
+    reelBonus: REEL_BONUS_AMOUNT,
+    commissionPct: 25
   }
 };
 
@@ -129,8 +130,8 @@ const getAmbassadorBadge = (approvedCount = 0) => {
 };
 
 /**
- * Credits Rs. 100 Reel Verification Bonus for Creator Reel Plan (program_2) venues
- * once BOTH the venue listing is approved AND the uploaded reel is verified by Admin.
+ * Credits Rs. 100 Reel Verification Bonus for Listing + Reel + Royalty (program_2) venues
+ * once the venue is approved (70%+ Verified) AND the uploaded reel is verified by Admin.
  */
 const processVenueReelReward = async (venueId, existingProfile = null) => {
   const venue = await Venue.findById(venueId);
@@ -138,7 +139,7 @@ const processVenueReelReward = async (venueId, existingProfile = null) => {
 
   const program = venue.ambassadorProgram || 'program_1';
   if (program !== 'program_2') {
-    return { ineligible: true, message: 'Reel bonus applies only to Creator Reel Plan (Option 2) venues.' };
+    return { ineligible: true, message: 'Reel bonus applies only to Listing + Reel + Royalty (Option 2) venues.' };
   }
 
   const qual = isVenuePayoutQualified(venue);
@@ -174,7 +175,7 @@ const processVenueReelReward = async (venueId, existingProfile = null) => {
     program: 'program_2',
     venue: venue._id,
     amount: REEL_BONUS_AMOUNT,
-    description: `Creator Reel Plan Verification Bonus for ${venue.businessName} (Rs. ${REEL_BONUS_AMOUNT})`
+    description: `Listing + Reel + Royalty Verification Bonus for ${venue.businessName} (Rs. ${REEL_BONUS_AMOUNT})`
   });
 
   profile.walletBalance = (profile.walletBalance || 0) + REEL_BONUS_AMOUNT;
@@ -192,8 +193,8 @@ const processVenueReelReward = async (venueId, existingProfile = null) => {
  * Processes listing approval reward when a venue is approved by Admin:
  * - Both plans pay flat Rs. 200 upon approval.
  * - Monthly cycle strictly resets on the 1st of every calendar month (IST).
- * - Under Royalty Commission Plan (program_1): hitting 100 approved venues within the calendar month unlocks 25% of platform fee for all venues listed in that month, valid for 1 year (365 days) from each venue's listing date.
- * - Under Creator Reel Plan (program_2): if reel is already verified, also credits Rs. 100 reel_bonus (no booking commission).
+ * - Under Option 1 (Listing + Royalty) and Option 2 (Listing + Reel + Royalty): hitting 100 approved 70%+ Verified venues within the calendar month unlocks 25% of platform fee for all venues listed in that month, valid for 1 year (365 days) from qualification date.
+ * - Under Option 2 (Listing + Reel + Royalty): if reel is already verified, also credits Rs. 100 reel_bonus alongside the 25% royalty path.
  */
 const processVenueApprovalReward = async (venueId) => {
   try {
@@ -255,11 +256,7 @@ const processVenueApprovalReward = async (venueId) => {
     venue.profileCompletion = qual.profileCompletion;
     venue.isVerified = qual.isVerified;
     venue.ambassadorListingApprovedAt = venue.ambassadorListingApprovedAt || now;
-    if (program === 'program_1') {
-      venue.ambassadorProfitShareExpiresAt = new Date(venue.ambassadorListingApprovedAt.getTime() + ONE_YEAR_MS);
-    } else {
-      venue.ambassadorProfitShareExpiresAt = null;
-    }
+    venue.ambassadorProfitShareExpiresAt = new Date(venue.ambassadorListingApprovedAt.getTime() + ONE_YEAR_MS);
     await venue.save();
 
     const approvedCount = await Venue.countDocuments({ ambassador: venue.ambassador, status: 'approved' });
@@ -268,40 +265,37 @@ const processVenueApprovalReward = async (venueId) => {
     profile.walletBalance = (profile.walletBalance || 0) + LISTING_REWARD_AMOUNT;
     profile.totalEarnings = (profile.totalEarnings || 0) + LISTING_REWARD_AMOUNT;
 
-    // Check current calendar month (1st to end of month IST) Program-1 count
-    if (program === 'program_1') {
-      const approvalMonthKey = toISTMonthKey(venue.ambassadorListingApprovedAt);
-      const monthStart = startOfMonthIST(venue.ambassadorListingApprovedAt);
-      const monthEnd = endOfMonthIST(venue.ambassadorListingApprovedAt);
+    // Check current calendar month (1st to end of month IST) 100-venue target for BOTH Option 1 & Option 2
+    const approvalMonthKey = toISTMonthKey(venue.ambassadorListingApprovedAt);
+    const monthStart = startOfMonthIST(venue.ambassadorListingApprovedAt);
+    const monthEnd = endOfMonthIST(venue.ambassadorListingApprovedAt);
 
-      const monthProgram1Count = await AmbassadorReward.countDocuments({
-        ambassador: venue.ambassador,
-        rewardType: 'listing_reward',
-        program: { $in: ['program_1', null] },
-        createdAt: { $gte: monthStart, $lte: monthEnd }
-      });
+    const monthQualifiedCount = await AmbassadorReward.countDocuments({
+      ambassador: venue.ambassador,
+      rewardType: 'listing_reward',
+      createdAt: { $gte: monthStart, $lte: monthEnd }
+    });
 
-      const unlockedSet = new Set(profile.unlockedProgram1Months || []);
-      if (monthProgram1Count >= PROGRAM_1_MONTHLY_TARGET && !unlockedSet.has(approvalMonthKey)) {
-        unlockedSet.add(approvalMonthKey);
-        profile.unlockedProgram1Months = Array.from(unlockedSet);
+    const unlockedSet = new Set(profile.unlockedProgram1Months || []);
+    if (monthQualifiedCount >= PROGRAM_1_MONTHLY_TARGET && !unlockedSet.has(approvalMonthKey)) {
+      unlockedSet.add(approvalMonthKey);
+      profile.unlockedProgram1Months = Array.from(unlockedSet);
 
-        if (approvalMonthKey === toISTMonthKey(now)) {
-          profile.profitShareUnlocked = true;
-          profile.profitShareUnlockedAt = now;
-          profile.profitShareExpiresAt = new Date(now.getTime() + ONE_YEAR_MS);
-        }
-
-        User.findById(venue.ambassador).select('name email').lean()
-          .then((u) => sendAmbassadorStreakUnlockEmail({
-            email: profile.personalInfo?.email || u?.email,
-            name: profile.personalInfo?.fullName || u?.name,
-            rewardType: 'program_1_unlocked',
-            bonusAmount: 0,
-            expiryDate: new Date(now.getTime() + ONE_YEAR_MS)
-          }))
-          .catch(() => {});
+      if (approvalMonthKey === toISTMonthKey(now)) {
+        profile.profitShareUnlocked = true;
+        profile.profitShareUnlockedAt = now;
+        profile.profitShareExpiresAt = new Date(now.getTime() + ONE_YEAR_MS);
       }
+
+      User.findById(venue.ambassador).select('name email').lean()
+        .then((u) => sendAmbassadorStreakUnlockEmail({
+          email: profile.personalInfo?.email || u?.email,
+          name: profile.personalInfo?.fullName || u?.name,
+          rewardType: `${program}_unlocked`,
+          bonusAmount: 0,
+          expiryDate: new Date(now.getTime() + ONE_YEAR_MS)
+        }))
+        .catch(() => {});
     }
 
     let reelResult = null;
@@ -340,11 +334,10 @@ const getAmbassadorRoyaltyStatus = async (ambassadorId) => {
     const monthStart = startOfMonthIST(now);
     const monthEnd = endOfMonthIST(now);
 
-    const [monthlyProgram1Venues, monthlyProgram2Reels, totalProgram1Venues, totalProgram2Venues, verifiedReelsCount] = await Promise.all([
+    const [monthlyQualifiedVenues, monthlyProgram2Reels, totalProgram1Venues, totalProgram2Venues, verifiedReelsCount] = await Promise.all([
       AmbassadorReward.countDocuments({
         ambassador: ambassadorId,
         rewardType: 'listing_reward',
-        program: { $in: ['program_1', null] },
         createdAt: { $gte: monthStart, $lte: monthEnd }
       }),
       AmbassadorReward.countDocuments({
@@ -358,7 +351,7 @@ const getAmbassadorRoyaltyStatus = async (ambassadorId) => {
     ]);
 
     const unlockedMonths = profile.unlockedProgram1Months || [];
-    const currentMonthUnlocked = unlockedMonths.includes(currentMonthKey) || monthlyProgram1Venues >= PROGRAM_1_MONTHLY_TARGET;
+    const currentMonthUnlocked = unlockedMonths.includes(currentMonthKey) || monthlyQualifiedVenues >= PROGRAM_1_MONTHLY_TARGET;
     const isLockedThisMonth = profile.royaltyProgramLockedMonth === currentMonthKey;
 
     return {
@@ -374,10 +367,11 @@ const getAmbassadorRoyaltyStatus = async (ambassadorId) => {
       scheduledPlanName: profile.scheduledRoyaltyProgram ? PLAN_METADATA[profile.scheduledRoyaltyProgram]?.name : null,
       listingRate: LISTING_REWARD_AMOUNT,
       reelBonusRate: REEL_BONUS_AMOUNT,
-      monthlyProgram1Venues,
+      monthlyProgram1Venues: monthlyQualifiedVenues,
+      monthlyQualifiedVenues,
       monthlyTarget: PROGRAM_1_MONTHLY_TARGET,
-      monthlyVenuesRemaining: Math.max(0, PROGRAM_1_MONTHLY_TARGET - monthlyProgram1Venues),
-      monthlyProgressPercentage: Math.min(100, Math.round((monthlyProgram1Venues / PROGRAM_1_MONTHLY_TARGET) * 100)),
+      monthlyVenuesRemaining: Math.max(0, PROGRAM_1_MONTHLY_TARGET - monthlyQualifiedVenues),
+      monthlyProgressPercentage: Math.min(100, Math.round((monthlyQualifiedVenues / PROGRAM_1_MONTHLY_TARGET) * 100)),
       monthlyProgram2Reels,
       totalProgram1Venues,
       totalProgram2Venues,
@@ -385,8 +379,8 @@ const getAmbassadorRoyaltyStatus = async (ambassadorId) => {
       unlockedProgram1Months: unlockedMonths,
       profitShareUnlocked: currentMonthUnlocked || unlockedMonths.length > 0,
       currentMonthCommissionUnlocked: currentMonthUnlocked,
-      ruleTitle: 'Royalty Commission Plan & Creator Reel Plan',
-      ruleText: 'Monthly venue targets and plan selection reset on the 1st of every calendar month.'
+      ruleTitle: 'Listing + Royalty & Listing + Reel + Royalty',
+      ruleText: 'Monthly 100-venue targets and plan selection reset on the 1st of every calendar month.'
     };
   } catch (err) {
     console.error('Error getting royalty program status:', err);
@@ -395,10 +389,10 @@ const getAmbassadorRoyaltyStatus = async (ambassadorId) => {
 };
 
 /**
- * Checks whether a specific Program-1 venue is eligible for 25% booking commission.
+ * Checks whether a specific venue (Option 1 or Option 2) is eligible for 25% booking commission.
  */
 function isVenueCommissionEligible(venue, profile, bookingDate = new Date()) {
-  if (!venue || venue.ambassadorProgram === 'program_2') return { eligible: false, reason: 'Creator Reel Plan excludes booking commission' };
+  if (!venue) return { eligible: false, reason: 'Venue not found' };
 
   const qual = isVenuePayoutQualified(venue);
   if (!qual.qualified) {
@@ -438,13 +432,6 @@ const processBookingProfitShare = async (booking) => {
     }
 
     if (!venue || !venue.ambassador) return null;
-
-    if (venue.ambassadorProgram === 'program_2') {
-      return {
-        ineligible: true,
-        message: 'Creator Reel Plan (Option 2) venues do not include booking commission.'
-      };
-    }
 
     const profile = await AmbassadorProfile.findOne({ user: venue.ambassador });
     if (!profile) return null;
@@ -486,7 +473,7 @@ const processBookingProfitShare = async (booking) => {
       ambassador: venue.ambassador,
       profile: profile._id,
       rewardType: 'booking_revenue_share',
-      program: 'program_1',
+      program: venue.ambassadorProgram || 'program_1',
       venue: venue._id,
       booking: booking._id,
       amount: ambassadorShare,

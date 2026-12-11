@@ -48,7 +48,7 @@ import {
 const TIERS = [
   {
     level: 'Option 1',
-    title: 'Royalty Commission Plan',
+    title: 'Listing + Royalty',
     range: '100 venues in 1 month unlocks 1-year commission',
     payout: '₹200',
     note: 'per verified venue + 25% fee share',
@@ -59,10 +59,10 @@ const TIERS = [
   },
   {
     level: 'Option 2',
-    title: 'Creator Reel Plan',
-    range: '₹200/venue + ₹100 after reel verification',
-    payout: '₹300',
-    note: 'with verified reel (no booking commission)',
+    title: 'Listing + Reel + Royalty',
+    range: '₹200/venue + ₹100 reel + 25% 1-year royalty',
+    payout: '₹300+',
+    note: 'with verified reel + 25% fee share (100/mo)',
     color: '#2563eb',
     bgLight: 'bg-blue-50 dark:bg-blue-950/30',
     border: 'border-blue-200 dark:border-blue-800/60',
@@ -72,14 +72,14 @@ const TIERS = [
 
 const STREAKS = [
   {
-    label: 'Royalty Commission Plan',
-    title: 'Listing + 25% Booking Commission',
-    target: 'Earn ₹200 per approved venue. List 100 approved venues within 1 month to unlock 25% of RentalMeet platform fee for 1 year from each venue listing date.',
+    label: 'Option 1 • Listing + Royalty',
+    title: 'Listing + 25% Booking Royalty',
+    target: 'Earn ₹200 per 70%+ Verified approved venue. Complete 100 approved venues within 1 calendar month to unlock 25% of RentalMeet platform fee for 1 year from qualification date.',
     calculation: [
       'Per Venue Listing = ₹200',
       '100 Venues in 1 Month = ₹20,000',
       'Platform Fee Share = 25% per booking',
-      'Validity = 1 Full Year from listing date'
+      'Validity = 1 Full Year per qualified venue'
     ],
     reward: 'Ideal for active partners building recurring 1-year booking commissions.',
     icon: Trophy,
@@ -87,16 +87,16 @@ const STREAKS = [
     badgeBg: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
   },
   {
-    label: 'Creator Reel Plan',
-    title: 'Listing + Verified Reel Bonus',
-    target: 'Earn ₹200 per approved venue listing plus ₹100 extra when 1 uploaded Venue Reel is verified by Admin. No booking commission under this plan.',
+    label: 'Option 2 • Listing + Reel + Royalty',
+    title: 'Listing + Verified Reel + 25% Royalty',
+    target: 'Earn ₹200 per 70%+ Verified approved venue plus ₹100 extra per Admin-verified Reel, AND unlock 25% platform fee booking royalty for 1 year upon completing 100 approved venues in a month.',
     calculation: [
       'Per Venue Listing = ₹200',
       'Verified Reel Bonus = +₹100',
-      'Booking Commission = Not applicable',
-      'Total Potential = ₹300 / venue'
+      '100 Venues + Reels / Mo = ₹30,000',
+      'Platform Fee Royalty = 25% for 1 Full Year'
     ],
-    reward: 'Earn instant ₹300 per venue with verified reel without monthly targets.',
+    reward: 'Maximize both instant reel payouts (₹300/venue) and 1-year 25% booking royalty.',
     icon: Zap,
     color: 'bg-blue-600 text-blue-600',
     badgeBg: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300'
@@ -501,7 +501,7 @@ export default function VenueAmbassadorPage() {
                 High performance streaks
               </span>
               <h2 className="font-serif text-3xl font-bold sm:text-4xl text-slate-900 dark:text-white">
-                Royalty Commission Plan & Creator Reel Plan
+                Listing + Royalty &amp; Listing + Reel + Royalty
               </h2>
               <p className="mt-3 text-sm sm:text-base text-slate-600 dark:text-slate-400">
                 Consistency unlocks bonus payouts and a recurring share of RentalMeet&apos;s platform profit.

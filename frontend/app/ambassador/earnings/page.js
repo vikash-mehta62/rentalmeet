@@ -259,8 +259,8 @@ export default function AmbassadorEarningsPage() {
           </div>
           <p className="text-[11px] text-slate-400 mt-2 font-medium leading-snug">
             {data?.profitShareStatus?.profitShareUnlocked
-              ? 'Royalty Commission Plan: 25% platform fee (1 Year / Venue)'
-              : `Royalty Commission Plan: ${data?.profitShareStatus?.monthlyProgram1Venues || 0}/100 this month`
+              ? '25% Platform Fee Commission (1 Year / Qualified Venue)'
+              : `${data?.profitShareStatus?.planName || 'Monthly Royalty'}: ${data?.profitShareStatus?.monthlyProgram1Venues || 0}/100 this month`
             }
           </p>
         </div>
@@ -420,11 +420,11 @@ export default function AmbassadorEarningsPage() {
               <span className="font-bold text-slate-900 dark:text-white">₹200 / Venue</span>
             </div>
             <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500">Creator Reel Plan Verified Bonus:</span>
+              <span className="text-slate-500">Option 2 Verified Reel Bonus:</span>
               <span className="font-bold text-blue-600">+₹100 / Verified Reel</span>
             </div>
             <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500">Royalty Commission Plan (100 Venues / Month):</span>
+              <span className="text-slate-500">25% Royalty Unlock (Option 1 &amp; 2 • 100 Venues/Mo):</span>
               <span className="font-bold text-purple-600">25% Platform Fee (1 Year / Venue)</span>
             </div>
             <div className="flex justify-between py-1.5">

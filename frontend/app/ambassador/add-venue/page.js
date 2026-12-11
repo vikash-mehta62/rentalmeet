@@ -1995,7 +1995,7 @@ export default function AmbassadorAddVenuePage() {
             })}
           </div>
 
-          {/* Active Monthly Earning Plan & Reel Upload (Creator Reel Plan) */}
+          {/* Active Monthly Earning Plan & Reel Upload (Option 2: Listing + Reel + Royalty) */}
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -2005,8 +2005,8 @@ export default function AmbassadorAddVenuePage() {
                 </h3>
                 <p className="text-[11px] text-slate-500">
                   {formData.ambassadorProgram === 'program_2'
-                    ? 'Creator Reel Plan active: ₹200/venue + ₹100 verified reel bonus (No booking commission).'
-                    : 'Royalty Commission Plan active: ₹200/venue + 25% booking commission upon 100 monthly venues.'}
+                    ? 'Listing + Reel + Royalty active: ₹200/venue + ₹100 verified reel + 25% booking royalty upon 100 monthly venues.'
+                    : 'Listing + Royalty active: ₹200/venue + 25% booking royalty upon 100 monthly venues.'}
                 </p>
               </div>
               <Link
@@ -2017,7 +2017,7 @@ export default function AmbassadorAddVenuePage() {
                     : 'bg-amber-50 text-amber-800 border-amber-200'
                 }`}
               >
-                {formData.ambassadorProgram === 'program_2' ? 'Creator Reel Plan (Locked)' : 'Royalty Commission Plan'}
+                {formData.ambassadorProgram === 'program_2' ? 'Listing + Reel + Royalty' : 'Listing + Royalty'}
               </Link>
             </div>
 

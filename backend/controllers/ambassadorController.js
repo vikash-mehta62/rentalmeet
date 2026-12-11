@@ -460,14 +460,11 @@ exports.getAmbassadorVenues = async (req, res) => {
       const bStat = bookingMap[v._id.toString()] || {};
       const count = bStat.totalBookings || v.totalBookings || 0;
       const grossAmount = bStat.grossBookingAmount || v.totalEarnings || 0;
-      const isProgram2 = v.ambassadorProgram === 'program_2';
       const creditedShare = rewardMap[v._id.toString()];
       const elig = isVenueCommissionEligible(v, profile, now);
-      const share = isProgram2
-        ? 0
-        : (creditedShare !== undefined
-            ? creditedShare
-            : (elig.eligible ? Math.round((bStat.totalPlatformFees || (grossAmount * 0.05)) * 0.25) : 0));
+      const share = creditedShare !== undefined
+        ? creditedShare
+        : (elig.eligible ? Math.round((bStat.totalPlatformFees || (grossAmount * 0.05)) * 0.25) : 0);
 
       return {
         ...v,
@@ -1028,7 +1025,7 @@ exports.selectRoyaltyProgram = async (req, res) => {
     if (!['program_1', 'program_2'].includes(program)) {
       return res.status(400).json({
         success: false,
-        message: 'Invalid earning plan. Please choose Royalty Commission Plan (program_1) or Creator Reel Plan (program_2).'
+        message: 'Invalid earning plan. Please choose Listing + Royalty (program_1) or Listing + Reel + Royalty (program_2).'
       });
     }
 

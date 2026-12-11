@@ -75,13 +75,13 @@ export default function AmbassadorBookingsPage() {
       <div className="bg-gradient-to-r from-purple-700 via-primary-600 to-amber-600 text-white p-6 sm:p-7 rounded-3xl shadow-lg relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-sm text-xs font-bold uppercase tracking-wider mb-2">
-            <TrendingUp className="w-3.5 h-3.5" /> Royalty Commission Plan • 12-Month 25% Share
+            <TrendingUp className="w-3.5 h-3.5" /> Listing + Royalty &amp; Listing + Reel + Royalty • 12-Month 25% Share
           </div>
           <h1 className="text-2xl sm:text-3xl font-black">
             Venue Bookings &amp; Revenue Share
           </h1>
           <p className="text-xs text-purple-100 mt-1 max-w-xl">
-            Once you reach 100 approved venues within a calendar month under the Royalty Commission Plan, venues listed in that month earn 25% of RentalMeet platform fees for 1 full year from their listing date. Creator Reel Plan venues do not include booking commission.
+            Once you reach 100 approved venues (70%+ Verified) within a calendar month under Option 1 or Option 2, venues listed in that month earn 25% of RentalMeet platform fees for 1 full year from qualification date.
           </p>
         </div>
 
@@ -234,11 +234,7 @@ export default function AmbassadorBookingsPage() {
                       ₹{(b.platformProfit || 0).toLocaleString('en-IN')}
                     </td>
                     <td className="p-4 font-black text-sm">
-                      {b.venueProgram === 'program_2' ? (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500">Creator Reel Plan (No Comm.)</span>
-                      ) : (
-                        <span className="text-green-600">+₹{(b.ambassadorShare || 0).toLocaleString('en-IN')}</span>
-                      )}
+                      <span className="text-green-600">+₹{(b.ambassadorShare || 0).toLocaleString('en-IN')}</span>
                     </td>
                     <td className="p-4">
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${

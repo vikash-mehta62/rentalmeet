@@ -233,7 +233,7 @@ export default function AmbassadorProfilePage() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-3 py-1 bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-black uppercase tracking-widest rounded-full flex items-center gap-1.5">
               <Award className="w-3.5 h-3.5 text-amber-400" />
-              {profile?.royaltyProgram === 'program_2' ? 'Creator Reel Plan (₹200 + ₹100 Reel)' : 'Royalty Commission Plan (₹200 + 25% Comm.)'}
+              {profile?.royaltyProgram === 'program_2' ? 'Listing + Reel + Royalty (₹200 + ₹100 Reel + 25% Comm.)' : 'Listing + Royalty (₹200 + 25% Comm.)'}
             </span>
             <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider ${
               profile?.applicationStatus === 'approved' ? 'bg-green-500/20 text-green-300 border border-green-500/40' : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'

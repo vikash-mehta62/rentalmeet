@@ -98,7 +98,7 @@ export default function AmbassadorDashboardPage() {
                 : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
             }`}>
               {activeStatus.isLockedThisMonth && <Lock className="w-3 h-3" />}
-              {activeProgram === 'program_2' ? 'Creator Reel Plan (₹200 + ₹100 Reel)' : 'Royalty Commission Plan (₹200 + 25% Share)'}
+              {activeProgram === 'program_2' ? 'Listing + Reel + Royalty (₹200 + ₹100 Reel + 25% Share)' : 'Listing + Royalty (₹200 + 25% Share)'}
             </span>
             <span className="px-2.5 py-0.5 rounded-full bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300 text-xs font-bold">
               ₹200 / Verified Venue
@@ -137,16 +137,14 @@ export default function AmbassadorDashboardPage() {
           <div>
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-black uppercase tracking-wider border border-amber-500/30">
-                <TrendingUp className="w-3.5 h-3.5" /> Royalty Commission Plan
+                <TrendingUp className="w-3.5 h-3.5" /> {activeProgram === 'program_2' ? 'Option 2 • Listing + Reel + Royalty' : 'Option 1 • Listing + Royalty'}
               </span>
-              {activeProgram === 'program_1' && (
-                <span className="text-xs font-black px-3 py-1 bg-green-500/20 text-green-300 rounded-full border border-green-500/30">
-                  {activeStatus.isLockedThisMonth ? `Locked • ${currentMonthLabel}` : 'Active Plan'}
-                </span>
-              )}
+              <span className="text-xs font-black px-3 py-1 bg-green-500/20 text-green-300 rounded-full border border-green-500/30">
+                {activeStatus.isLockedThisMonth ? `Locked • ${currentMonthLabel}` : 'Active Plan'}
+              </span>
             </div>
             <h3 className="text-xl sm:text-2xl font-black mt-3">
-              ₹200 / Venue + 25% Platform Fee (1 Year)
+              {activeProgram === 'program_2' ? '₹200 / Venue + ₹100 Reel + 25% Royalty (1 Yr)' : '₹200 / Venue + 25% Platform Fee (1 Year)'}
             </h3>
             <p className="text-xs text-slate-300 mt-1 leading-relaxed">
               Approve <strong>100 venues</strong> within {currentMonthLabel} to unlock <strong>25% of RentalMeet&apos;s platform fee</strong> for 1 full year (365 days) from each venue&apos;s listing date. Resets on the 1st of next month.
@@ -186,8 +184,8 @@ export default function AmbassadorDashboardPage() {
                   <Film className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white">Creator Reel Plan</h4>
-                  <p className="text-[11px] text-slate-500">₹200 Listing + ₹100 Verified Reel</p>
+                  <h4 className="text-sm font-black text-slate-900 dark:text-white">Listing + Reel + Royalty</h4>
+                  <p className="text-[11px] text-slate-500">₹200 Listing + ₹100 Reel + 25% Royalty</p>
                 </div>
               </div>
               {activeProgram === 'program_2' && (
@@ -212,7 +210,7 @@ export default function AmbassadorDashboardPage() {
               </div>
             </div>
             <p className="text-[11px] text-slate-500">
-              Earn <strong>₹300 total per venue</strong> with an Admin-verified reel. Booking commissions do not apply under this plan.
+              Earn <strong>₹300 per venue</strong> with an Admin-verified reel plus <strong>25% booking royalty for 1 year</strong> upon 100 monthly venues.
             </p>
           </div>
 

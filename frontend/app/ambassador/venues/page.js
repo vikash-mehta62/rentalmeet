@@ -193,14 +193,14 @@ export default function AmbassadorVenuesPage() {
           <Sparkles className="w-4 h-4 flex-shrink-0 text-amber-500" />
           <span>
             {profitShareStatus?.profitShareUnlocked ? (
-              <span><strong>Royalty Commission Plan Unlocked:</strong> You earn 25% of RentalMeet&apos;s platform fee on qualified venues for 1 full year from each venue&apos;s listing date.</span>
+              <span><strong>25% Booking Royalty Unlocked:</strong> You earn 25% of RentalMeet&apos;s platform fee on qualified venues for 1 full year from each venue&apos;s qualification date (both Listing + Royalty and Listing + Reel + Royalty).</span>
             ) : (
-              <span><strong>Monthly Cycle Rules (Resets 1st of Every Month):</strong> <strong>Royalty Commission Plan:</strong> ₹200/venue + 100 approved venues within the month unlocks 25% platform fee share for 1 year ({profitShareStatus?.monthlyProgram1Venues || 0}/100) • <strong>Creator Reel Plan:</strong> ₹200/venue + ₹100 per verified reel (no booking commission).</span>
+              <span><strong>Monthly Cycle Rules (Resets 1st):</strong> <strong>Option 1 (Listing + Royalty):</strong> ₹200/venue + 100 venues/mo unlocks 25% royalty (1 yr) • <strong>Option 2 (Listing + Reel + Royalty):</strong> ₹200/venue + ₹100 verified reel + 100 venues/mo unlocks 25% royalty (1 yr) — ({profitShareStatus?.monthlyProgram1Venues || 0}/100).</span>
             )}
           </span>
         </div>
         <span className="font-mono font-bold text-amber-800 dark:text-amber-300 text-[10px] whitespace-nowrap bg-amber-100 dark:bg-amber-900/60 px-2.5 py-1 rounded-full border border-amber-300 dark:border-amber-700">
-          {profitShareStatus?.royaltyProgram === 'program_2' ? 'Creator Reel Plan (+₹100 Reel)' : `Royalty Commission Plan (${profitShareStatus?.monthlyProgram1Venues || 0}/100)`}
+          {profitShareStatus?.royaltyProgram === 'program_2' ? `Listing + Reel + Royalty (${profitShareStatus?.monthlyProgram1Venues || 0}/100)` : `Listing + Royalty (${profitShareStatus?.monthlyProgram1Venues || 0}/100)`}
         </span>
       </div>
 
@@ -408,7 +408,7 @@ export default function AmbassadorVenuesPage() {
                       {v.ambassadorProgram === 'program_2' ? (
                         <div className="mt-1 space-y-1">
                           <span className="inline-block px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-bold text-[10px]">
-                            Creator Reel Plan • ₹200 + ₹100 Reel
+                            Listing + Reel + Royalty • 25% Share: ₹{(v.ambassadorProfitShare || 0).toLocaleString('en-IN')}
                           </span>
                           <div>
                             {v.ambassadorReel?.status === 'approved' ? (
@@ -421,14 +421,17 @@ export default function AmbassadorVenuesPage() {
                               <span className="text-[10px] text-slate-400">No reel uploaded</span>
                             )}
                           </div>
+                          {v.ambassadorProfitShareExpiresAt && (
+                            <p className="text-[10px] text-slate-400">Royalty till {new Date(v.ambassadorProfitShareExpiresAt).toLocaleDateString('en-IN')}</p>
+                          )}
                         </div>
                       ) : (
                         <div className="mt-1 space-y-1">
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-bold text-[10px]">
-                            Royalty Commission Plan • 25% Share: ₹{(v.ambassadorProfitShare || 0).toLocaleString('en-IN')}
+                            Listing + Royalty • 25% Share: ₹{(v.ambassadorProfitShare || 0).toLocaleString('en-IN')}
                           </span>
                           {v.ambassadorProfitShareExpiresAt && (
-                            <p className="text-[10px] text-slate-400">Valid till {new Date(v.ambassadorProfitShareExpiresAt).toLocaleDateString('en-IN')}</p>
+                            <p className="text-[10px] text-slate-400">Royalty till {new Date(v.ambassadorProfitShareExpiresAt).toLocaleDateString('en-IN')}</p>
                           )}
                         </div>
                       )}

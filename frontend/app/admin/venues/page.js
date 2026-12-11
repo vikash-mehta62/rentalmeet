@@ -721,7 +721,7 @@ export default function AdminVenues() {
                                 const isAdmin = venue.listingSource === 'admin' || !!venue.addedByAdmin || !!adminCreator;
 
                                 if (isAmb) {
-                                  const prog = venue.ambassadorProgram === 'program_2' ? 'Creator Reel Plan' : 'Royalty Commission Plan';
+                                  const prog = venue.ambassadorProgram === 'program_2' ? 'Listing + Reel + Royalty' : 'Listing + Royalty';
                                   const reel = venue.ambassadorReel;
                                   return (
                                     <>
