@@ -11,18 +11,27 @@ import {
   PlusCircle,
   AlertTriangle,
   Sparkles,
-  Award,
-  IndianRupee,
-  ShieldCheck,
+  Lock,
+  CalendarClock,
   Loader2,
-  Building2
+  X,
+  ArrowRight,
+  ShieldCheck
 } from 'lucide-react';
 
-export default function AmbassadorRoyaltyProgramsPage() {
+const PLAN_LABELS = {
+  program_1: 'Royalty Commission Plan',
+  program_2: 'Creator Reel Plan'
+};
+
+export default function AmbassadorRoyaltyPlansPage() {
   const { token } = useAuthStore();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [switching, setSwitching] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  // Double-confirmation modal state: { program: 'program_1'|'program_2', mode: 'lock_current'|'schedule_next_month', step: 1|2, acknowledged: false }
+  const [confirmModal, setConfirmModal] = useState(null);
 
   const fetchStatus = async () => {
     if (!token) return;
@@ -44,16 +53,29 @@ export default function AmbassadorRoyaltyProgramsPage() {
     fetchStatus();
   }, [token]);
 
-  const activeProgram = data?.royaltyStatus?.royaltyProgram || data?.profile?.royaltyProgram || 'program_1';
-  const royaltyStatus = data?.royaltyStatus || data?.profitShareStatus || {};
-  const monthlyCount = royaltyStatus.monthlyProgram1Venues || 0;
-  const monthlyTarget = royaltyStatus.monthlyTarget || 100;
+  const rs = data?.royaltyStatus || data?.profitShareStatus || {};
+  const activeProgram = rs.royaltyProgram || data?.profile?.royaltyProgram || 'program_1';
+  const isLockedThisMonth = Boolean(rs.isLockedThisMonth);
+  const currentMonthLabel = rs.currentMonthLabel || 'This Month';
+  const nextMonthLabel = rs.nextMonthLabel || 'Next Month';
+  const scheduledProgram = rs.scheduledRoyaltyProgram || null;
+  const monthlyCount = rs.monthlyProgram1Venues || 0;
+  const monthlyTarget = rs.monthlyTarget || 100;
   const monthlyProgress = Math.min(100, Math.round((monthlyCount / monthlyTarget) * 100));
-  const verifiedReelsCount = royaltyStatus.verifiedReelsCount || 0;
+  const verifiedReelsCount = rs.verifiedReelsCount || 0;
 
-  const handleSelectProgram = async (program) => {
-    if (!token || switching || activeProgram === program) return;
-    setSwitching(program);
+  const openConfirmFlow = (targetProgram, mode) => {
+    setConfirmModal({
+      program: targetProgram,
+      mode,
+      step: 1,
+      acknowledged: false
+    });
+  };
+
+  const handleConfirmPlanAction = async () => {
+    if (!token || !confirmModal || submitting) return;
+    setSubmitting(true);
     try {
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/ambassador/royalty-program`, {
         method: 'PUT',
@@ -61,36 +83,67 @@ export default function AmbassadorRoyaltyProgramsPage() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ royaltyProgram: program })
+        body: JSON.stringify({
+          royaltyProgram: confirmModal.program,
+          mode: confirmModal.mode === 'schedule_next_month' ? 'schedule_next_month' : 'activate',
+          confirmed: true
+        })
       });
       const json = await res.json();
       if (json.success) {
-        toast.success(json.message || 'Royalty Program updated!');
+        toast.success(json.message || 'Earning plan updated successfully.');
+        setConfirmModal(null);
         await fetchStatus();
       } else {
-        toast.error(json.message || 'Failed to update program');
+        toast.error(json.message || 'Could not update plan.');
       }
     } catch {
-      toast.error('Network error while switching program');
+      toast.error('Network error while updating plan.');
     } finally {
-      setSwitching('');
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelSchedule = async () => {
+    if (!token || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/ambassador/royalty-program`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ action: 'cancel_schedule' })
+      });
+      const json = await res.json();
+      if (json.success) {
+        toast.success(json.message || 'Scheduled switch cancelled.');
+        await fetchStatus();
+      } else {
+        toast.error(json.message || 'Failed to cancel scheduled switch.');
+      }
+    } catch {
+      toast.error('Network error.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
-    <div className="space-y-8 animate-fade-in">
+    <div className="space-y-6 animate-fade-in">
       {/* Header Banner */}
       <div className="bg-gradient-to-r from-amber-500 via-primary-600 to-indigo-700 text-white p-6 sm:p-8 rounded-3xl shadow-xl relative overflow-hidden">
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-sm text-white text-xs font-bold uppercase tracking-wider mb-2">
-              <Sparkles className="w-3.5 h-3.5 text-amber-200" /> Official Ambassador Earning Plans
+              <Sparkles className="w-3.5 h-3.5 text-amber-200" /> Monthly Ambassador Earning Plans
             </div>
             <h1 className="text-2xl sm:text-3xl font-black">
-              Royalty Programs <span className="text-amber-200">(Choose Plan 1 or Plan 2)</span>
+              Royalty Plans <span className="text-amber-200">({currentMonthLabel})</span>
             </h1>
-            <p className="text-xs text-amber-50 font-medium mt-1.5 max-w-2xl">
-              Har verified venue listing par flat <strong>₹200/-</strong> paayein. Apne kaam ke hisab se <strong>Royalty Program 1</strong> (Booking Commission) ya <strong>Royalty Program 2</strong> (Venue Reel Bonus) chunein.
+            <p className="text-xs text-amber-50 font-medium mt-1.5 max-w-2xl leading-relaxed">
+              Earn a flat <strong>₹200</strong> for every approved venue listing. Select your preferred earning structure below—your selected plan stays locked for the entire calendar month and resets automatically on the <strong>1st of every month</strong>.
             </p>
           </div>
 
@@ -98,10 +151,55 @@ export default function AmbassadorRoyaltyProgramsPage() {
             href="/ambassador/add-venue"
             className="px-6 py-3.5 bg-white text-slate-900 hover:bg-slate-100 rounded-2xl font-black text-xs flex items-center gap-2 shadow-lg active:scale-95 transition-all self-start sm:self-auto flex-shrink-0"
           >
-            <PlusCircle className="w-4 h-4 text-primary-600" /> List Venue Now
+            <PlusCircle className="w-4 h-4 text-primary-600" /> List New Venue
           </Link>
         </div>
       </div>
+
+      {/* Monthly Cycle & Lock Notice Strip */}
+      {!loading && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className={`p-2.5 rounded-xl flex-shrink-0 ${isLockedThisMonth ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-600' : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600'}`}>
+              {isLockedThisMonth ? <Lock className="w-4 h-4" /> : <ShieldCheck className="w-4 h-4" />}
+            </div>
+            <div className="text-xs space-y-0.5">
+              <p className="font-bold text-slate-900 dark:text-white">
+                {isLockedThisMonth
+                  ? `Active Plan Locked for ${currentMonthLabel}: ${PLAN_LABELS[activeProgram]}`
+                  : `Select & Confirm Your Plan for ${currentMonthLabel}`}
+              </p>
+              <p className="text-slate-500 dark:text-slate-400">
+                {isLockedThisMonth
+                  ? `Plan changes are disabled mid-month. Monthly listing counters reset on 1st ${nextMonthLabel}.`
+                  : `Once confirmed, your plan remains locked until the end of ${currentMonthLabel}.`}
+              </p>
+            </div>
+          </div>
+
+          {scheduledProgram && (
+            <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs">
+              <CalendarClock className="w-4 h-4 text-blue-600 flex-shrink-0" />
+              <div>
+                <span className="font-bold text-blue-900 dark:text-blue-200">
+                  Queued for 1st {nextMonthLabel}:
+                </span>{' '}
+                <span className="font-semibold text-blue-700 dark:text-blue-300">
+                  {PLAN_LABELS[scheduledProgram]}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleCancelSchedule}
+                className="ml-1 text-[11px] font-bold text-red-600 hover:underline disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {loading ? (
         <div className="py-16 text-center">
@@ -109,7 +207,7 @@ export default function AmbassadorRoyaltyProgramsPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* OPTION 1: ROYALTY PROGRAM 1 */}
+          {/* OPTION 1: ROYALTY COMMISSION PLAN */}
           <div
             className={`rounded-3xl p-6 sm:p-8 border-2 transition-all flex flex-col justify-between shadow-sm ${
               activeProgram === 'program_1'
@@ -124,39 +222,39 @@ export default function AmbassadorRoyaltyProgramsPage() {
                     <TrendingUp className="w-6 h-6" />
                   </div>
                   <div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-amber-600">Option 1</span>
-                    <h2 className="text-xl font-black text-slate-900 dark:text-white">Royalty Program 1</h2>
+                    <span className="text-[11px] font-black uppercase tracking-wider text-amber-600">Option 1 • Long-Term Royalty</span>
+                    <h2 className="text-xl font-black text-slate-900 dark:text-white">Royalty Commission Plan</h2>
                   </div>
                 </div>
                 {activeProgram === 'program_1' && (
                   <span className="px-3 py-1 rounded-full bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300 text-xs font-black inline-flex items-center gap-1 border border-green-200 dark:border-green-800">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Active Plan
+                    <CheckCircle2 className="w-3.5 h-3.5" /> {isLockedThisMonth ? 'Active & Locked' : 'Current Default'}
                   </span>
                 )}
               </div>
 
-              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                <strong>Listing + 25% Booking Commission:</strong> Venue listing income ke saath 1 saal tak har booking ki platform fee ka 25% hissa paayein.
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300 leading-relaxed">
+                Earn a fixed <strong>₹200 listing payout</strong> per approved venue plus unlock <strong>25% of RentalMeet&apos;s platform fee</strong> for <strong>1 full year</strong> on every venue listed within a qualified 100-venue calendar month.
               </p>
 
               {/* Key Highlights */}
               <div className="my-5 grid grid-cols-2 gap-3">
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-100 dark:border-slate-700">
                   <p className="text-[11px] text-slate-500 font-semibold">Per Venue Listing</p>
-                  <p className="text-2xl font-black text-amber-600 mt-1">₹200/-</p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">Instant on venue approval</p>
+                  <p className="text-2xl font-black text-amber-600 mt-1">₹200</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Credited upon venue approval</p>
                 </div>
                 <div className="p-4 rounded-2xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800">
-                  <p className="text-[11px] text-purple-600 dark:text-purple-300 font-semibold">Booking Royalty</p>
+                  <p className="text-[11px] text-purple-600 dark:text-purple-300 font-semibold">Booking Commission</p>
                   <p className="text-2xl font-black text-purple-700 dark:text-purple-300 mt-1">25% Share</p>
-                  <p className="text-[10px] text-purple-500 dark:text-purple-400 mt-0.5">Of platform fee for 1 Year</p>
+                  <p className="text-[10px] text-purple-500 dark:text-purple-400 mt-0.5">Of platform fee for 1 year</p>
                 </div>
               </div>
 
-              {/* 100 Venues / Month Progress */}
+              {/* 100 Venues / Calendar Month Progress */}
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 mb-5">
                 <div className="flex justify-between text-xs font-bold mb-1.5">
-                  <span className="text-slate-600 dark:text-slate-300">1-Month Commission Target (100 Venues)</span>
+                  <span className="text-slate-600 dark:text-slate-300">{currentMonthLabel} Milestone (Resets 1st)</span>
                   <span className="text-amber-600 font-black">{monthlyCount} / {monthlyTarget} Venues</span>
                 </div>
                 <div className="w-full h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
@@ -166,53 +264,77 @@ export default function AmbassadorRoyaltyProgramsPage() {
                   />
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2">
-                  {royaltyStatus.profitShareUnlocked
-                    ? `🔓 25% Booking Commission Unlocked! Valid for 1 year from each venue's listing date.`
-                    : `1 month (30 days) me ${Math.max(0, monthlyTarget - monthlyCount)} aur approved venues list karne par sabhi listed venues par 25% platform fee commission unlock hoga.`}
+                  {rs.currentMonthCommissionUnlocked
+                    ? `Commission milestone achieved for ${currentMonthLabel}! Venues listed this month earn 25% of platform fees for 365 days.`
+                    : `Approve ${Math.max(0, monthlyTarget - monthlyCount)} more venues before the end of ${currentMonthLabel} to unlock 25% booking commission for 1 full year from each venue's listing date.`}
                 </p>
               </div>
 
-              {/* Calculation Box */}
+              {/* Calculation Summary */}
               <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900/80 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
-                <p className="font-bold text-slate-800 dark:text-slate-200">Earning Calculation Example:</p>
+                <p className="font-bold text-slate-800 dark:text-slate-200">Monthly Earnings Projection:</p>
                 <div className="flex justify-between">
                   <span>100 Approved Venues × ₹200</span>
-                  <span className="font-bold">₹20,000/-</span>
+                  <span className="font-bold">₹20,000</span>
                 </div>
                 <div className="flex justify-between text-purple-600 font-bold">
-                  <span>25% Platform Fee Share (Every Booking)</span>
-                  <span>+ 1 Year / Venue</span>
+                  <span>Platform Fee Commission (Per Booking)</span>
+                  <span>25% for 12 Months</span>
                 </div>
                 <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
-                <p className="text-[11px] text-slate-500">
-                  * Har listed venue ke approval/listing date se next 12 months (365 days) tak us venue ki har paid booking par RentalMeet platform fee ka 25% aapke wallet me credit hoga.
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  * Counters reset strictly on the 1st of each calendar month. Qualified venues retain their 1-year commission window from their individual listing date.
                 </p>
               </div>
             </div>
 
             <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                disabled={activeProgram === 'program_1' || switching === 'program_1'}
-                onClick={() => handleSelectProgram('program_1')}
-                className={`w-full py-3.5 rounded-2xl font-black text-xs transition-all flex items-center justify-center gap-2 ${
-                  activeProgram === 'program_1'
-                    ? 'bg-green-600 text-white cursor-default'
-                    : 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-lg shadow-amber-500/20 active:scale-[0.99]'
-                }`}
-              >
-                {switching === 'program_1' ? (
-                  <><Loader2 className="w-4 h-4 animate-spin" /> Selecting Program 1...</>
-                ) : activeProgram === 'program_1' ? (
-                  <><CheckCircle2 className="w-4 h-4" /> Royalty Program 1 Selected</>
+              {activeProgram === 'program_1' ? (
+                <button
+                  type="button"
+                  disabled={isLockedThisMonth || submitting}
+                  onClick={() => openConfirmFlow('program_1', 'lock_current')}
+                  className={`w-full py-3.5 rounded-2xl font-black text-xs transition-all flex items-center justify-center gap-2 ${
+                    isLockedThisMonth
+                      ? 'bg-green-600 text-white cursor-default'
+                      : 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-lg shadow-amber-500/20'
+                  }`}
+                >
+                  {isLockedThisMonth ? (
+                    <><Lock className="w-4 h-4" /> Locked for {currentMonthLabel}</>
+                  ) : (
+                    <>Confirm &amp; Lock Royalty Commission Plan for {currentMonthLabel}</>
+                  )}
+                </button>
+              ) : isLockedThisMonth ? (
+                scheduledProgram === 'program_1' ? (
+                  <div className="w-full py-3.5 rounded-2xl font-black text-xs bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 flex items-center justify-center gap-2">
+                    <CalendarClock className="w-4 h-4" /> Scheduled for 1st {nextMonthLabel}
+                  </div>
                 ) : (
-                  'Select Royalty Program 1'
-                )}
-              </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => openConfirmFlow('program_1', 'schedule_next_month')}
+                    className="w-full py-3.5 rounded-2xl font-black text-xs bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-lg shadow-amber-500/20 active:scale-[0.99] transition-all flex items-center justify-center gap-2"
+                  >
+                    <CalendarClock className="w-4 h-4" /> Switch to This Plan Next Month
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => openConfirmFlow('program_1', 'lock_current')}
+                  className="w-full py-3.5 rounded-2xl font-black text-xs bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-lg shadow-amber-500/20 active:scale-[0.99] transition-all flex items-center justify-center gap-2"
+                >
+                  Activate Royalty Commission Plan
+                </button>
+              )}
             </div>
           </div>
 
-          {/* OPTION 2: ROYALTY PROGRAM 2 */}
+          {/* OPTION 2: CREATOR REEL PLAN */}
           <div
             className={`rounded-3xl p-6 sm:p-8 border-2 transition-all flex flex-col justify-between shadow-sm ${
               activeProgram === 'program_2'
@@ -227,41 +349,41 @@ export default function AmbassadorRoyaltyProgramsPage() {
                     <Film className="w-6 h-6" />
                   </div>
                   <div>
-                    <span className="text-[11px] font-black uppercase tracking-wider text-blue-600">Option 2</span>
-                    <h2 className="text-xl font-black text-slate-900 dark:text-white">Royalty Program 2</h2>
+                    <span className="text-[11px] font-black uppercase tracking-wider text-blue-600">Option 2 • Instant Media Bonus</span>
+                    <h2 className="text-xl font-black text-slate-900 dark:text-white">Creator Reel Plan</h2>
                   </div>
                 </div>
                 {activeProgram === 'program_2' && (
                   <span className="px-3 py-1 rounded-full bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300 text-xs font-black inline-flex items-center gap-1 border border-green-200 dark:border-green-800">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Active Plan
+                    <CheckCircle2 className="w-3.5 h-3.5" /> {isLockedThisMonth ? 'Active & Locked' : 'Current Plan'}
                   </span>
                 )}
               </div>
 
-              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                <strong>Listing + Verified Reel Bonus:</strong> Har venue listing par ₹200 aur saath me 1 venue reel upload karke verify hone par ₹100 extra paayein. <strong>(Isme booking commission nahi rahega)</strong>
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300 leading-relaxed">
+                Earn a fixed <strong>₹200 per approved venue listing</strong> plus an extra <strong>₹100 bonus</strong> when you upload 1 Venue Reel that passes Admin verification. <strong>Booking commission is not included in this plan.</strong>
               </p>
 
               {/* Key Highlights */}
               <div className="my-5 grid grid-cols-2 gap-3">
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-100 dark:border-slate-700">
                   <p className="text-[11px] text-slate-500 font-semibold">Per Venue Listing</p>
-                  <p className="text-2xl font-black text-blue-600 mt-1">₹200/-</p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">On venue approval</p>
+                  <p className="text-2xl font-black text-blue-600 mt-1">₹200</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Credited upon venue approval</p>
                 </div>
                 <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800">
                   <p className="text-[11px] text-emerald-600 dark:text-emerald-300 font-semibold">+ 1 Verified Reel</p>
-                  <p className="text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-1">+ ₹100/-</p>
-                  <p className="text-[10px] text-emerald-500 dark:text-emerald-400 mt-0.5">Total ₹300/- per venue</p>
+                  <p className="text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-1">+₹100</p>
+                  <p className="text-[10px] text-emerald-500 dark:text-emerald-400 mt-0.5">Total ₹300 per venue</p>
                 </div>
               </div>
 
-              {/* Reel Verification Summary Box */}
+              {/* Reel Verification Summary */}
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 mb-5 flex items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-bold text-slate-700 dark:text-slate-200">Verified Venue Reels</p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Add Venue karte waqt ya My Venues se reel upload karein.
+                    Attach 1 video reel during listing or upload anytime from My Listed Venues.
                   </p>
                 </div>
                 <div className="text-right flex-shrink-0">
@@ -272,57 +394,193 @@ export default function AmbassadorRoyaltyProgramsPage() {
 
               {/* Calculation Box */}
               <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900/80 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
-                <p className="font-bold text-slate-800 dark:text-slate-200">Earning Calculation Example:</p>
+                <p className="font-bold text-slate-800 dark:text-slate-200">Per-Venue Payout Breakdown:</p>
                 <div className="flex justify-between">
                   <span>1 Approved Venue Listing</span>
-                  <span className="font-bold">₹200/-</span>
+                  <span className="font-bold">₹200</span>
                 </div>
                 <div className="flex justify-between text-emerald-600 font-bold">
-                  <span>1 Venue Reel (Admin Verified hone par)</span>
-                  <span>+ ₹100/-</span>
+                  <span>1 Admin-Verified Venue Reel</span>
+                  <span>+₹100</span>
                 </div>
                 <div className="flex justify-between text-sm font-black text-slate-900 dark:text-white pt-1 border-t border-slate-100 dark:border-slate-800">
-                  <span>Total Per Venue (With Verified Reel):</span>
-                  <span className="text-green-600">₹300/-</span>
+                  <span>Total Instant Payout Per Venue:</span>
+                  <span className="text-green-600">₹300</span>
                 </div>
                 <p className="text-[11px] text-red-500 dark:text-red-400 font-semibold pt-1">
-                  * Note: Royalty Program 2 ke venues par 25% booking commission लागू (applicable) nahi hoga.
+                  * Note: Venues listed under the Creator Reel Plan do not earn booking commissions.
                 </p>
               </div>
             </div>
 
             <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                disabled={activeProgram === 'program_2' || switching === 'program_2'}
-                onClick={() => handleSelectProgram('program_2')}
-                className={`w-full py-3.5 rounded-2xl font-black text-xs transition-all flex items-center justify-center gap-2 ${
-                  activeProgram === 'program_2'
-                    ? 'bg-green-600 text-white cursor-default'
-                    : 'bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-600/20 active:scale-[0.99]'
-                }`}
-              >
-                {switching === 'program_2' ? (
-                  <><Loader2 className="w-4 h-4 animate-spin" /> Selecting Program 2...</>
-                ) : activeProgram === 'program_2' ? (
-                  <><CheckCircle2 className="w-4 h-4" /> Royalty Program 2 Selected</>
+              {activeProgram === 'program_2' ? (
+                <button
+                  type="button"
+                  disabled={isLockedThisMonth || submitting}
+                  onClick={() => openConfirmFlow('program_2', 'lock_current')}
+                  className={`w-full py-3.5 rounded-2xl font-black text-xs transition-all flex items-center justify-center gap-2 ${
+                    isLockedThisMonth
+                      ? 'bg-green-600 text-white cursor-default'
+                      : 'bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-600/20'
+                  }`}
+                >
+                  {isLockedThisMonth ? (
+                    <><Lock className="w-4 h-4" /> Locked for {currentMonthLabel}</>
+                  ) : (
+                    <>Confirm &amp; Lock Creator Reel Plan for {currentMonthLabel}</>
+                  )}
+                </button>
+              ) : isLockedThisMonth ? (
+                scheduledProgram === 'program_2' ? (
+                  <div className="w-full py-3.5 rounded-2xl font-black text-xs bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 flex items-center justify-center gap-2">
+                    <CalendarClock className="w-4 h-4" /> Scheduled for 1st {nextMonthLabel}
+                  </div>
                 ) : (
-                  'Select Royalty Program 2'
-                )}
-              </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => openConfirmFlow('program_2', 'schedule_next_month')}
+                    className="w-full py-3.5 rounded-2xl font-black text-xs bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-600/20 active:scale-[0.99] transition-all flex items-center justify-center gap-2"
+                  >
+                    <CalendarClock className="w-4 h-4" /> Switch to This Plan Next Month
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => openConfirmFlow('program_2', 'lock_current')}
+                  className="w-full py-3.5 rounded-2xl font-black text-xs bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-600/20 active:scale-[0.99] transition-all flex items-center justify-center gap-2"
+                >
+                  Activate Creator Reel Plan
+                </button>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Important Ambassador Inactivity Rules */}
+      {/* Program Rules & Monthly Reset Notice */}
       <div className="p-5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-slate-700 dark:text-slate-300 space-y-1.5">
         <p className="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
-          <AlertTriangle className="w-4 h-4 text-amber-600" /> Important Ambassador Rules:
+          <AlertTriangle className="w-4 h-4 text-amber-600" /> Monthly Cycle &amp; Governance Policy:
         </p>
-        <p>• <strong>Venue Approval Rate:</strong> Both Royalty Program 1 and Program 2 pay flat <strong>₹200/-</strong> upon venue approval.</p>
-        <p>• <strong>Inactive Ambassador Rule:</strong> If you do not list even 1 venue within 30 days, your Ambassador ID may be deactivated (Reactivation fee: ₹500/-).</p>
+        <p>• <strong>Calendar Month Reset (1st of Every Month):</strong> Monthly venue milestones and active plan locks reset cleanly on the 1st day of every calendar month.</p>
+        <p>• <strong>1-Month Plan Lock:</strong> Once an earning plan is confirmed for a calendar month, it cannot be changed mid-month. Any requested switch takes effect on the <strong>1st of the following month</strong>.</p>
+        <p>• <strong>Inactivity Rule:</strong> If no venue is submitted within 30 days of Ambassador approval, the account may be deactivated (₹500 reactivation fee applies).</p>
       </div>
+
+      {/* 2-Step Double Confirmation Modal */}
+      {confirmModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 sm:p-7 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-[10px] font-black uppercase tracking-wider">
+                  Confirmation Step {confirmModal.step} of 2
+                </span>
+                <h3 className="text-lg font-black text-slate-900 dark:text-white mt-1.5">
+                  {confirmModal.mode === 'schedule_next_month'
+                    ? `Schedule Switch for ${nextMonthLabel}`
+                    : `Activate ${PLAN_LABELS[confirmModal.program]}`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-xl"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {confirmModal.step === 1 ? (
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs space-y-2 text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {confirmModal.mode === 'schedule_next_month' ? (
+                    <>
+                      <p>
+                        Your current plan (<strong>{PLAN_LABELS[activeProgram]}</strong>) remains active and locked through the end of <strong>{currentMonthLabel}</strong>.
+                      </p>
+                      <p>
+                        Scheduling this change will automatically activate <strong>{PLAN_LABELS[confirmModal.program]}</strong> on <strong>1st {nextMonthLabel}</strong>, when all monthly listing counters reset to zero.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        You are selecting <strong>{PLAN_LABELS[confirmModal.program]}</strong> for <strong>{currentMonthLabel}</strong>.
+                      </p>
+                      <p>
+                        Once locked, you will <strong>not be able to change plans for the remainder of this calendar month</strong>. Next switch can only take effect on <strong>1st {nextMonthLabel}</strong>.
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmModal(null)}
+                    className="flex-1 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmModal((prev) => ({ ...prev, step: 2 }))}
+                    className="flex-1 py-3 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-black inline-flex items-center justify-center gap-1.5"
+                  >
+                    Continue <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 space-y-2">
+                  <p className="font-bold">Final Confirmation Required</p>
+                  <p>
+                    {confirmModal.mode === 'schedule_next_month'
+                      ? `Please confirm that you want to switch your account to ${PLAN_LABELS[confirmModal.program]} effective 1st ${nextMonthLabel}.`
+                      : `Please confirm that you want to lock ${PLAN_LABELS[confirmModal.program]} for all venue listings in ${currentMonthLabel}.`}
+                  </p>
+                </div>
+
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={confirmModal.acknowledged}
+                    onChange={(e) => setConfirmModal((prev) => ({ ...prev, acknowledged: e.target.checked }))}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500"
+                  />
+                  <span>
+                    I understand that plans reset on the 1st of every calendar month and cannot be changed during an active locked month.
+                  </span>
+                </label>
+
+                <div className="flex gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmModal((prev) => ({ ...prev, step: 1, acknowledged: false }))}
+                    className="flex-1 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!confirmModal.acknowledged || submitting}
+                    onClick={handleConfirmPlanAction}
+                    className="flex-1 py-3 rounded-xl bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-xs font-black inline-flex items-center justify-center gap-1.5"
+                  >
+                    {submitting ? <><Loader2 className="w-4 h-4 animate-spin" /> Confirming...</> : 'Final Confirm'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

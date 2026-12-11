@@ -32,7 +32,7 @@ const NAV_ITEMS = [
   { href: '/ambassador/bookings', label: 'Venue Bookings', icon: Calendar },
   { href: '/ambassador/add-venue', label: 'List New Venue', icon: PlusCircle, highlight: true },
   { href: '/ambassador/earnings', label: 'Earnings & Wallet', icon: IndianRupee },
-  { href: '/ambassador/challenges', label: 'Royalty Programs', icon: Zap },
+  { href: '/ambassador/challenges', label: 'Royalty Plans', icon: Zap },
   { href: '/ambassador/profile', label: 'Ambassador Profile', icon: User }
 ];
 

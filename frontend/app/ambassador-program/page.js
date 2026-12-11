@@ -47,8 +47,8 @@ import {
 // ── Royalty Programs 1 & 2 Data ──────────────────────────────────────────────
 const TIERS = [
   {
-    level: 'Program 1',
-    title: 'Listing + 25% Commission',
+    level: 'Option 1',
+    title: 'Royalty Commission Plan',
     range: '100 venues in 1 month unlocks 1-year commission',
     payout: '₹200',
     note: 'per verified venue + 25% fee share',
@@ -58,8 +58,8 @@ const TIERS = [
     icon: Trophy
   },
   {
-    level: 'Program 2',
-    title: 'Listing + Venue Reel Bonus',
+    level: 'Option 2',
+    title: 'Creator Reel Plan',
     range: '₹200/venue + ₹100 after reel verification',
     payout: '₹300',
     note: 'with verified reel (no booking commission)',
@@ -72,7 +72,7 @@ const TIERS = [
 
 const STREAKS = [
   {
-    label: 'Royalty Program 1',
+    label: 'Royalty Commission Plan',
     title: 'Listing + 25% Booking Commission',
     target: 'Earn ₹200 per approved venue. List 100 approved venues within 1 month to unlock 25% of RentalMeet platform fee for 1 year from each venue listing date.',
     calculation: [
@@ -87,7 +87,7 @@ const STREAKS = [
     badgeBg: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
   },
   {
-    label: 'Royalty Program 2',
+    label: 'Creator Reel Plan',
     title: 'Listing + Verified Reel Bonus',
     target: 'Earn ₹200 per approved venue listing plus ₹100 extra when 1 uploaded Venue Reel is verified by Admin. No booking commission under this plan.',
     calculation: [
@@ -501,7 +501,7 @@ export default function AmbassadorProgramPage() {
                 High performance streaks
               </span>
               <h2 className="font-serif text-3xl font-bold sm:text-4xl text-slate-900 dark:text-white">
-                Royalty Program 1 & Royalty Program 2
+                Royalty Commission Plan & Creator Reel Plan
               </h2>
               <p className="mt-3 text-sm sm:text-base text-slate-600 dark:text-slate-400">
                 Consistency unlocks bonus payouts and a recurring share of RentalMeet&apos;s platform profit.

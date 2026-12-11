@@ -11,6 +11,12 @@ const {
   LISTING_REWARD_AMOUNT,
   REEL_BONUS_AMOUNT,
   PROGRAM_1_MONTHLY_TARGET,
+  PLAN_METADATA,
+  toISTMonthKey,
+  getNextMonthISTKey,
+  formatMonthLabel,
+  syncAmbassadorMonthlyPlan,
+  isVenueCommissionEligible,
   getAmbassadorTier,
   getAmbassadorBadge,
   processVenueApprovalReward,
@@ -446,18 +452,20 @@ exports.getAmbassadorVenues = async (req, res) => {
       rewardMap[r._id.toString()] = r.ambassadorShare;
     });
 
-    const profile = await AmbassadorProfile.findOne({ user: req.user._id }).select('profitShareUnlocked royaltyProgram').lean();
+    const profile = await AmbassadorProfile.findOne({ user: req.user._id }).select('profitShareUnlocked unlockedProgram1Months royaltyProgram').lean();
+    const now = new Date();
     const enrichedVenues = venues.map(v => {
       const bStat = bookingMap[v._id.toString()] || {};
       const count = bStat.totalBookings || v.totalBookings || 0;
       const grossAmount = bStat.grossBookingAmount || v.totalEarnings || 0;
       const isProgram2 = v.ambassadorProgram === 'program_2';
       const creditedShare = rewardMap[v._id.toString()];
+      const elig = isVenueCommissionEligible(v, profile, now);
       const share = isProgram2
         ? 0
         : (creditedShare !== undefined
             ? creditedShare
-            : (profile?.profitShareUnlocked ? Math.round((bStat.totalCommission || (grossAmount * 0.05)) * 0.25) : 0));
+            : (elig.eligible ? Math.round((bStat.totalCommission || (grossAmount * 0.05)) * 0.25) : 0));
 
       return {
         ...v,
@@ -854,12 +862,12 @@ exports.updateAmbassadorProfile = async (req, res) => {
 // @access  Private (Ambassador)
 exports.getAmbassadorBookings = async (req, res) => {
   try {
-    const profile = await AmbassadorProfile.findOne({ user: req.user._id }).select('profitShareUnlocked royaltyProgram').lean();
-    const venues = await Venue.find({ ambassador: req.user._id }).select('_id businessName sku location venueType ambassadorProgram ambassadorProfitShareExpiresAt');
+    const profile = await AmbassadorProfile.findOne({ user: req.user._id }).select('profitShareUnlocked unlockedProgram1Months royaltyProgram').lean();
+    const venues = await Venue.find({ ambassador: req.user._id }).select('_id businessName sku location venueType ambassadorProgram ambassadorListingApprovedAt ambassadorProfitShareExpiresAt createdAt');
     const venueIds = venues.map(v => v._id);
 
     const bookings = await Booking.find({ venue: { $in: venueIds } })
-      .populate('venue', 'businessName sku location venueType ambassadorProgram ambassadorProfitShareExpiresAt')
+      .populate('venue', 'businessName sku location venueType ambassadorProgram ambassadorListingApprovedAt ambassadorProfitShareExpiresAt createdAt')
       .populate('customer', 'name email phone')
       .sort('-createdAt');
 
@@ -871,20 +879,16 @@ exports.getAmbassadorBookings = async (req, res) => {
     }).select('booking amount').lean();
     const creditedMap = new Map(creditedRewards.map(r => [String(r.booking), r.amount]));
 
-    // Calculate profit share for each booking (only Program 1 venues within 1 year of listing, once unlocked)
+    // Calculate profit share for each booking (only Program 1 venues within 1 year of listing, for qualified months)
     const bookingsWithShare = bookings.map(b => {
       const obj = b.toObject();
       const platformProfit = b.priceBreakdown?.platformFee || b.platformInvoice?.platformFee || Math.round((b.totalAmount || b.amount || 0) * 0.05);
-      const isProgram2 = b.venue?.ambassadorProgram === 'program_2';
-      const withinWindow = b.venue?.ambassadorProfitShareExpiresAt
-        ? new Date(b.venue.ambassadorProfitShareExpiresAt) >= new Date(b.bookingDate || b.createdAt)
-        : true;
-      const isEligible = !isProgram2 && Boolean(profile?.profitShareUnlocked) && withinWindow;
+      const elig = isVenueCommissionEligible(b.venue, profile, b.bookingDate || b.createdAt);
       const actualCredited = creditedMap.get(String(b._id));
-      const profitShare = actualCredited !== undefined ? actualCredited : (isEligible ? Math.round(platformProfit * 0.25) : 0);
+      const profitShare = actualCredited !== undefined ? actualCredited : (elig.eligible ? Math.round(platformProfit * 0.25) : 0);
       obj.platformProfit = platformProfit;
       obj.ambassadorShare = profitShare;
-      obj.isShareEligible = isEligible;
+      obj.isShareEligible = elig.eligible;
       obj.venueProgram = b.venue?.ambassadorProgram || 'program_1';
       return obj;
     });
@@ -979,35 +983,97 @@ exports.updateAmbassadorVenueRemark = async (req, res) => {
   }
 };
 
-// @desc    Select or Switch Ambassador Royalty Program (program_1 | program_2)
+// @desc    Select or Schedule Ambassador Royalty Plan (Monthly Lock + Next Month Switch)
 // @route   PUT /api/ambassador/royalty-program
 // @access  Private (Ambassador)
 exports.selectRoyaltyProgram = async (req, res) => {
   try {
+    const action = String(req.body.action || '').trim();
+    const mode = String(req.body.mode || '').trim();
     const program = String(req.body.royaltyProgram || req.body.program || '').trim();
-    if (!['program_1', 'program_2'].includes(program)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid royalty program. Choose program_1 or program_2.'
-      });
-    }
 
     const profile = await AmbassadorProfile.findOne({ user: req.user._id });
     if (!profile) {
       return res.status(404).json({ success: false, message: 'Ambassador profile not found' });
     }
 
+    const now = new Date();
+    await syncAmbassadorMonthlyPlan(profile, now);
+    const currentMonthKey = toISTMonthKey(now);
+    const nextMonthKey = getNextMonthISTKey(now);
+
+    if (action === 'cancel_schedule') {
+      profile.scheduledRoyaltyProgram = null;
+      profile.scheduledProgramEffectiveMonth = null;
+      await profile.save({ validateBeforeSave: false });
+      const royaltyStatus = await getAmbassadorRoyaltyStatus(req.user._id);
+      return res.json({
+        success: true,
+        message: 'Scheduled next-month plan switch has been cancelled.',
+        royaltyProgram: profile.royaltyProgram,
+        royaltyStatus
+      });
+    }
+
+    if (!['program_1', 'program_2'].includes(program)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid earning plan. Please choose Royalty Commission Plan (program_1) or Creator Reel Plan (program_2).'
+      });
+    }
+
+    const isLockedThisMonth = profile.royaltyProgramLockedMonth === currentMonthKey;
+
+    if (isLockedThisMonth) {
+      if (program === profile.royaltyProgram && mode !== 'schedule_next_month') {
+        return res.status(400).json({
+          success: false,
+          message: `${PLAN_METADATA[program].name} is already active and locked for ${formatMonthLabel(currentMonthKey)}.`
+        });
+      }
+
+      if (mode !== 'schedule_next_month') {
+        return res.status(400).json({
+          success: false,
+          lockedThisMonth: true,
+          message: `Your current plan (${PLAN_METADATA[profile.royaltyProgram].name}) is locked until the end of ${formatMonthLabel(currentMonthKey)}. You can schedule a switch effective 1st ${formatMonthLabel(nextMonthKey)}.`
+        });
+      }
+
+      if (program === profile.royaltyProgram) {
+        return res.status(400).json({
+          success: false,
+          message: `You are already on ${PLAN_METADATA[program].name}. Select the other plan to schedule a switch for next month.`
+        });
+      }
+
+      profile.scheduledRoyaltyProgram = program;
+      profile.scheduledProgramEffectiveMonth = nextMonthKey;
+      await profile.save({ validateBeforeSave: false });
+
+      const royaltyStatus = await getAmbassadorRoyaltyStatus(req.user._id);
+      return res.json({
+        success: true,
+        scheduled: true,
+        message: `Plan switch scheduled! Your account will automatically switch to ${PLAN_METADATA[program].name} on 1st ${formatMonthLabel(nextMonthKey)}.`,
+        royaltyProgram: profile.royaltyProgram,
+        royaltyStatus
+      });
+    }
+
+    // Current month is not yet locked — lock the newly selected plan for the entire current calendar month
     profile.royaltyProgram = program;
-    profile.royaltyProgramUpdatedAt = new Date();
+    profile.royaltyProgramLockedMonth = currentMonthKey;
+    profile.scheduledRoyaltyProgram = null;
+    profile.scheduledProgramEffectiveMonth = null;
+    profile.royaltyProgramUpdatedAt = now;
     await profile.save({ validateBeforeSave: false });
 
     const royaltyStatus = await getAmbassadorRoyaltyStatus(req.user._id);
-
-    res.json({
+    return res.json({
       success: true,
-      message: program === 'program_1'
-        ? 'Royalty Program 1 selected (₹200/venue + 25% booking commission on 100 venues/month).'
-        : 'Royalty Program 2 selected (₹200/venue + ₹100 on verified reel, no booking commission).',
+      locked: true,
+      message: `${PLAN_METADATA[program].name} activated and locked for ${formatMonthLabel(currentMonthKey)}.`,
       royaltyProgram: profile.royaltyProgram,
       royaltyStatus
     });
@@ -1015,7 +1081,7 @@ exports.selectRoyaltyProgram = async (req, res) => {
     console.error('Select royalty program error:', error);
     res.status(500).json({
       success: false,
-      message: error.message || 'Error updating royalty program'
+      message: error.message || 'Error updating royalty plan'
     });
   }
 };

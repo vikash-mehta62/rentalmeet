@@ -228,7 +228,7 @@ export default function AmbassadorEarningsPage() {
         {/* Reel Verification Bonuses (Program 2) */}
         <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
           <div className="flex justify-between items-center text-blue-600 mb-2">
-            <span className="text-xs font-bold text-slate-500">Reel Bonuses (Program 2)</span>
+            <span className="text-xs font-bold text-slate-500">Creator Reel Bonuses</span>
             <Film className="w-4 h-4" />
           </div>
           <p className="text-2xl font-black text-slate-900 dark:text-white">
@@ -259,8 +259,8 @@ export default function AmbassadorEarningsPage() {
           </div>
           <p className="text-[11px] text-slate-400 mt-2 font-medium leading-snug">
             {data?.profitShareStatus?.profitShareUnlocked
-              ? 'Program 1: 25% platform fee active for 1 Year per venue'
-              : `Program 1: ${data?.profitShareStatus?.monthlyProgram1Venues || 0}/100 venues in 1 month`
+              ? 'Royalty Commission Plan: 25% platform fee (1 Year / Venue)'
+              : `Royalty Commission Plan: ${data?.profitShareStatus?.monthlyProgram1Venues || 0}/100 this month`
             }
           </p>
         </div>
@@ -420,11 +420,11 @@ export default function AmbassadorEarningsPage() {
               <span className="font-bold text-slate-900 dark:text-white">₹200 / Venue</span>
             </div>
             <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500">Program 2 Verified Reel Bonus:</span>
+              <span className="text-slate-500">Creator Reel Plan Verified Bonus:</span>
               <span className="font-bold text-blue-600">+₹100 / Verified Reel</span>
             </div>
             <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500">Program 1 (100 Venues / Month Target):</span>
+              <span className="text-slate-500">Royalty Commission Plan (100 Venues / Month):</span>
               <span className="font-bold text-purple-600">25% Platform Fee (1 Year / Venue)</span>
             </div>
             <div className="flex justify-between py-1.5">

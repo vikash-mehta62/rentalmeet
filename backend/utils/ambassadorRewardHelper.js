@@ -3,18 +3,87 @@ const User = require('../models/User');
 const AmbassadorProfile = require('../models/AmbassadorProfile');
 const AmbassadorReward = require('../models/AmbassadorReward');
 const { sendAmbassadorStreakUnlockEmail } = require('./emailService');
-const { startOfDayIST } = require('./istDate');
+const { getISTComponents, startOfMonthIST, endOfMonthIST } = require('./istDate');
 
 const LISTING_REWARD_AMOUNT = 200;
 const REEL_BONUS_AMOUNT = 100;
 const PROGRAM_1_MONTHLY_TARGET = 100;
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
-const ONE_MONTH_DAYS = 30;
+
+const PLAN_METADATA = {
+  program_1: {
+    key: 'program_1',
+    name: 'Royalty Commission Plan',
+    subtitle: 'Listing Bonus + 25% Platform Fee Commission',
+    listingRate: LISTING_REWARD_AMOUNT,
+    commissionPct: 25
+  },
+  program_2: {
+    key: 'program_2',
+    name: 'Creator Reel Plan',
+    subtitle: 'Listing Bonus + Verified Reel Bonus (No Booking Commission)',
+    listingRate: LISTING_REWARD_AMOUNT,
+    reelBonus: REEL_BONUS_AMOUNT
+  }
+};
+
+function toISTMonthKey(value = new Date()) {
+  const { year, month } = getISTComponents(value);
+  return `${year}-${String(month + 1).padStart(2, '0')}`;
+}
+
+function getNextMonthISTKey(value = new Date()) {
+  const { year, month } = getISTComponents(value);
+  const ny = month === 11 ? year + 1 : year;
+  const nm = month === 11 ? 0 : month + 1;
+  return `${ny}-${String(nm + 1).padStart(2, '0')}`;
+}
+
+function formatMonthLabel(monthKey) {
+  if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return '';
+  const [y, m] = monthKey.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC'
+  });
+}
 
 /**
- * Legacy helper kept for backward compatibility with older callers.
- * Under the unified Royalty Program 1 & 2 rules, every approved venue earns flat Rs. 200.
+ * Synchronizes an AmbassadorProfile against calendar month boundaries (resets on the 1st of every month IST):
+ * - If a next-month plan switch was scheduled and `currentMonth >= scheduledProgramEffectiveMonth`, applies it and locks it for the new month.
+ * - If entering a new calendar month without a queued switch, clears previous month's lock so ambassador can choose/confirm for the new month.
+ * - Resets current-month `profitShareUnlocked` status at month turnover while preserving `unlockedProgram1Months` so prior months' venues retain their 1-year commission.
  */
+async function syncAmbassadorMonthlyPlan(profile, now = new Date()) {
+  if (!profile) return null;
+  const currentMonth = toISTMonthKey(now);
+  let dirty = false;
+
+  if (
+    profile.scheduledRoyaltyProgram &&
+    profile.scheduledProgramEffectiveMonth &&
+    profile.scheduledProgramEffectiveMonth <= currentMonth
+  ) {
+    profile.royaltyProgram = profile.scheduledRoyaltyProgram;
+    profile.royaltyProgramLockedMonth = currentMonth;
+    profile.scheduledRoyaltyProgram = null;
+    profile.scheduledProgramEffectiveMonth = null;
+    profile.royaltyProgramUpdatedAt = now;
+    profile.profitShareUnlocked = (profile.unlockedProgram1Months || []).includes(currentMonth);
+    dirty = true;
+  } else if (profile.royaltyProgramLockedMonth && profile.royaltyProgramLockedMonth < currentMonth) {
+    profile.royaltyProgramLockedMonth = null;
+    profile.profitShareUnlocked = (profile.unlockedProgram1Months || []).includes(currentMonth);
+    dirty = true;
+  }
+
+  if (dirty && typeof profile.save === 'function') {
+    await profile.save({ validateBeforeSave: false });
+  }
+  return profile;
+}
+
 const getAmbassadorTier = () => ({
   level: 'PRO',
   title: 'RentalMeet Ambassador',
@@ -27,8 +96,8 @@ const getAmbassadorBadge = (approvedCount = 0) => {
 };
 
 /**
- * Credit Rs. 100 Reel Verification Bonus for Royalty Program 2 venues
- * once BOTH the venue is approved AND the uploaded reel is verified by Admin.
+ * Credits Rs. 100 Reel Verification Bonus for Creator Reel Plan (program_2) venues
+ * once BOTH the venue listing is approved AND the uploaded reel is verified by Admin.
  */
 const processVenueReelReward = async (venueId, existingProfile = null) => {
   const venue = await Venue.findById(venueId);
@@ -36,7 +105,7 @@ const processVenueReelReward = async (venueId, existingProfile = null) => {
 
   const program = venue.ambassadorProgram || 'program_1';
   if (program !== 'program_2') {
-    return { ineligible: true, message: 'Reel bonus applies only to Royalty Program 2 venues.' };
+    return { ineligible: true, message: 'Reel bonus applies only to Creator Reel Plan (Option 2) venues.' };
   }
 
   if (venue.status !== 'approved') {
@@ -65,12 +134,12 @@ const processVenueReelReward = async (venueId, existingProfile = null) => {
     program: 'program_2',
     venue: venue._id,
     amount: REEL_BONUS_AMOUNT,
-    description: `Royalty Program 2 Reel Verification Bonus for ${venue.businessName} (₹${REEL_BONUS_AMOUNT})`
+    description: `Creator Reel Plan Verification Bonus for ${venue.businessName} (Rs. ${REEL_BONUS_AMOUNT})`
   });
 
   profile.walletBalance = (profile.walletBalance || 0) + REEL_BONUS_AMOUNT;
   profile.totalEarnings = (profile.totalEarnings || 0) + REEL_BONUS_AMOUNT;
-  if (!existingProfile) await profile.save();
+  if (!existingProfile) await profile.save({ validateBeforeSave: false });
 
   return {
     success: true,
@@ -80,23 +149,22 @@ const processVenueReelReward = async (venueId, existingProfile = null) => {
 };
 
 /**
- * Process listing reward when a venue is approved by Admin:
- * - Both Royalty Program 1 & Program 2: Rs. 200 instant credit on venue approval.
- * - Royalty Program 1: If 100 approved Program-1 venues reached within 1 month (30 days),
- *   unlocks 25% of booking platform fee per venue for 1 full year from each venue's listing date.
- * - Royalty Program 2: If Reel is already approved, also credits Rs. 100 reel_bonus (total Rs. 300). No booking commission.
+ * Processes listing approval reward when a venue is approved by Admin:
+ * - Both plans pay flat Rs. 200 upon approval.
+ * - Monthly cycle strictly resets on the 1st of every calendar month (IST).
+ * - Under Royalty Commission Plan (program_1): hitting 100 approved venues within the calendar month unlocks 25% of platform fee for all venues listed in that month, valid for 1 year (365 days) from each venue's listing date.
+ * - Under Creator Reel Plan (program_2): if reel is already verified, also credits Rs. 100 reel_bonus (no booking commission).
  */
 const processVenueApprovalReward = async (venueId) => {
   try {
     const venue = await Venue.findById(venueId);
-    if (!venue || !venue.ambassador) {
-      return null;
-    }
+    if (!venue || !venue.ambassador) return null;
 
     const profile = await AmbassadorProfile.findOne({ user: venue.ambassador });
-    if (!profile) {
-      return null;
-    }
+    if (!profile) return null;
+
+    const now = new Date();
+    await syncAmbassadorMonthlyPlan(profile, now);
 
     const program = ['program_1', 'program_2'].includes(venue.ambassadorProgram)
       ? venue.ambassadorProgram
@@ -111,13 +179,11 @@ const processVenueApprovalReward = async (venueId) => {
       rewardType: 'listing_reward'
     });
 
-    const now = new Date();
-
     if (existingListingReward) {
       let reelResult = null;
       if (program === 'program_2' && venue.ambassadorReel?.status === 'approved') {
         reelResult = await processVenueReelReward(venue._id, profile);
-        if (reelResult?.success) await profile.save();
+        if (reelResult?.success) await profile.save({ validateBeforeSave: false });
       }
       return {
         message: 'Listing reward already processed for this venue',
@@ -132,10 +198,9 @@ const processVenueApprovalReward = async (venueId) => {
       program,
       venue: venue._id,
       amount: LISTING_REWARD_AMOUNT,
-      description: `${program === 'program_2' ? 'Royalty Program 2' : 'Royalty Program 1'} Listing Reward for verified venue: ${venue.businessName} (₹${LISTING_REWARD_AMOUNT})`
+      description: `${PLAN_METADATA[program].name} Listing Reward for verified venue: ${venue.businessName} (Rs. ${LISTING_REWARD_AMOUNT})`
     });
 
-    // Listing approval date starts the 1-year commission window for Program 1 venues
     venue.ambassadorListingApprovedAt = venue.ambassadorListingApprovedAt || now;
     if (program === 'program_1') {
       venue.ambassadorProfitShareExpiresAt = new Date(venue.ambassadorListingApprovedAt.getTime() + ONE_YEAR_MS);
@@ -150,41 +215,48 @@ const processVenueApprovalReward = async (venueId) => {
     profile.walletBalance = (profile.walletBalance || 0) + LISTING_REWARD_AMOUNT;
     profile.totalEarnings = (profile.totalEarnings || 0) + LISTING_REWARD_AMOUNT;
 
-    // Program 1: Check 100 approved Program-1 venues within 1 month (rolling 30 IST days)
+    // Check current calendar month (1st to end of month IST) Program-1 count
     if (program === 'program_1') {
-      const thirtyDaysAgo = startOfDayIST(new Date(now.getTime() - (ONE_MONTH_DAYS - 1) * 24 * 60 * 60 * 1000));
-      const monthlyProgram1Count = await AmbassadorReward.countDocuments({
+      const approvalMonthKey = toISTMonthKey(venue.ambassadorListingApprovedAt);
+      const monthStart = startOfMonthIST(venue.ambassadorListingApprovedAt);
+      const monthEnd = endOfMonthIST(venue.ambassadorListingApprovedAt);
+
+      const monthProgram1Count = await AmbassadorReward.countDocuments({
         ambassador: venue.ambassador,
         rewardType: 'listing_reward',
         program: { $in: ['program_1', null] },
-        createdAt: { $gte: thirtyDaysAgo }
+        createdAt: { $gte: monthStart, $lte: monthEnd }
       });
 
-      if (monthlyProgram1Count >= PROGRAM_1_MONTHLY_TARGET && !profile.profitShareUnlocked) {
-        profile.profitShareUnlocked = true;
-        profile.profitShareUnlockedAt = now;
-        profile.profitShareExpiresAt = new Date(now.getTime() + ONE_YEAR_MS);
+      const unlockedSet = new Set(profile.unlockedProgram1Months || []);
+      if (monthProgram1Count >= PROGRAM_1_MONTHLY_TARGET && !unlockedSet.has(approvalMonthKey)) {
+        unlockedSet.add(approvalMonthKey);
+        profile.unlockedProgram1Months = Array.from(unlockedSet);
 
-        console.log(`[AMBASSADOR PROGRAM 1] 25% Booking Commission UNLOCKED for ambassador ${venue.ambassador} (${monthlyProgram1Count}/100 venues in 30 days)`);
+        if (approvalMonthKey === toISTMonthKey(now)) {
+          profile.profitShareUnlocked = true;
+          profile.profitShareUnlockedAt = now;
+          profile.profitShareExpiresAt = new Date(now.getTime() + ONE_YEAR_MS);
+        }
+
         User.findById(venue.ambassador).select('name email').lean()
           .then((u) => sendAmbassadorStreakUnlockEmail({
             email: profile.personalInfo?.email || u?.email,
             name: profile.personalInfo?.fullName || u?.name,
             rewardType: 'program_1_unlocked',
             bonusAmount: 0,
-            expiryDate: profile.profitShareExpiresAt
+            expiryDate: new Date(now.getTime() + ONE_YEAR_MS)
           }))
           .catch(() => {});
       }
     }
 
-    // Program 2: If admin verified the reel before approving the venue, credit Rs. 100 bonus too
     let reelResult = null;
     if (program === 'program_2' && venue.ambassadorReel?.status === 'approved') {
       reelResult = await processVenueReelReward(venue._id, profile);
     }
 
-    await profile.save();
+    await profile.save({ validateBeforeSave: false });
 
     return {
       success: true,
@@ -200,7 +272,7 @@ const processVenueApprovalReward = async (venueId) => {
 };
 
 /**
- * Get current Royalty Program 1 & Program 2 status for an Ambassador
+ * Returns full Royalty Plan status for current calendar month (resets every 1st IST).
  */
 const getAmbassadorRoyaltyStatus = async (ambassadorId) => {
   try {
@@ -208,46 +280,60 @@ const getAmbassadorRoyaltyStatus = async (ambassadorId) => {
     if (!profile) return null;
 
     const now = new Date();
-    const thirtyDaysAgo = startOfDayIST(new Date(now.getTime() - (ONE_MONTH_DAYS - 1) * 24 * 60 * 60 * 1000));
+    await syncAmbassadorMonthlyPlan(profile, now);
 
-    const [monthlyProgram1Venues, totalProgram1Venues, totalProgram2Venues, verifiedReelsCount] = await Promise.all([
+    const currentMonthKey = toISTMonthKey(now);
+    const nextMonthKey = getNextMonthISTKey(now);
+    const monthStart = startOfMonthIST(now);
+    const monthEnd = endOfMonthIST(now);
+
+    const [monthlyProgram1Venues, monthlyProgram2Reels, totalProgram1Venues, totalProgram2Venues, verifiedReelsCount] = await Promise.all([
       AmbassadorReward.countDocuments({
         ambassador: ambassadorId,
         rewardType: 'listing_reward',
         program: { $in: ['program_1', null] },
-        createdAt: { $gte: thirtyDaysAgo }
+        createdAt: { $gte: monthStart, $lte: monthEnd }
+      }),
+      AmbassadorReward.countDocuments({
+        ambassador: ambassadorId,
+        rewardType: 'reel_bonus',
+        createdAt: { $gte: monthStart, $lte: monthEnd }
       }),
       Venue.countDocuments({ ambassador: ambassadorId, status: 'approved', ambassadorProgram: { $in: ['program_1', null] } }),
       Venue.countDocuments({ ambassador: ambassadorId, status: 'approved', ambassadorProgram: 'program_2' }),
       AmbassadorReward.countDocuments({ ambassador: ambassadorId, rewardType: 'reel_bonus' })
     ]);
 
-    const isUnlocked = Boolean(profile.profitShareUnlocked || monthlyProgram1Venues >= PROGRAM_1_MONTHLY_TARGET);
-    const unlockedAt = profile.profitShareUnlockedAt || (isUnlocked ? now : null);
-    const expiresAt = profile.profitShareExpiresAt || (unlockedAt ? new Date(new Date(unlockedAt).getTime() + ONE_YEAR_MS) : null);
-    const isExpired = Boolean(isUnlocked && expiresAt && expiresAt < now);
-    const daysRemaining = isUnlocked && !isExpired && expiresAt
-      ? Math.max(0, Math.ceil((expiresAt - now) / (1000 * 60 * 60 * 24)))
-      : 0;
+    const unlockedMonths = profile.unlockedProgram1Months || [];
+    const currentMonthUnlocked = unlockedMonths.includes(currentMonthKey) || monthlyProgram1Venues >= PROGRAM_1_MONTHLY_TARGET;
+    const isLockedThisMonth = profile.royaltyProgramLockedMonth === currentMonthKey;
 
     return {
       royaltyProgram: profile.royaltyProgram || 'program_1',
+      planName: PLAN_METADATA[profile.royaltyProgram || 'program_1'].name,
+      currentMonthKey,
+      currentMonthLabel: formatMonthLabel(currentMonthKey),
+      nextMonthKey,
+      nextMonthLabel: formatMonthLabel(nextMonthKey),
+      isLockedThisMonth,
+      scheduledRoyaltyProgram: profile.scheduledRoyaltyProgram || null,
+      scheduledProgramEffectiveMonth: profile.scheduledProgramEffectiveMonth || null,
+      scheduledPlanName: profile.scheduledRoyaltyProgram ? PLAN_METADATA[profile.scheduledRoyaltyProgram]?.name : null,
       listingRate: LISTING_REWARD_AMOUNT,
       reelBonusRate: REEL_BONUS_AMOUNT,
       monthlyProgram1Venues,
       monthlyTarget: PROGRAM_1_MONTHLY_TARGET,
       monthlyVenuesRemaining: Math.max(0, PROGRAM_1_MONTHLY_TARGET - monthlyProgram1Venues),
       monthlyProgressPercentage: Math.min(100, Math.round((monthlyProgram1Venues / PROGRAM_1_MONTHLY_TARGET) * 100)),
+      monthlyProgram2Reels,
       totalProgram1Venues,
       totalProgram2Venues,
       verifiedReelsCount,
-      profitShareUnlocked: isUnlocked && !isExpired,
-      isExpired,
-      profitShareUnlockedAt: isUnlocked ? unlockedAt : null,
-      profitShareExpiresAt: isUnlocked ? expiresAt : null,
-      daysRemaining,
-      ruleTitle: 'Royalty Program 1 & Royalty Program 2',
-      ruleText: 'Program 1: Rs. 200/venue + 100 venues in 1 month unlocks 25% of platform fee for 1 year from listing date. Program 2: Rs. 200/venue + Rs. 100 on verified reel (no booking commission).'
+      unlockedProgram1Months: unlockedMonths,
+      profitShareUnlocked: currentMonthUnlocked || unlockedMonths.length > 0,
+      currentMonthCommissionUnlocked: currentMonthUnlocked,
+      ruleTitle: 'Royalty Commission Plan & Creator Reel Plan',
+      ruleText: 'Monthly venue targets and plan selection reset on the 1st of every calendar month.'
     };
   } catch (err) {
     console.error('Error getting royalty program status:', err);
@@ -256,10 +342,33 @@ const getAmbassadorRoyaltyStatus = async (ambassadorId) => {
 };
 
 /**
- * Process 25% Platform Fee Booking Commission when a booking settles:
- * - Only applies to Royalty Program 1 venues (`venue.ambassadorProgram !== 'program_2'`).
- * - Requires `profile.profitShareUnlocked === true` (unlocked via 100 venues in 1 month).
- * - Valid for 1 year (365 days) from that venue's listing/approval date (`venue.ambassadorProfitShareExpiresAt`).
+ * Checks whether a specific Program-1 venue is eligible for 25% booking commission.
+ */
+function isVenueCommissionEligible(venue, profile, bookingDate = new Date()) {
+  if (!venue || venue.ambassadorProgram === 'program_2') return { eligible: false, reason: 'Creator Reel Plan excludes booking commission' };
+
+  const approvalDate = venue.ambassadorListingApprovedAt || venue.createdAt || bookingDate;
+  const venueMonthKey = toISTMonthKey(approvalDate);
+  const unlockedMonths = profile?.unlockedProgram1Months || [];
+
+  const monthQualified = unlockedMonths.length > 0
+    ? unlockedMonths.includes(venueMonthKey)
+    : Boolean(profile?.profitShareUnlocked);
+
+  if (!monthQualified) {
+    return { eligible: false, reason: '100 approved venues within that calendar month required to unlock 25% booking commission' };
+  }
+
+  const venueExpiry = venue.ambassadorProfitShareExpiresAt || new Date(new Date(approvalDate).getTime() + ONE_YEAR_MS);
+  if (new Date(venueExpiry) < new Date(bookingDate)) {
+    return { eligible: false, reason: '1-Year Commission window from venue listing date has expired' };
+  }
+
+  return { eligible: true, venueExpiry };
+}
+
+/**
+ * Processes 25% Platform Fee Booking Commission when a booking settles.
  */
 const processBookingProfitShare = async (booking) => {
   try {
@@ -275,27 +384,20 @@ const processBookingProfitShare = async (booking) => {
     if (venue.ambassadorProgram === 'program_2') {
       return {
         ineligible: true,
-        message: 'Royalty Program 2 venues do not include booking commission.'
+        message: 'Creator Reel Plan (Option 2) venues do not include booking commission.'
       };
     }
 
     const profile = await AmbassadorProfile.findOne({ user: venue.ambassador });
     if (!profile) return null;
 
-    if (!profile.profitShareUnlocked) {
-      return {
-        locked: true,
-        message: '25% Booking Commission is locked until 100 Program-1 venues are approved within 1 month.'
-      };
-    }
-
     const now = new Date();
-    const baseDate = venue.ambassadorListingApprovedAt || venue.createdAt || now;
-    const venueExpiry = venue.ambassadorProfitShareExpiresAt || new Date(new Date(baseDate).getTime() + ONE_YEAR_MS);
-    if (venueExpiry < now) {
+    const check = isVenueCommissionEligible(venue, profile, now);
+    if (!check.eligible) {
       return {
-        expired: true,
-        message: '1-Year Commission window from listing date has expired for this venue.'
+        locked: check.reason.includes('100 approved venues'),
+        expired: check.reason.includes('expired'),
+        message: check.reason
       };
     }
 
@@ -330,7 +432,7 @@ const processBookingProfitShare = async (booking) => {
       venue: venue._id,
       booking: booking._id,
       amount: ambassadorShare,
-      description: `25% Platform Fee Commission for booking #${booking.bookingNumber || booking._id} on venue: ${venue.businessName} (Platform fee: ₹${platformProfit})`,
+      description: `25% Platform Fee Commission for booking #${booking.bookingNumber || booking._id} on venue: ${venue.businessName} (Platform fee: Rs. ${platformProfit})`,
       profitShareDetails: {
         bookingAmount: booking.totalAmount || booking.amount,
         platformProfit,
@@ -341,7 +443,7 @@ const processBookingProfitShare = async (booking) => {
 
     profile.walletBalance = (profile.walletBalance || 0) + ambassadorShare;
     profile.totalEarnings = (profile.totalEarnings || 0) + ambassadorShare;
-    await profile.save();
+    await profile.save({ validateBeforeSave: false });
 
     return {
       success: true,
@@ -359,6 +461,12 @@ module.exports = {
   LISTING_REWARD_AMOUNT,
   REEL_BONUS_AMOUNT,
   PROGRAM_1_MONTHLY_TARGET,
+  PLAN_METADATA,
+  toISTMonthKey,
+  getNextMonthISTKey,
+  formatMonthLabel,
+  syncAmbassadorMonthlyPlan,
+  isVenueCommissionEligible,
   getAmbassadorTier,
   getAmbassadorBadge,
   processVenueApprovalReward,

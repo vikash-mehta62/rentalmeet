@@ -1962,42 +1962,30 @@ export default function AmbassadorAddVenuePage() {
             })}
           </div>
 
-          {/* Royalty Program & Optional/Program-2 Venue Reel */}
+          {/* Active Monthly Earning Plan & Reel Upload (Creator Reel Plan) */}
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Film className="w-4 h-4 text-blue-600" />
-                  Royalty Plan &amp; Venue Reel Upload
+                  Active Earning Plan &amp; Venue Reel
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Program 1: ₹200/venue + 25% booking commission (at 100/month) • Program 2: ₹200/venue + ₹100 verified reel bonus
+                  {formData.ambassadorProgram === 'program_2'
+                    ? 'Creator Reel Plan active: ₹200/venue + ₹100 verified reel bonus (No booking commission).'
+                    : 'Royalty Commission Plan active: ₹200/venue + 25% booking commission upon 100 monthly venues.'}
                 </p>
               </div>
-              <div className="inline-flex rounded-xl p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 self-start sm:self-auto">
-                <button
-                  type="button"
-                  onClick={() => handleChange('ambassadorProgram', 'program_1')}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
-                    formData.ambassadorProgram === 'program_1'
-                      ? 'bg-amber-500 text-slate-950 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  Program 1 (Commission)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleChange('ambassadorProgram', 'program_2')}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
-                    formData.ambassadorProgram === 'program_2'
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  Program 2 (+₹100 Reel)
-                </button>
-              </div>
+              <Link
+                href="/ambassador/challenges"
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border self-start sm:self-auto ${
+                  formData.ambassadorProgram === 'program_2'
+                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                {formData.ambassadorProgram === 'program_2' ? 'Creator Reel Plan (Locked)' : 'Royalty Commission Plan'}
+              </Link>
             </div>
 
             {formData.ambassadorProgram === 'program_2' && (
@@ -2005,10 +1993,10 @@ export default function AmbassadorAddVenuePage() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <p className="text-xs font-bold text-blue-900 dark:text-blue-200">
-                      Upload 1 Venue Reel Video (Earn extra ₹100 after verification)
+                      Upload 1 Venue Reel Video (Earn +₹100 after Admin verification)
                     </p>
                     <p className="text-[11px] text-blue-700 dark:text-blue-300">
-                      Upload short MP4/MOV/WebM video (max 50MB) ya Reel link paste karein.
+                      Upload a short MP4/MOV/WebM video (max 50MB) or paste a Reel URL below.
                     </p>
                   </div>
                   <label className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto">
@@ -2043,7 +2031,7 @@ export default function AmbassadorAddVenuePage() {
                         rel="noopener noreferrer"
                         className="px-3 py-2 rounded-xl bg-emerald-100 text-emerald-700 text-xs font-bold whitespace-nowrap"
                       >
-                        ✓ Preview Reel
+                        Preview Reel
                       </a>
                       <button
                         type="button"
@@ -2075,7 +2063,7 @@ export default function AmbassadorAddVenuePage() {
               className="w-full px-3.5 py-2.5 rounded-xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-amber-400 outline-none"
             />
             <p className="text-[11px] text-amber-700 dark:text-amber-300">
-              Admin ko turant notification mil jayegi aur ye venue remarked list me highlight hoga.
+              Admin receives an instant notification, and this venue will be highlighted in the remarked review queue.
             </p>
           </div>
 

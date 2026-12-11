@@ -179,16 +179,26 @@ const ambassadorProfileSchema = new mongoose.Schema({
   totalVenuesApproved: { type: Number, default: 0 },
   totalVenuesRejected: { type: Number, default: 0 },
   
-  // Royalty Program Selection ('program_1' = Listing Rs.200 + 25% Booking Commission on 100 venues/month;
-  //                            'program_2' = Listing Rs.200 + Rs.100 Verified Reel Bonus, No Booking Commission)
+  // Royalty Program Selection ('program_1' = Royalty Commission Plan: Rs.200/venue + 25% commission at 100/month;
+  //                            'program_2' = Creator Reel Plan: Rs.200/venue + Rs.100 Verified Reel Bonus, No Booking Commission)
   royaltyProgram: {
     type: String,
     enum: ['program_1', 'program_2'],
     default: 'program_1'
   },
+  royaltyProgramLockedMonth: { type: String, default: null }, // 'YYYY-MM' (IST) - locks plan for the entire calendar month
+  scheduledRoyaltyProgram: {
+    type: String,
+    enum: ['program_1', 'program_2', null],
+    default: null
+  },
+  scheduledProgramEffectiveMonth: { type: String, default: null }, // 'YYYY-MM' (IST) - becomes active on 1st of next month
   royaltyProgramUpdatedAt: { type: Date },
 
-  // 25% 1-Year Recurring Profit Share Status (Unlocked upon 100 Program-1 Venues in 1 Month)
+  // Calendar months ('YYYY-MM' IST) in which 100+ Royalty Commission Plan venues were approved
+  unlockedProgram1Months: [{ type: String }],
+
+  // Current calendar month unlock status (100 Program-1 Venues within calendar month 1st - end)
   profitShareUnlocked: { type: Boolean, default: false },
   profitShareUnlockedAt: { type: Date },
   profitShareExpiresAt: { type: Date },

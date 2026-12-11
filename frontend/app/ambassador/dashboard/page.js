@@ -9,7 +9,6 @@ import {
   Clock,
   XCircle,
   IndianRupee,
-  Zap,
   Award,
   PlusCircle,
   ArrowRight,
@@ -17,7 +16,8 @@ import {
   Film,
   ExternalLink,
   RefreshCw,
-  ChevronRight
+  ChevronRight,
+  Lock
 } from 'lucide-react';
 
 export default function AmbassadorDashboardPage() {
@@ -78,6 +78,7 @@ export default function AmbassadorDashboardPage() {
   const { profile, stats, royaltyStatus, profitShareStatus, recentVenues, recentRewards } = data || {};
   const activeStatus = royaltyStatus || profitShareStatus || {};
   const activeProgram = activeStatus.royaltyProgram || profile?.royaltyProgram || 'program_1';
+  const currentMonthLabel = activeStatus.currentMonthLabel || 'This Month';
   const monthlyCount = activeStatus.monthlyProgram1Venues || 0;
   const monthlyTarget = activeStatus.monthlyTarget || 100;
   const monthlyProgress = Math.min(100, Math.round((monthlyCount / monthlyTarget) * 100));
@@ -91,33 +92,23 @@ export default function AmbassadorDashboardPage() {
             <span className="px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs font-black tracking-wider uppercase font-mono">
               ID: {profile?.ambassadorId || 'RM-AMB-PARTNER'}
             </span>
-            <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+            <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold inline-flex items-center gap-1 ${
               activeProgram === 'program_2'
                 ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                 : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
             }`}>
-              {activeProgram === 'program_2' ? 'Royalty Program 2 (₹200 + ₹100 Reel)' : 'Royalty Program 1 (₹200 + 25% Comm.)'}
+              {activeStatus.isLockedThisMonth && <Lock className="w-3 h-3" />}
+              {activeProgram === 'program_2' ? 'Creator Reel Plan (₹200 + ₹100 Reel)' : 'Royalty Commission Plan (₹200 + 25% Share)'}
             </span>
             <span className="px-2.5 py-0.5 rounded-full bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300 text-xs font-bold">
               ₹200 / Verified Venue
             </span>
-            {activeProgram === 'program_1' && (
-              activeStatus.profitShareUnlocked ? (
-                <span className="px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 text-xs font-bold">
-                  🔓 25% Booking Share Active (1 Yr / Venue)
-                </span>
-              ) : (
-                <span className="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold">
-                  🔒 {monthlyCount}/100 Venues (30 Days) for 25% Share
-                </span>
-              )
-            )}
           </div>
           <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
             Welcome back, {user?.name?.split(' ')[0]}!
           </h2>
           <p className="text-xs text-slate-500">
-            RentalMeet Official Ambassador Portal • Track Listings, Reel Bonuses &amp; Royalty Commissions
+            RentalMeet Official Ambassador Portal • Monthly cycle resets automatically on the 1st of every month
           </p>
         </div>
 
@@ -139,32 +130,32 @@ export default function AmbassadorDashboardPage() {
         </div>
       </div>
 
-      {/* Royalty Programs 1 & 2 Progress Grid */}
+      {/* Royalty Plans 1 & 2 Progress Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Program 1 Card */}
+        {/* Plan 1 Card */}
         <div className="lg:col-span-7 bg-slate-900 text-white p-6 sm:p-7 rounded-3xl shadow-xl border border-slate-800 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-black uppercase tracking-wider border border-amber-500/30">
-                <TrendingUp className="w-3.5 h-3.5" /> Royalty Program 1
+                <TrendingUp className="w-3.5 h-3.5" /> Royalty Commission Plan
               </span>
               {activeProgram === 'program_1' && (
                 <span className="text-xs font-black px-3 py-1 bg-green-500/20 text-green-300 rounded-full border border-green-500/30">
-                  Active Plan
+                  {activeStatus.isLockedThisMonth ? `Locked • ${currentMonthLabel}` : 'Active Plan'}
                 </span>
               )}
             </div>
             <h3 className="text-xl sm:text-2xl font-black mt-3">
               ₹200 / Venue + 25% Platform Fee (1 Year)
             </h3>
-            <p className="text-xs text-slate-300 mt-1">
-              1 month (30 days) me <strong>100 approved venues</strong> list karne par aapke listed venues par har booking ki platform fee ka <strong>25%</strong> next <strong>1 Year</strong> (listing date se) aapko milega.
+            <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+              Approve <strong>100 venues</strong> within {currentMonthLabel} to unlock <strong>25% of RentalMeet&apos;s platform fee</strong> for 1 full year (365 days) from each venue&apos;s listing date. Resets on the 1st of next month.
             </p>
           </div>
 
           <div className="mt-5 pt-4 border-t border-slate-800 space-y-2">
             <div className="flex justify-between text-xs font-bold">
-              <span className="text-slate-300">1-Month Progress</span>
+              <span className="text-slate-300">{currentMonthLabel} Progress</span>
               <span className="text-amber-300 font-mono">{monthlyCount} / {monthlyTarget} Venues ({monthlyProgress}%)</span>
             </div>
             <div className="w-full h-2.5 bg-black/40 rounded-full overflow-hidden p-0.5">
@@ -175,18 +166,18 @@ export default function AmbassadorDashboardPage() {
             </div>
             <div className="flex justify-between items-center pt-1">
               <span className="text-[11px] text-slate-400">
-                {activeStatus.profitShareUnlocked
-                  ? '🔓 25% Booking Commission Unlocked!'
-                  : `${Math.max(0, monthlyTarget - monthlyCount)} more approved venues needed in 30 days`}
+                {activeStatus.currentMonthCommissionUnlocked
+                  ? `Commission unlocked for ${currentMonthLabel} venues!`
+                  : `${Math.max(0, monthlyTarget - monthlyCount)} more approved venues needed this month`}
               </span>
               <Link href="/ambassador/challenges" className="text-xs font-bold text-amber-300 hover:underline inline-flex items-center gap-1">
-                Switch Plan <ChevronRight className="w-3.5 h-3.5" />
+                Manage Plans <ChevronRight className="w-3.5 h-3.5" />
               </Link>
             </div>
           </div>
         </div>
 
-        {/* Program 2 Card */}
+        {/* Plan 2 Card */}
         <div className="lg:col-span-5 bg-white dark:bg-slate-900 p-6 sm:p-7 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
@@ -195,7 +186,7 @@ export default function AmbassadorDashboardPage() {
                   <Film className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white">Royalty Program 2</h4>
+                  <h4 className="text-sm font-black text-slate-900 dark:text-white">Creator Reel Plan</h4>
                   <p className="text-[11px] text-slate-500">₹200 Listing + ₹100 Verified Reel</p>
                 </div>
               </div>
@@ -221,7 +212,7 @@ export default function AmbassadorDashboardPage() {
               </div>
             </div>
             <p className="text-[11px] text-slate-500">
-              Total <strong>₹300/- per venue</strong> (with verified reel). No booking commission under Program 2.
+              Earn <strong>₹300 total per venue</strong> with an Admin-verified reel. Booking commissions do not apply under this plan.
             </p>
           </div>
 
@@ -229,14 +220,13 @@ export default function AmbassadorDashboardPage() {
             href="/ambassador/challenges"
             className="w-full py-2.5 text-center rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center justify-center gap-1 mt-3"
           >
-            Manage Royalty Program <ChevronRight className="w-4 h-4" />
+            View / Switch Earning Plans <ChevronRight className="w-4 h-4" />
           </Link>
         </div>
       </div>
 
       {/* Main Metric Cards Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-        {/* Wallet Balance */}
         <div className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
           <div className="flex justify-between items-center mb-2">
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400">Wallet Balance</span>
@@ -255,7 +245,6 @@ export default function AmbassadorDashboardPage() {
           </Link>
         </div>
 
-        {/* Total Venues Submitted */}
         <div className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
           <div className="flex justify-between items-center mb-2">
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400">Total Listed</span>
@@ -271,7 +260,6 @@ export default function AmbassadorDashboardPage() {
           </p>
         </div>
 
-        {/* Listing Income (₹200/venue) */}
         <div className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
           <div className="flex justify-between items-center mb-2">
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400">Listing Income</span>
@@ -282,10 +270,9 @@ export default function AmbassadorDashboardPage() {
           <p className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white">
             ₹{(stats?.instantListingEarnings || 0).toLocaleString('en-IN')}
           </p>
-          <p className="text-[11px] text-slate-500 mt-2.5 font-medium">₹200 per approved venue</p>
+          <p className="text-[11px] text-slate-500 mt-2.5 font-medium">Flat ₹200 per approved venue</p>
         </div>
 
-        {/* 25% Booking Share */}
         <div className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
           <div className="flex justify-between items-center mb-2">
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400">25% Booking Share</span>
@@ -299,18 +286,18 @@ export default function AmbassadorDashboardPage() {
             </p>
             {activeStatus.profitShareUnlocked ? (
               <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-green-100 text-green-700">
-                🔓 Active
+                Active
               </span>
             ) : (
               <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">
-                🔒 Locked
+                Locked
               </span>
             )}
           </div>
           <p className="text-[11px] text-slate-500 mt-2 font-medium">
-            {activeStatus.profitShareUnlocked
-              ? 'Program 1: 25% platform fee for 1 year/venue'
-              : `Program 1: ${monthlyCount}/100 venues in 30 days`}
+            {activeStatus.currentMonthCommissionUnlocked
+              ? 'Active for qualified venues (1 yr)'
+              : `${monthlyCount}/100 venues this month`}
           </p>
         </div>
       </div>
@@ -425,7 +412,7 @@ export default function AmbassadorDashboardPage() {
                     <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
                       {r.rewardType === 'listing_reward' ? 'Listing Reward (₹200)' :
                        r.rewardType === 'reel_bonus' ? 'Reel Verification Bonus (₹100)' :
-                       r.rewardType === 'booking_revenue_share' ? '25% Platform Fee Share' : 'Reward Credit'}
+                       r.rewardType === 'booking_revenue_share' ? '25% Platform Fee Commission' : 'Reward Credit'}
                     </p>
                     <p className="text-[10px] text-slate-400 truncate mt-0.5">{r.description}</p>
                   </div>

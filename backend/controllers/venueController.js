@@ -239,10 +239,16 @@ exports.createVenue = async (req, res) => {
         venueData.listingSource = 'ambassador';
         venueData.onboardingPhase = 1;
         venueData.isProvisional = true;
-        const selectedProgram = ['program_1', 'program_2'].includes(req.body.ambassadorProgram)
-          ? req.body.ambassadorProgram
-          : (ambassadorProfileRef?.royaltyProgram || 'program_1');
-        venueData.ambassadorProgram = selectedProgram;
+        const { syncAmbassadorMonthlyPlan, toISTMonthKey } = require('../utils/ambassadorRewardHelper');
+        if (ambassadorProfileRef) {
+          await syncAmbassadorMonthlyPlan(ambassadorProfileRef);
+          const curMonth = toISTMonthKey(new Date());
+          if (!ambassadorProfileRef.royaltyProgramLockedMonth) {
+            ambassadorProfileRef.royaltyProgramLockedMonth = curMonth;
+            await ambassadorProfileRef.save({ validateBeforeSave: false });
+          }
+        }
+        venueData.ambassadorProgram = ambassadorProfileRef?.royaltyProgram || 'program_1';
         if (req.body.ambassadorReelUrl && String(req.body.ambassadorReelUrl).trim()) {
           venueData.ambassadorReel = {
             url: String(req.body.ambassadorReelUrl).trim(),

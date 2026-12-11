@@ -1414,11 +1414,11 @@ export default function AdminAmbassadorsPage() {
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold text-gray-700 block mb-1">Selected Royalty Program</label>
+                    <label className="text-xs font-bold text-gray-700 block mb-1">Active Earning Plan</label>
                     <div className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-semibold bg-gray-50 text-gray-700">
                       {selectedAmbassador?.royaltyProgram === 'program_2'
-                        ? 'Royalty Program 2 (₹200/venue + ₹100 Verified Reel)'
-                        : 'Royalty Program 1 (₹200/venue + 25% Comm. @ 100/mo)'}
+                        ? 'Creator Reel Plan (₹200/venue + ₹100 Verified Reel)'
+                        : 'Royalty Commission Plan (₹200/venue + 25% Comm.)'}
                     </div>
                   </div>
                 </div>
