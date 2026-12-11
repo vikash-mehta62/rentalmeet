@@ -6,6 +6,7 @@ import VendorLayout from '@/components/vendor/VendorLayout';
 import Link from 'next/link';
 import ListFilterBar from '@/components/common/ListFilterBar';
 import { buildStateFilterOptions, buildCityFilterOptions } from '@/components/common/StateCityFilter';
+import VenueLimitUpgradeModal from '@/components/owner/VenueLimitUpgradeModal';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import toast from 'react-hot-toast';
 import {
@@ -120,14 +121,22 @@ export default function VendorServices() {
   const [endDate, setEndDate] = useState('');
   const [expandedHistory, setExpandedHistory] = useState({});
   const [blockModal, setBlockModal] = useState(null); // svc object
+  const [subStatus, setSubStatus] = useState(null);
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
   const fetchServices = async () => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor/services`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      const data = await res.json();
+      const [res, subRes] = await Promise.all([
+        fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor/services`, {
+          headers: { Authorization: `Bearer ${token}` }
+        }),
+        fetch(`${process.env.NEXT_PUBLIC_API_URL}/subscription/my-status`, {
+          headers: { Authorization: `Bearer ${token}` }
+        })
+      ]);
+      const [data, subData] = await Promise.all([res.json(), subRes.json()]);
       if (data.success) { setServices(data.services); setFiltered(data.services); }
+      if (subData?.success) setSubStatus(subData);
     } catch (e) { toast.error('Failed to load'); }
     finally { setLoading(false); }
   };
@@ -289,12 +298,12 @@ export default function VendorServices() {
 
       {/* Add Service Action */}
       <div className="flex justify-end mb-4">
-        {services.length >= 1 ? (
+        {services.length >= 1 && subStatus && !subStatus.hasPaidAccountUnlock ? (
           <button
-            onClick={() => toast.error('You can only list a maximum of one service on this platform.')}
-            className="flex items-center gap-2 px-4 py-2 bg-gray-200 cursor-not-allowed text-gray-400 rounded-xl text-sm font-bold"
+            onClick={() => setShowUpgradeModal(true)}
+            className="flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl text-sm font-black transition-colors"
           >
-            <Plus className="w-4 h-4" /> Add Service
+            <Plus className="w-4 h-4" /> Unlock New Service Listing
           </button>
         ) : (
           <Link href="/vendor/services/new"
@@ -459,6 +468,13 @@ export default function VendorServices() {
         onSaved={(updated) => setServices(p => p.map(s => s._id === updated._id ? updated : s))}
       />
     )}
+
+    <VenueLimitUpgradeModal
+      isOpen={showUpgradeModal}
+      onClose={() => setShowUpgradeModal(false)}
+      onUpgraded={() => fetchServices()}
+      initialSubStatus={subStatus}
+    />
     </>
   );
 }

@@ -32,9 +32,11 @@ export default function OwnerEnquiries() {
   const [endDate, setEndDate] = useState('');
   const [selectedEnquiry, setSelectedEnquiry] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
+  const [requiresUpgrade, setRequiresUpgrade] = useState(false);
+  const [lockedCount, setLockedCount] = useState(0);
 
   useEffect(() => {
-    if (!token || user?.role !== 'owner') {
+    if (!token || (user?.role !== 'owner' && user?.role !== 'owner_staff')) {
       router.push('/login');
       return;
     }
@@ -48,8 +50,16 @@ export default function OwnerEnquiries() {
       });
       const data = await res.json();
       if (data.success) {
-        setEnquiries(data.enquiries || []);
-        setFilteredEnquiries(data.enquiries || []);
+        if (data.requiresUpgrade) {
+          setRequiresUpgrade(true);
+          setLockedCount(data.lockedCount || 0);
+          setEnquiries([]);
+          setFilteredEnquiries([]);
+        } else {
+          setRequiresUpgrade(false);
+          setEnquiries(data.enquiries || []);
+          setFilteredEnquiries(data.enquiries || []);
+        }
       }
     } catch (error) {
       console.error('Error fetching enquiries:', error);
@@ -163,6 +173,23 @@ export default function OwnerEnquiries() {
   return (
     <OwnerLayout title="Customer Enquiries" subtitle={`${filteredEnquiries.length} enquiry lead(s) found`}>
       <div className="p-4 sm:p-6 lg:p-8 space-y-6">
+        {requiresUpgrade ? (
+          <div className="max-w-2xl mx-auto bg-white rounded-3xl p-8 border border-amber-200 shadow-sm text-center space-y-4">
+            <h2 className="text-xl font-black text-slate-900">Unlock Customer Venue Enquiries</h2>
+            <p className="text-sm text-slate-600">
+              {lockedCount > 0
+                ? `You have ${lockedCount} customer enquiry lead(s) waiting. Upgrade to Monthly (₹499) or any Paid Plan to view full customer phone numbers and respond.`
+                : 'Upgrade any venue to Monthly (₹499) or higher to view direct customer enquiries.'}
+            </p>
+            <a
+              href="/owner/subscription"
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm"
+            >
+              Upgrade Plan (From ₹499)
+            </a>
+          </div>
+        ) : (
+        <>
 
         {/* Top Filters & Search */}
         <div className="bg-white rounded-2xl shadow-soft border border-gray-100 p-5 space-y-3">
@@ -384,6 +411,8 @@ export default function OwnerEnquiries() {
               );
             })}
           </div>
+        )}
+        </>
         )}
       </div>
 

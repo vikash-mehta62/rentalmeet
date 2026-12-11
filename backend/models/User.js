@@ -44,7 +44,7 @@ const userSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['owner', 'owner_staff', 'admin', 'subadmin', 'customer', 'employee', 'vendor', 'ambassador'],
+    enum: ['owner', 'owner_staff', 'vendor_staff', 'admin', 'subadmin', 'customer', 'employee', 'vendor', 'ambassador'],
     default: 'customer'
   },
   password: {
@@ -384,7 +384,23 @@ userSchema.add({
   'permissions.offlineBookings': { type: Boolean, default: false },
   'permissions.customers':       { type: Boolean, default: false },
   'permissions.enquiries':       { type: Boolean, default: false },
-  'permissions.profile':         { type: Boolean, default: false }
+  'permissions.profile':         { type: Boolean, default: false },
+  'permissions.services':        { type: Boolean, default: false },
+  'permissions.addService':      { type: Boolean, default: false },
+  staffProfile: {
+    fatherOrHusbandName: { type: String, trim: true, default: '' },
+    dob: { type: Date, default: null },
+    contactNumber: { type: String, trim: true, default: '' },
+    emergencyContactName: { type: String, trim: true, default: '' },
+    emergencyContactPhone: { type: String, trim: true, default: '' },
+    emergencyContactRelation: { type: String, trim: true, default: '' },
+    address: { type: String, trim: true, default: '' },
+    photoUrl: { type: String, trim: true, default: '' },
+    aadhaarNumber: { type: String, trim: true, default: '' },
+    aadhaarDocUrl: { type: String, trim: true, default: '' },
+    salary: { type: Number, default: 0 },
+    joiningDate: { type: Date, default: null }
+  }
 });
 
 // Hash password before saving

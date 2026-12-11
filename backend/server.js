@@ -318,13 +318,64 @@ app.get('/api/vendor-services', async (req, res) => {
           };
         };
 
+        const Subscription = require('./models/Subscription');
+        const { normalizePlanKey, SUBSCRIPTION_PLANS } = require('./config/subscriptionPlans');
+        const SERVICE_PLAN_BOOST = { yearly: 600, half_yearly: 400, quarterly: 250, monthly: 150, free: 0 };
+
+        const enrichServicesWithSubs = async (list) => {
+          if (!Array.isArray(list) || list.length === 0) return [];
+          const svcIds = list.map((s) => s._id).filter(Boolean);
+          const vIds = Array.from(new Set(list.map((s) => s.vendor?._id || s.vendor).filter(Boolean).map(String)));
+          const now = new Date();
+          const subs = await Subscription.find({
+            $or: [
+              { service: { $in: svcIds } },
+              { owner: { $in: vIds }, subscriberRole: 'vendor', service: null }
+            ],
+            status: 'active'
+          }).select('owner service plan expiryDate').lean();
+
+          const svcPlanMap = {};
+          const unassignedVendorMap = {};
+          subs.forEach((sub) => {
+            if (sub.expiryDate && new Date(sub.expiryDate) <= now) return;
+            const norm = normalizePlanKey(sub.plan);
+            const score = SERVICE_PLAN_BOOST[norm] || 0;
+            if (sub.service) {
+              const k = String(sub.service);
+              if (!svcPlanMap[k] || score > svcPlanMap[k].score) svcPlanMap[k] = { plan: norm, score };
+            } else if (sub.owner) {
+              const k = String(sub.owner);
+              if (!unassignedVendorMap[k] || score > unassignedVendorMap[k].score) unassignedVendorMap[k] = { plan: norm, score };
+            }
+          });
+
+          return list.map((svc) => {
+            const clean = sanitizePublicService(svc);
+            const sKey = String(svc._id);
+            const vKey = String(svc.vendor?._id || svc.vendor || '');
+            const planInfo = svcPlanMap[sKey] || (vKey ? unassignedVendorMap[vKey] : null) || { plan: 'free', score: 0 };
+            const limits = SUBSCRIPTION_PLANS[planInfo.plan]?.limits || SUBSCRIPTION_PLANS.free.limits;
+            return {
+              ...clean,
+              servicePlan: planInfo.plan,
+              hasActiveSubscription: planInfo.plan !== 'free',
+              isTrusted: Boolean(limits.trustedBadge),
+              promoTier: limits.promoTier || 'none',
+              searchBoost: Number(limits.searchBoost || 0),
+              _subScore: planInfo.score
+            };
+          });
+        };
+
         // Grouped showcase: single DB query bucketed into canonical categories (4 per category + hasMore)
         if (grouped === 'true') {
-          const allItems = await VendorService.find(baseFilter)
+          const rawAllItems = await VendorService.find(baseFilter)
             .select(VENDOR_LIST_SELECT)
             .populate('vendor', 'name companyName')
             .sort(sortObj)
             .lean();
+          const allItems = await enrichServicesWithSubs(rawAllItems);
 
           const aliasLookup = new Map();
           Object.entries(SERVICE_CATEGORY_ALIASES).forEach(([catId, aliases]) => {
@@ -335,20 +386,22 @@ app.get('/api/vendor-services', async (req, res) => {
           for (const item of allItems) {
             const canonical = aliasLookup.get(item.category);
             if (!canonical) continue;
-            buckets.get(canonical).push(sanitizePublicService(item));
+            buckets.get(canonical).push(item);
           }
 
           const groups = [];
           for (const [catId, list] of buckets.entries()) {
             if (list.length === 0) continue;
             list.sort((a, b) => {
+              if (Boolean(b.hasActiveSubscription) !== Boolean(a.hasActiveSubscription)) return b.hasActiveSubscription ? 1 : -1;
+              if ((b._subScore || 0) !== (a._subScore || 0)) return (b._subScore || 0) - (a._subScore || 0);
               if (Boolean(b.isVerified) !== Boolean(a.isVerified)) return b.isVerified ? 1 : -1;
               if (Boolean(a.isBookingStopped) !== Boolean(b.isBookingStopped)) return a.isBookingStopped ? 1 : -1;
               return (b.profileCompletion || 0) - (a.profileCompletion || 0);
             });
             groups.push({
               category: catId,
-              services: list.slice(0, 4),
+              services: list.slice(0, 4).map(({ _subScore, ...rest }) => rest),
               hasMore: list.length > 4
             });
           }
@@ -390,14 +443,17 @@ app.get('/api/vendor-services', async (req, res) => {
             .lean(),
           VendorService.countDocuments(filter)
         ]);
-        let services = rawServices.map(sanitizePublicService);
+        let services = await enrichServicesWithSubs(rawServices);
         if (sort === 'recommended') {
           services.sort((a, b) => {
+            if (Boolean(b.hasActiveSubscription) !== Boolean(a.hasActiveSubscription)) return b.hasActiveSubscription ? 1 : -1;
+            if ((b._subScore || 0) !== (a._subScore || 0)) return (b._subScore || 0) - (a._subScore || 0);
             if (Boolean(b.isVerified) !== Boolean(a.isVerified)) return b.isVerified ? 1 : -1;
             if (Boolean(a.isBookingStopped) !== Boolean(b.isBookingStopped)) return a.isBookingStopped ? 1 : -1;
             return (b.profileCompletion || 0) - (a.profileCompletion || 0);
           });
         }
+        services = services.map(({ _subScore, ...rest }) => rest);
         return { success: true, services, total, page: pageNum, pages: Math.ceil(total / limitNum) };
       },
       { freshTtl: 30, staleTtl: 120 }
@@ -409,6 +465,40 @@ app.get('/api/vendor-services', async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
+const attachSingleServiceSub = async (safeSvc) => {
+  try {
+    const Subscription = require('./models/Subscription');
+    const { normalizePlanKey, SUBSCRIPTION_PLANS } = require('./config/subscriptionPlans');
+    const now = new Date();
+    const vendorId = safeSvc.vendor?._id || safeSvc.vendor;
+    let sub = await Subscription.findOne({
+      service: safeSvc._id,
+      status: 'active',
+      $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
+    }).select('plan').sort('-createdAt').lean();
+    if (!sub && vendorId) {
+      sub = await Subscription.findOne({
+        owner: vendorId,
+        subscriberRole: 'vendor',
+        service: null,
+        status: 'active',
+        $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
+      }).select('plan').sort('-createdAt').lean();
+    }
+    const planKey = normalizePlanKey(sub?.plan || 'free');
+    const limits = SUBSCRIPTION_PLANS[planKey]?.limits || SUBSCRIPTION_PLANS.free.limits;
+    return {
+      ...safeSvc,
+      servicePlan: planKey,
+      hasActiveSubscription: planKey !== 'free',
+      isTrusted: Boolean(limits.trustedBadge),
+      promoTier: limits.promoTier || 'none'
+    };
+  } catch (_) {
+    return { ...safeSvc, servicePlan: 'free', hasActiveSubscription: false, isTrusted: false, promoTier: 'none' };
+  }
+};
+
 // Lookup by slug (must be before /:id to avoid collision)
 app.get('/api/vendor-services/slug/:slug', async (req, res) => {
   try {
@@ -419,7 +509,8 @@ app.get('/api/vendor-services/slug/:slug', async (req, res) => {
     if (!raw) return res.status(404).json({ success: false, message: 'Not found' });
     const computed = VendorService.calculateProfileCompletion ? VendorService.calculateProfileCompletion(raw) : { profileCompletion: raw.profileCompletion || 0, isVerified: Boolean(raw.isVerified) };
     const { bankDetails, ownerDocs, businessDocs, ...safe } = raw;
-    res.json({ success: true, service: { ...safe, ...computed } });
+    const enriched = await attachSingleServiceSub({ ...safe, ...computed });
+    res.json({ success: true, service: enriched });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
@@ -432,7 +523,8 @@ app.get('/api/vendor-services/:id', async (req, res) => {
     if (!raw) return res.status(404).json({ success: false, message: 'Not found' });
     const computed = VendorService.calculateProfileCompletion ? VendorService.calculateProfileCompletion(raw) : { profileCompletion: raw.profileCompletion || 0, isVerified: Boolean(raw.isVerified) };
     const { bankDetails, ownerDocs, businessDocs, ...safe } = raw;
-    res.json({ success: true, service: { ...safe, ...computed } });
+    const enriched = await attachSingleServiceSub({ ...safe, ...computed });
+    res.json({ success: true, service: enriched });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
@@ -863,15 +955,49 @@ app.put('/api/service-bookings/:id/confirm', require('./middleware/auth').protec
     const booking = await ServiceBooking.findById(req.params.id);
     if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
 
-    // Authorization: only the service vendor or admin can confirm
-    const isVendor = req.user.id === booking.vendor?.toString();
-    const isAdmin = req.user.role === 'admin';
+    // Authorization: only the service vendor (or vendor_staff) or admin can confirm
+    const effectiveVendorId = req.user.role === 'vendor_staff' ? String(req.user.staffOwner || '') : req.user.id;
+    const isVendor = (req.user.role === 'vendor' || req.user.role === 'vendor_staff') && effectiveVendorId === booking.vendor?.toString();
+    const isAdmin = req.user.role === 'admin' || req.user.role === 'subadmin';
     if (!isVendor && !isAdmin) {
       return res.status(403).json({ success: false, message: 'Not authorized to confirm this booking' });
     }
 
     if (booking.status !== 'pending') {
       return res.status(400).json({ success: false, message: `Booking cannot be confirmed in its current state (status: ${booking.status})` });
+    }
+
+    if (isVendor) {
+      try {
+        const {
+          getEffectiveEntitySubscription,
+          getIstMonthBounds
+        } = require('./controllers/subscriptionController');
+        const subInfo = await getEffectiveEntitySubscription({
+          userId: booking.vendor,
+          role: 'vendor',
+          serviceId: booking.service
+        });
+        const monthlyLimit = subInfo.details?.limits?.monthlyOnlineBookings ?? 3;
+        if (monthlyLimit !== Infinity && typeof monthlyLimit === 'number' && monthlyLimit < 99999) {
+          const { monthStart, monthEnd } = getIstMonthBounds();
+          const countThisMonth = await ServiceBooking.countDocuments({
+            service: booking.service,
+            status: { $in: ['confirmed', 'completed'] },
+            createdAt: { $gte: monthStart, $lt: monthEnd }
+          });
+          if (countThisMonth >= monthlyLimit) {
+            return res.status(403).json({
+              success: false,
+              limitReached: true,
+              requiresUpgrade: true,
+              message: `Monthly online booking limit (${monthlyLimit}/month) reached for this service under ${subInfo.details?.name || 'Free Plan'}. Upgrade service subscription for Unlimited online bookings.`
+            });
+          }
+        }
+      } catch (subErr) {
+        console.error('[ServiceBooking] Subscription quota check error:', subErr.message);
+      }
     }
 
     booking.status = 'confirmed';

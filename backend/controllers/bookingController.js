@@ -767,27 +767,33 @@ exports.updateBookingStatus = async (req, res) => {
       }
     }
     
-    // If confirming booking and caller is owner, enforce Starter monthly booking quota (3/month)
-    if (status === 'confirmed' && req.user.role === 'owner') {
+    // If confirming booking and caller is owner/owner_staff, enforce per-venue monthly online booking quota (3/mo on Free)
+    if (status === 'confirmed' && (req.user.role === 'owner' || req.user.role === 'owner_staff')) {
       try {
-        const { getActiveOwnerSubscription } = require('./subscriptionController');
-        const subInfo = await getActiveOwnerSubscription(req.user.id);
+        const {
+          getEffectiveEntitySubscription,
+          getIstMonthBounds
+        } = require('./subscriptionController');
+        const ownerId = req.ownerId || req.user.staffOwner || req.user.id;
+        const subInfo = await getEffectiveEntitySubscription({
+          userId: ownerId,
+          role: 'owner',
+          venueId: booking.venue
+        });
         const monthlyLimit = subInfo.details?.limits?.monthlyOnlineBookings;
-        if (monthlyLimit !== Infinity && typeof monthlyLimit === 'number') {
-          const now = new Date();
-          const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-          const ownerVenues = await Venue.find({ owner: req.user.id }).select('_id');
-          const ownerVenueIds = ownerVenues.map(v => v._id);
+        if (monthlyLimit !== Infinity && typeof monthlyLimit === 'number' && monthlyLimit < 99999) {
+          const { monthStart, monthEnd } = getIstMonthBounds();
           const countThisMonth = await Booking.countDocuments({
-            venue: { $in: ownerVenueIds },
+            venue: booking.venue,
             status: { $in: ['confirmed', 'completed'] },
-            createdAt: { $gte: startOfMonth }
+            createdAt: { $gte: monthStart, $lt: monthEnd }
           });
           if (countThisMonth >= monthlyLimit) {
             return res.status(403).json({
               success: false,
               limitReached: true,
-              message: `Monthly booking acceptance limit (${monthlyLimit} bookings/month) reached for ${subInfo.details.name}. Please upgrade to Pro or Business Premium to accept unlimited bookings.`
+              requiresUpgrade: true,
+              message: `Monthly online booking limit (${monthlyLimit}/month) reached for this venue under ${subInfo.details.name}. Upgrade this venue's subscription to unlock Unlimited online bookings.`
             });
           }
         }

@@ -275,24 +275,38 @@ exports.createVenue = async (req, res) => {
       }
     } else {
       venueData.owner = req.user.id;
-      // Enforce subscription plan venue listing limits for owners
+      // Enforce subscription plan venue listing & photo limits for owners
       try {
-        const { getActiveOwnerSubscription } = require('./subscriptionController');
-        const subInfo = await getActiveOwnerSubscription(req.user.id);
-        const maxAllowed = subInfo.details?.limits?.maxVenues;
-        if (maxAllowed !== Infinity && typeof maxAllowed === 'number' && maxAllowed < 99999) {
-          const currentVenuesCount = await Venue.countDocuments({ owner: req.user.id });
-          if (currentVenuesCount >= maxAllowed) {
-            return res.status(403).json({
-              success: false,
-              limitReached: true,
-              currentPlan: subInfo.plan || 'starter',
-              currentPlanName: subInfo.details?.name || 'Free Forever',
-              maxVenues: maxAllowed,
-              currentVenuesCount,
-              message: `Aapke current ${subInfo.details.name} ki maximum ${maxAllowed} venue listing limit puri ho chuki hai. Naya venue add karne ke liye plan upgrade karein.`
-            });
-          }
+        const {
+          hasAnyPaidSubscription,
+          getEffectiveEntitySubscription
+        } = require('./subscriptionController');
+        const currentVenuesCount = await Venue.countDocuments({ owner: req.user.id });
+        const paidUnlock = currentVenuesCount >= 1 ? await hasAnyPaidSubscription(req.user.id, 'owner') : false;
+        if (currentVenuesCount >= 1 && !paidUnlock) {
+          const subInfo = await getEffectiveEntitySubscription({ userId: req.user.id, role: 'owner' });
+          return res.status(403).json({
+            success: false,
+            limitReached: true,
+            requiresUpgrade: true,
+            currentPlan: subInfo.plan || 'free',
+            currentPlanName: subInfo.details?.name || 'Free Plan',
+            maxVenues: 1,
+            currentVenuesCount,
+            message: 'Free Plan allows 1 Venue listing. Please subscribe to a Paid Plan (starting at ₹499/mo) on any venue to unlock new venue listings.'
+          });
+        }
+        const photoSub = await getEffectiveEntitySubscription({ userId: req.user.id, role: 'owner' });
+        const maxPhotos = photoSub.details?.limits?.photosPerVenue ?? 3;
+        if (Array.isArray(venueData.images) && venueData.images.length > maxPhotos) {
+          return res.status(403).json({
+            success: false,
+            limitReached: true,
+            requiresUpgrade: true,
+            currentPlan: photoSub.plan || 'free',
+            maxPhotos,
+            message: `Your ${photoSub.details?.name || 'Free Plan'} allows up to ${maxPhotos} profile photos per venue. Please upgrade or reduce photos to continue.`
+          });
         }
       } catch (subErr) {
         console.error('Subscription venue limit check error:', subErr.message);
@@ -578,12 +592,29 @@ exports.uploadImages = async (req, res) => {
     const files = req.files;
     const { category, isFeatured } = req.body;
     
-    // Validate image count
+    // Validate image count against venue's subscription plan (3 / 7 / 10 / 15 / 20)
     const currentImageCount = venue.images.length;
-    if (currentImageCount + files.length > 20) {
-      return res.status(400).json({
+    let maxPhotosAllowed = 20;
+    if (req.user.role !== 'admin' && req.user.role !== 'subadmin') {
+      try {
+        const { getEffectiveEntitySubscription } = require('./subscriptionController');
+        const subInfo = await getEffectiveEntitySubscription({
+          userId: venue.owner,
+          role: 'owner',
+          venueId: venue._id
+        });
+        maxPhotosAllowed = subInfo.details?.limits?.photosPerVenue ?? 3;
+      } catch (_) {
+        maxPhotosAllowed = 3;
+      }
+    }
+    if (currentImageCount + files.length > maxPhotosAllowed) {
+      return res.status(403).json({
         success: false,
-        message: 'Maximum 20 images allowed'
+        limitReached: true,
+        requiresUpgrade: maxPhotosAllowed < 20,
+        maxPhotos: maxPhotosAllowed,
+        message: `Photo limit reached: Your active plan allows maximum ${maxPhotosAllowed} profile photos for this venue. Upgrade plan to upload more photos.`
       });
     }
     
@@ -939,7 +970,18 @@ const haversineKm = (lat1, lng1, lat2, lng2) => {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 };
 
-const PLAN_PRIORITY_SCORE = { custom: 800, enterprise: 800, business: 600, pro: 400, starter: 0 };
+const PLAN_PRIORITY_SCORE = {
+  yearly: 800,
+  half_yearly: 600,
+  quarterly: 350,
+  monthly: 200,
+  custom: 800,
+  enterprise: 800,
+  business: 600,
+  pro: 200,
+  starter: 0,
+  free: 0
+};
 
 const isPaidSubscriptionPlan = (plan) => {
   const key = String(plan || '').toLowerCase().trim();
@@ -1038,15 +1080,19 @@ exports.getVenues = async (req, res) => {
         const ownerIds = Array.from(new Set(rawVenues.map(v => v.owner).filter(Boolean).map(String)));
         const now = new Date();
 
+        const { normalizePlanKey, SUBSCRIPTION_PLANS } = require('../config/subscriptionPlans');
+
         const [activeSubs, activeCoupons, preBookingStats] = candidateIds.length > 0
           ? await Promise.all([
-              ownerIds.length > 0
+              (candidateIds.length > 0 || ownerIds.length > 0)
                 ? Subscription.find({
-                    owner: { $in: ownerIds },
-                    status: 'active',
-                    $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
+                    $or: [
+                      { venue: { $in: candidateIds } },
+                      { owner: { $in: ownerIds }, venue: null, service: null, subscriberRole: { $ne: 'vendor' } }
+                    ],
+                    status: 'active'
                   })
-                    .select('owner plan')
+                    .select('owner venue plan expiryDate')
                     .lean()
                 : [],
               Coupon.find({
@@ -1065,12 +1111,22 @@ exports.getVenues = async (req, res) => {
             ])
           : [[], [], []];
 
-        const planMap = {};
+        const venuePlanMap = {};
+        const unassignedOwnerPlanMap = {};
         activeSubs.forEach(sub => {
-          const k = String(sub.owner);
-          const score = PLAN_PRIORITY_SCORE[sub.plan] || 0;
-          if (!planMap[k] || score > planMap[k].score) {
-            planMap[k] = { plan: sub.plan, score };
+          if (sub.expiryDate && new Date(sub.expiryDate) <= now) return;
+          const normPlan = normalizePlanKey(sub.plan);
+          const score = PLAN_PRIORITY_SCORE[normPlan] || 0;
+          if (sub.venue) {
+            const vKey = String(sub.venue);
+            if (!venuePlanMap[vKey] || score > venuePlanMap[vKey].score) {
+              venuePlanMap[vKey] = { plan: normPlan, score };
+            }
+          } else if (sub.owner) {
+            const oKey = String(sub.owner);
+            if (!unassignedOwnerPlanMap[oKey] || score > unassignedOwnerPlanMap[oKey].score) {
+              unassignedOwnerPlanMap[oKey] = { plan: normPlan, score };
+            }
           }
         });
 
@@ -1094,7 +1150,10 @@ exports.getVenues = async (req, res) => {
           const idStr = v._id.toString();
           const s = statsMap[idStr];
           const coupons = couponMap[idStr] || [];
-          const ownerPlan = v.owner ? (planMap[String(v.owner)] || { plan: 'starter', score: 0 }) : { plan: 'starter', score: 0 };
+          const venuePlanObj = venuePlanMap[idStr]
+            || (v.owner ? unassignedOwnerPlanMap[String(v.owner)] : null)
+            || { plan: 'free', score: 0 };
+          const planLimits = SUBSCRIPTION_PLANS[venuePlanObj.plan]?.limits || SUBSCRIPTION_PLANS.free.limits;
           const geoCoords = v.location?.geoLocation?.coordinates;
           const coords = Array.isArray(geoCoords) && geoCoords.length === 2
             ? { lng: geoCoords[0], lat: geoCoords[1] }
@@ -1106,9 +1165,13 @@ exports.getVenues = async (req, res) => {
             totalRevenue: s ? s.totalRevenue : 0,
             activeCoupons: coupons,
             activeCouponCount: coupons.length,
-            ownerPlan: ownerPlan.plan,
-            hasActiveSubscription: isPaidSubscriptionPlan(ownerPlan.plan),
-            _planScore: ownerPlan.score,
+            ownerPlan: venuePlanObj.plan,
+            venuePlan: venuePlanObj.plan,
+            hasActiveSubscription: isPaidSubscriptionPlan(venuePlanObj.plan),
+            isTrusted: Boolean(planLimits.trustedBadge),
+            promoTier: planLimits.promoTier || 'none',
+            searchBoost: Number(planLimits.searchBoost || 0),
+            _planScore: venuePlanObj.score,
             _coords: coords
           };
           if (typeof obj.profileCompletion !== 'number' || obj.isVerified === undefined) {
@@ -1698,24 +1761,44 @@ exports.getVenueBySKU = async (req, res) => {
       });
     }
 
-    if (venueObj.owner?._id) {
-      try {
-        const Subscription = require('../models/Subscription');
-        const now = new Date();
-        const activeSub = await Subscription.findOne({
+    try {
+      const Subscription = require('../models/Subscription');
+      const { normalizePlanKey, SUBSCRIPTION_PLANS } = require('../config/subscriptionPlans');
+      const now = new Date();
+      let activeSub = await Subscription.findOne({
+        venue: venueObj._id,
+        status: 'active',
+        $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
+      })
+        .select('plan')
+        .sort('-createdAt')
+        .lean();
+      if (!activeSub && venueObj.owner?._id) {
+        activeSub = await Subscription.findOne({
           owner: venueObj.owner._id,
+          venue: null,
+          service: null,
+          subscriberRole: { $ne: 'vendor' },
           status: 'active',
           $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
         })
           .select('plan')
           .sort('-createdAt')
           .lean();
-        venueObj.ownerPlan = activeSub?.plan || 'starter';
-        venueObj.hasActiveSubscription = isPaidSubscriptionPlan(venueObj.ownerPlan);
-      } catch (_) {
-        venueObj.ownerPlan = 'starter';
-        venueObj.hasActiveSubscription = false;
       }
+      const normPlan = normalizePlanKey(activeSub?.plan || 'free');
+      const limits = SUBSCRIPTION_PLANS[normPlan]?.limits || SUBSCRIPTION_PLANS.free.limits;
+      venueObj.ownerPlan = normPlan;
+      venueObj.venuePlan = normPlan;
+      venueObj.hasActiveSubscription = isPaidSubscriptionPlan(normPlan);
+      venueObj.isTrusted = Boolean(limits.trustedBadge);
+      venueObj.promoTier = limits.promoTier || 'none';
+    } catch (_) {
+      venueObj.ownerPlan = 'free';
+      venueObj.venuePlan = 'free';
+      venueObj.hasActiveSubscription = false;
+      venueObj.isTrusted = false;
+      venueObj.promoTier = 'none';
     }
 
     if (typeof venueObj.profileCompletion !== 'number' || venueObj.isVerified === undefined) {
@@ -1765,24 +1848,44 @@ exports.getVenue = async (req, res) => {
     }
 
     const venueObj = venue.toObject ? venue.toObject() : venue;
-    if (venueObj.owner?._id) {
-      try {
-        const Subscription = require('../models/Subscription');
-        const now = new Date();
-        const activeSub = await Subscription.findOne({
+    try {
+      const Subscription = require('../models/Subscription');
+      const { normalizePlanKey, SUBSCRIPTION_PLANS } = require('../config/subscriptionPlans');
+      const now = new Date();
+      let activeSub = await Subscription.findOne({
+        venue: venueObj._id,
+        status: 'active',
+        $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
+      })
+        .select('plan')
+        .sort('-createdAt')
+        .lean();
+      if (!activeSub && venueObj.owner?._id) {
+        activeSub = await Subscription.findOne({
           owner: venueObj.owner._id,
+          venue: null,
+          service: null,
+          subscriberRole: { $ne: 'vendor' },
           status: 'active',
           $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
         })
           .select('plan')
           .sort('-createdAt')
           .lean();
-        venueObj.ownerPlan = activeSub?.plan || 'starter';
-        venueObj.hasActiveSubscription = isPaidSubscriptionPlan(venueObj.ownerPlan);
-      } catch (_) {
-        venueObj.ownerPlan = 'starter';
-        venueObj.hasActiveSubscription = false;
       }
+      const normPlan = normalizePlanKey(activeSub?.plan || 'free');
+      const limits = SUBSCRIPTION_PLANS[normPlan]?.limits || SUBSCRIPTION_PLANS.free.limits;
+      venueObj.ownerPlan = normPlan;
+      venueObj.venuePlan = normPlan;
+      venueObj.hasActiveSubscription = isPaidSubscriptionPlan(normPlan);
+      venueObj.isTrusted = Boolean(limits.trustedBadge);
+      venueObj.promoTier = limits.promoTier || 'none';
+    } catch (_) {
+      venueObj.ownerPlan = 'free';
+      venueObj.venuePlan = 'free';
+      venueObj.hasActiveSubscription = false;
+      venueObj.isTrusted = false;
+      venueObj.promoTier = 'none';
     }
     if (typeof venueObj.profileCompletion !== 'number' || venueObj.isVerified === undefined) {
       const comp = Venue.calculateProfileCompletion ? Venue.calculateProfileCompletion(venueObj) : null;
@@ -1929,7 +2032,28 @@ exports.updateVenue = async (req, res) => {
     }
     if (req.body.location) delete req.body.location.parkingAvailability;
     delete req.body.parkingDetails;
-    
+
+    if (isOwnerOrAmbassador && Array.isArray(req.body.images)) {
+      try {
+        const { getEffectiveEntitySubscription } = require('./subscriptionController');
+        const subInfo = await getEffectiveEntitySubscription({
+          userId: venue.owner,
+          role: 'owner',
+          venueId: venue._id
+        });
+        const maxPhotos = subInfo.details?.limits?.photosPerVenue ?? 3;
+        if (req.body.images.length > maxPhotos) {
+          return res.status(403).json({
+            success: false,
+            limitReached: true,
+            requiresUpgrade: maxPhotos < 20,
+            maxPhotos,
+            message: `Your ${subInfo.details?.name || 'Free Plan'} allows up to ${maxPhotos} profile photos for this venue. Please upgrade your plan to add more photos.`
+          });
+        }
+      } catch (_) {}
+    }
+
     venue.set(req.body);
 
     if (isOwnerOrAmbassador) {

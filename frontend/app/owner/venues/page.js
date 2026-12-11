@@ -708,17 +708,23 @@ export default function MyVenues() {
                   </button>
                 </div>
 
-                {subStatus?.subscription && subStatus.subscription.plan !== 'starter' && subStatus.subscription.status === 'active' && (
-                  <button
-                    type="button"
-                    onClick={() => downloadPartnerCertificate(subStatus.subscription, user, [venue], venue)}
-                    className="mt-2 w-full h-9 px-3 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl font-bold transition-colors flex items-center justify-center gap-1.5 text-xs shadow-xs cursor-pointer"
-                    title={`Download Trusted Partner Certificate for ${venue.businessName}`}
-                  >
-                    <Award className="w-4 h-4 text-amber-600" />
-                    <span>Download Venue Certificate (A4)</span>
-                  </button>
-                )}
+                {(() => {
+                  const venueSub = subStatus?.entities?.find((e) => String(e._id) === String(venue._id))?.subscription;
+                  const effectiveSub = venueSub && venueSub._id ? venueSub : subStatus?.subscription;
+                  const canCert = effectiveSub && effectiveSub._id && !['starter', 'free'].includes(effectiveSub.plan);
+                  if (!canCert) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => downloadPartnerCertificate(effectiveSub, user, [venue], venue)}
+                      className="mt-2 w-full h-9 px-3 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl font-bold transition-colors flex items-center justify-center gap-1.5 text-xs shadow-xs cursor-pointer"
+                      title={`Download Trusted Partner Certificate for ${venue.businessName}`}
+                    >
+                      <Award className="w-4 h-4 text-amber-600" />
+                      <span>Download Venue Certificate (A4)</span>
+                    </button>
+                  );
+                })()}
 
                 {/* Rejected venue — show reason + edit + resubmit */}
                 {venue.status === 'rejected' && (

@@ -6,18 +6,26 @@ import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
 import NotificationBell from '@/components/NotificationBell';
 import {
-  LayoutDashboard, Briefcase, LogOut, Menu, X, ChevronLeft, ChevronRight, Bell, BookOpen, Tag, FileText, IndianRupee, Home, User, Users
+  LayoutDashboard, Briefcase, LogOut, Menu, X, ChevronLeft, ChevronRight,
+  Bell, BookOpen, Tag, FileText, IndianRupee, Home, User, Users,
+  Crown, MessageSquare, ClipboardList, Film, ShieldCheck
 } from 'lucide-react';
 
 const NAV = [
-  { href: '/vendor/dashboard',           label: 'Dashboard',           icon: LayoutDashboard },
-  { href: '/vendor/services',            label: 'My Services',         icon: Briefcase },
-  { href: '/vendor/bookings',            label: 'Bookings',            icon: BookOpen },
-  { href: '/vendor/customers',           label: 'Customers',           icon: Users },
-  { href: '/vendor/payments',            label: 'Payments',            icon: IndianRupee },
-  { href: '/vendor/quotation-downloads', label: 'Quotation Downloads', icon: FileText },
-  { href: '/vendor/coupons',             label: 'Service Coupons',     icon: Tag },
-  { href: '/vendor/profile',             label: 'My Profile',          icon: User },
+  { href: '/vendor/dashboard',           label: 'Dashboard',           icon: LayoutDashboard, perm: 'dashboard' },
+  { href: '/vendor/services',            label: 'My Services',         icon: Briefcase,       perm: 'services' },
+  { href: '/vendor/media-profile',       label: 'Media Profile',       icon: Film,            perm: 'mediaProfile' },
+  { href: '/vendor/subscription',        label: 'Subscription',        icon: Crown,           perm: 'subscription' },
+  { href: '/vendor/bookings',            label: 'Online Bookings',     icon: BookOpen,        perm: 'bookings' },
+  { href: '/vendor/offline-bookings',    label: 'Offline Bookings',    icon: ClipboardList,   perm: 'offlineBookings' },
+  { href: '/vendor/enquiries',           label: 'Enquiries',           icon: MessageSquare,   perm: 'enquiries' },
+  { href: '/vendor/customers',           label: 'Customers',           icon: Users,           perm: 'customers' },
+  { href: '/vendor/push-notifications',  label: 'Push Notifications',  icon: Bell,            perm: 'notifications' },
+  { href: '/vendor/payments',            label: 'Payments',            icon: IndianRupee,     perm: 'payments' },
+  { href: '/vendor/quotation-downloads', label: 'Quotation Downloads', icon: FileText,        perm: 'quotations' },
+  { href: '/vendor/coupons',             label: 'Service Coupons',     icon: Tag,             perm: 'coupons' },
+  { href: '/vendor/staff',               label: 'Staff & Rights',      icon: ShieldCheck,     vendorOnly: true },
+  { href: '/vendor/profile',             label: 'My Profile',          icon: User,            perm: 'profile' },
 ];
 
 export default function VendorLayout({ children, title, subtitle }) {
@@ -30,11 +38,20 @@ export default function VendorLayout({ children, title, subtitle }) {
 
   useEffect(() => { setHydrated(true); }, []);
 
-  useEffect(() => {
-    if (hydrated && (!token || user?.role !== 'vendor')) router.push('/login');
-  }, [hydrated, token, user]);
+  const isVendorOrStaff = user?.role === 'vendor' || user?.role === 'vendor_staff';
 
-  if (!hydrated || !token || user?.role !== 'vendor') return null;
+  useEffect(() => {
+    if (hydrated && (!token || !isVendorOrStaff)) router.push('/login');
+  }, [hydrated, token, isVendorOrStaff]);
+
+  if (!hydrated || !token || !isVendorOrStaff) return null;
+
+  const isStaff = user?.role === 'vendor_staff';
+  const visibleNav = NAV.filter((item) => {
+    if (!isStaff) return true;
+    if (item.vendorOnly) return false;
+    return item.perm ? Boolean(user?.permissions?.[item.perm]) : true;
+  });
 
   const handleLogout = () => { logout(); router.push('/'); };
 
@@ -51,7 +68,9 @@ export default function VendorLayout({ children, title, subtitle }) {
             <div>
               <img src="/logo.png" alt="RentalMeet" className="h-8 w-auto object-contain"
                 onError={e => e.target.style.display='none'} />
-              <p className="text-[10px] text-gray-400 font-semibold uppercase tracking-wider mt-0.5">Vendor Portal</p>
+              <p className="text-[10px] text-gray-400 font-semibold uppercase tracking-wider mt-0.5">
+                {isStaff ? `Vendor Staff${user?.staffDesignation ? ` • ${user.staffDesignation}` : ''}` : 'Vendor Portal'}
+              </p>
             </div>
           )}
           <div className="flex items-center gap-1">
@@ -66,7 +85,7 @@ export default function VendorLayout({ children, title, subtitle }) {
 
         {/* Nav */}
         <nav className="flex-1 px-2 py-4 space-y-1 overflow-y-auto">
-          {NAV.map(({ href, label, icon: Icon }) => {
+          {visibleNav.map(({ href, label, icon: Icon }) => {
             const active = pathname === href || pathname.startsWith(href + '/');
             return (
               <Link key={href} href={href} onClick={() => setOpen(false)}
@@ -114,7 +133,7 @@ export default function VendorLayout({ children, title, subtitle }) {
             <div className="h-8 w-px bg-gray-200 hidden sm:block"></div>
             <div className="hidden sm:flex flex-col text-right leading-tight">
               <span className="text-sm font-bold text-gray-800 max-w-[180px] truncate">{user?.name || 'Vendor'}</span>
-              <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">{user?.companyName || user?.vendorCategory || 'Vendor'}</span>
+              <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">{user?.companyName || user?.vendorCategory || (isStaff ? 'Vendor Staff' : 'Vendor')}</span>
             </div>
             <div className="w-10 h-10 rounded-full border-2 border-white shadow-md overflow-hidden bg-slate-100">
               <img src={user?.profilePicture || `https://ui-avatars.com/api/?name=${user?.name || 'Vendor'}&background=random`} alt="user" />

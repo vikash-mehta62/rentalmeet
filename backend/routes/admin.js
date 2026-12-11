@@ -124,19 +124,28 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
     const VenueReview = require('../models/VenueReview');
     const Subscription = require('../models/Subscription');
     const { status, search, venueType, owner, ambassador, source, listingSource, verified, state, city, hasMapPin, hasRemark, page = 1, limit = 12, export: isExport, startDate, endDate } = req.query;
+    const { PAID_PLAN_KEYS, normalizePlanKey } = require('../config/subscriptionPlans');
     const now = new Date();
     const activeSubs = await Subscription.find({
       status: 'active',
-      plan: { $in: ['pro', 'business', 'custom'] },
+      plan: { $in: [...PAID_PLAN_KEYS, 'pro', 'business', 'custom'] },
       $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
-    }).select('owner plan').sort({ createdAt: -1 }).lean();
+    }).select('owner venue plan').sort({ createdAt: -1 }).lean();
 
-    const ownerSubMap = new Map();
+    const venueSubMap = new Map();
+    const unassignedOwnerSubMap = new Map();
     activeSubs.forEach((sub) => {
-      const k = sub.owner ? String(sub.owner) : null;
-      if (k && !ownerSubMap.has(k)) ownerSubMap.set(k, sub.plan);
+      const norm = normalizePlanKey(sub.plan);
+      if (sub.venue) {
+        const vk = String(sub.venue);
+        if (!venueSubMap.has(vk)) venueSubMap.set(vk, norm);
+      } else if (sub.owner) {
+        const ok = String(sub.owner);
+        if (!unassignedOwnerSubMap.has(ok)) unassignedOwnerSubMap.set(ok, norm);
+      }
     });
-    const paidOwnerIds = [...ownerSubMap.keys()];
+    const paidVenueIds = [...venueSubMap.keys()];
+    const paidUnassignedOwnerIds = [...unassignedOwnerSubMap.keys()];
 
     const query = {};
     if (status && status !== 'all') query.status = status;
@@ -146,15 +155,21 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
     if (verified === 'verified' || verified === 'true') query.isVerified = true;
     else if (verified === 'info' || verified === 'false') query.isVerified = { $ne: true };
     else if (verified === 'trusted' || verified === 'subscription') {
-      query.owner = owner
-        ? (ownerSubMap.has(String(owner)) ? owner : { $in: [] })
-        : { $in: paidOwnerIds };
+      query.$and = [
+        ...(query.$and || []),
+        {
+          $or: [
+            ...(paidVenueIds.length > 0 ? [{ _id: { $in: paidVenueIds } }] : []),
+            ...(paidUnassignedOwnerIds.length > 0 ? [{ owner: { $in: paidUnassignedOwnerIds } }] : []),
+            ...(paidVenueIds.length === 0 && paidUnassignedOwnerIds.length === 0 ? [{ _id: { $in: [] } }] : [])
+          ]
+        }
+      ];
+      if (owner) query.owner = owner;
     } else if (verified === 'free') {
-      if (owner) {
-        query.owner = ownerSubMap.has(String(owner)) ? { $in: [] } : owner;
-      } else {
-        query.owner = { $nin: paidOwnerIds };
-      }
+      if (paidVenueIds.length > 0) query._id = { $nin: paidVenueIds };
+      if (paidUnassignedOwnerIds.length > 0) query.owner = { $nin: paidUnassignedOwnerIds };
+      if (owner) query.owner = paidUnassignedOwnerIds.includes(String(owner)) ? { $in: [] } : owner;
     }
     if (venueType && venueType !== 'all') {
       const vtCond = await buildVenueTypeFilterCondition(venueType);
@@ -266,12 +281,13 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
         if (venueObj.bankDetails) venueObj.bankDetails = safeDecryptBankDetails(venueObj.bankDetails);
         const venueId = venue._id.toString();
         const ownerKey = venueObj.owner?._id ? String(venueObj.owner._id) : (venueObj.owner ? String(venueObj.owner) : null);
-        const ownerPlan = ownerKey ? (ownerSubMap.get(ownerKey) || 'starter') : 'starter';
+        const venuePlan = venueSubMap.get(venueId) || (ownerKey ? (unassignedOwnerSubMap.get(ownerKey) || 'free') : 'free');
         venueObj.totalBookings = bookingMap[venueId]?.totalBookings || 0;
         venueObj.totalEarnings = bookingMap[venueId]?.totalEarnings || 0;
         venueObj.rating = ratingMap[venueId] || 0;
-        venueObj.ownerPlan = ownerPlan;
-        venueObj.hasActiveSubscription = ownerPlan !== 'starter';
+        venueObj.ownerPlan = venuePlan;
+        venueObj.venuePlan = venuePlan;
+        venueObj.hasActiveSubscription = venuePlan !== 'free' && venuePlan !== 'starter';
         venueObj.isTrusted = venueObj.hasActiveSubscription;
         return venueObj;
       });
@@ -350,12 +366,13 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
       if (venueObj.bankDetails) venueObj.bankDetails = safeDecryptBankDetails(venueObj.bankDetails);
       const venueId = venue._id.toString();
       const ownerKey = venueObj.owner?._id ? String(venueObj.owner._id) : (venueObj.owner ? String(venueObj.owner) : null);
-      const ownerPlan = ownerKey ? (ownerSubMap.get(ownerKey) || 'starter') : 'starter';
+      const venuePlan = venueSubMap.get(venueId) || (ownerKey ? (unassignedOwnerSubMap.get(ownerKey) || 'free') : 'free');
       venueObj.totalBookings = bookingMap[venueId]?.totalBookings || 0;
       venueObj.totalEarnings = bookingMap[venueId]?.totalEarnings || 0;
       venueObj.rating = ratingMap[venueId] || 0;
-      venueObj.ownerPlan = ownerPlan;
-      venueObj.hasActiveSubscription = ownerPlan !== 'starter';
+      venueObj.ownerPlan = venuePlan;
+      venueObj.venuePlan = venuePlan;
+      venueObj.hasActiveSubscription = venuePlan !== 'free' && venuePlan !== 'starter';
       venueObj.isTrusted = venueObj.hasActiveSubscription;
       return venueObj;
     });
@@ -3265,29 +3282,51 @@ router.get('/subscriptions/revenue-summary', protect, authorize('admin', 'subadm
 router.get('/subscriptions', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const Subscription = require('../models/Subscription');
-    const { plan, status, page = 1, limit = 20 } = req.query;
+    const { normalizePlanKey } = require('../config/subscriptionPlans');
+    const { plan, status, subscriberRole, page = 1, limit = 20 } = req.query;
     const filter = {};
-    if (plan && plan !== 'all') filter.plan = plan;
+    if (plan && plan !== 'all') {
+      const legacyEquiv = {
+        free: ['free', 'starter'],
+        monthly: ['monthly', 'pro'],
+        quarterly: ['quarterly'],
+        half_yearly: ['half_yearly'],
+        yearly: ['yearly', 'business', 'custom']
+      }[plan];
+      filter.plan = legacyEquiv ? { $in: legacyEquiv } : plan;
+    }
     if (status && status !== 'all') filter.status = status;
+    if (subscriberRole && subscriberRole !== 'all') filter.subscriberRole = subscriberRole;
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [subscriptions, total, allActive] = await Promise.all([
       Subscription.find(filter)
-        .populate('owner', 'userId name email phone companyName')
+        .populate('owner', 'userId name email phone companyName role')
+        .populate('venue', 'businessName venueId sku location.city')
+        .populate('service', 'title category city slug')
         .populate('assignedByAdmin', 'name email')
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(parseInt(limit)),
       Subscription.countDocuments(filter),
-      Subscription.find({ status: 'active' }).select('plan amount totalAmount')
+      Subscription.find({ status: 'active' }).select('plan amount totalAmount subscriberRole')
     ]);
+
+    const normCounts = { free: 0, monthly: 0, quarterly: 0, half_yearly: 0, yearly: 0 };
+    allActive.forEach((s) => {
+      const k = normalizePlanKey(s.plan);
+      normCounts[k] = (normCounts[k] || 0) + 1;
+    });
 
     const stats = {
       totalActive: allActive.length,
-      starterCount: allActive.filter(s => s.plan === 'starter').length,
-      proCount: allActive.filter(s => s.plan === 'pro').length,
-      businessCount: allActive.filter(s => s.plan === 'business').length,
-      customCount: allActive.filter(s => s.plan === 'custom').length,
+      freeCount: normCounts.free,
+      monthlyCount: normCounts.monthly,
+      quarterlyCount: normCounts.quarterly,
+      halfYearlyCount: normCounts.half_yearly,
+      yearlyCount: normCounts.yearly,
+      ownerActiveCount: allActive.filter(s => s.subscriberRole !== 'vendor').length,
+      vendorActiveCount: allActive.filter(s => s.subscriberRole === 'vendor').length,
       totalRevenue: allActive.reduce((sum, s) => sum + (s.totalAmount || s.amount || 0), 0)
     };
 
@@ -3304,36 +3343,52 @@ router.get('/subscriptions', protect, authorize('admin', 'subadmin'), checkPermi
   }
 });
 
-// @desc    Get all venue owners with their venue names & IDs for subscription assignment
+// @desc    Get all venue owners & vendors with their venue/service lists for subscription assignment
 // @route   GET /api/admin/subscription-owners
 router.get('/subscription-owners', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const User = require('../models/User');
     const Venue = require('../models/Venue');
+    const VendorService = require('../models/VendorService');
 
-    const venues = await Venue.find({})
-      .select('businessName venueId owner')
-      .lean();
+    const [venues, services] = await Promise.all([
+      Venue.find({}).select('_id businessName venueId owner location.city').lean(),
+      VendorService.find({}).select('_id title category vendor city companyName').lean()
+    ]);
 
     const venuesByOwner = new Map();
-    const venueOwnerIds = [];
+    const entityOwnerIds = new Set();
     for (const v of venues) {
       if (!v.owner) continue;
       const key = String(v.owner);
-      if (!venuesByOwner.has(key)) {
-        venuesByOwner.set(key, []);
-        venueOwnerIds.push(v.owner);
-      }
+      if (!venuesByOwner.has(key)) venuesByOwner.set(key, []);
+      entityOwnerIds.add(v.owner);
       venuesByOwner.get(key).push({
+        _id: v._id,
         businessName: v.businessName || '',
-        venueId: v.venueId || ''
+        venueId: v.venueId || '',
+        city: v.location?.city || ''
+      });
+    }
+
+    const servicesByVendor = new Map();
+    for (const s of services) {
+      if (!s.vendor) continue;
+      const key = String(s.vendor);
+      if (!servicesByVendor.has(key)) servicesByVendor.set(key, []);
+      entityOwnerIds.add(s.vendor);
+      servicesByVendor.get(key).push({
+        _id: s._id,
+        title: s.title || s.companyName || '',
+        category: s.category || '',
+        city: s.city || ''
       });
     }
 
     const users = await User.find({
       $or: [
-        { role: 'owner' },
-        ...(venueOwnerIds.length > 0 ? [{ _id: { $in: venueOwnerIds } }] : [])
+        { role: { $in: ['owner', 'vendor'] } },
+        ...(entityOwnerIds.size > 0 ? [{ _id: { $in: Array.from(entityOwnerIds) } }] : [])
       ]
     })
       .select('_id name userId email phone role')
@@ -3341,11 +3396,16 @@ router.get('/subscription-owners', protect, authorize('admin', 'subadmin'), chec
       .lean();
 
     const owners = users.map((u) => {
-      const ownerVenues = venuesByOwner.get(String(u._id)) || [];
+      const uid = String(u._id);
+      const ownerVenues = venuesByOwner.get(uid) || [];
+      const vendorServices = servicesByVendor.get(uid) || [];
       return {
         ...u,
+        venues: ownerVenues,
+        services: vendorServices,
         venueNames: ownerVenues.map((v) => v.businessName).filter(Boolean),
-        venueIds: ownerVenues.map((v) => v.venueId).filter(Boolean)
+        venueIds: ownerVenues.map((v) => v.venueId).filter(Boolean),
+        serviceTitles: vendorServices.map((s) => s.title).filter(Boolean)
       };
     });
 
@@ -3537,26 +3597,30 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
     const Subscription = require('../models/Subscription');
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     const User = require('../models/User');
-    const { SUBSCRIPTION_PLANS } = require('../config/subscriptionPlans');
+    const Venue = require('../models/Venue');
+    const VendorService = require('../models/VendorService');
+    const { SUBSCRIPTION_PLANS, normalizePlanKey } = require('../config/subscriptionPlans');
     const {
       ownerId,
-      plan,
-      durationDays = 30,
-      billingCycle = 'monthly',
-      customVenuesCount,
+      venueId = null,
+      serviceId = null,
+      subscriberRole: rawSubRole,
+      plan: rawPlan,
+      durationDays,
       paymentStatus = 'paid',
       adminNote = ''
     } = req.body;
 
-    if (!ownerId || !plan) {
-      return res.status(400).json({ success: false, message: 'Venue Owner and Plan are required' });
+    if (!ownerId || !rawPlan) {
+      return res.status(400).json({ success: false, message: 'Partner (Owner/Vendor) and Plan are required' });
     }
 
     const ownerUser = await User.findById(ownerId).select('name email role');
     if (!ownerUser) {
-      return res.status(404).json({ success: false, message: 'Selected venue owner not found' });
+      return res.status(404).json({ success: false, message: 'Selected owner/vendor not found' });
     }
 
+    const plan = normalizePlanKey(rawPlan);
     const dbPlan = await SubscriptionPlan.findOne({ planId: plan });
     const basePlan = SUBSCRIPTION_PLANS[plan];
     const planConfig = dbPlan
@@ -3567,49 +3631,70 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
       return res.status(400).json({ success: false, message: 'Invalid plan' });
     }
 
-    // Expire previous active subscriptions
-    await Subscription.updateMany(
-      { owner: ownerId, status: 'active' },
-      { $set: { status: 'expired' } }
-    );
+    const subRole = rawSubRole || (serviceId || ownerUser.role === 'vendor' ? 'vendor' : 'owner');
+    let targetVenueId = null;
+    let targetServiceId = null;
+    let targetType = 'account';
+    let targetNames = [];
+
+    if (subRole === 'vendor') {
+      const svc = serviceId
+        ? await VendorService.findOne({ _id: serviceId, vendor: ownerId }).select('_id title companyName').lean()
+        : await VendorService.findOne({ vendor: ownerId }).sort({ createdAt: 1 }).select('_id title companyName').lean();
+      if (svc) {
+        targetServiceId = svc._id;
+        targetType = 'service';
+        targetNames = [svc.title || svc.companyName];
+      }
+    } else {
+      const ven = venueId
+        ? await Venue.findOne({ _id: venueId, owner: ownerId }).select('_id businessName').lean()
+        : await Venue.findOne({ owner: ownerId }).sort({ createdAt: 1 }).select('_id businessName').lean();
+      if (ven) {
+        targetVenueId = ven._id;
+        targetType = 'venue';
+        targetNames = [ven.businessName];
+      }
+    }
+
+    // Expire previous active subscription ONLY for this same venue/service target
+    const expireFilter = { owner: ownerId, status: 'active' };
+    if (targetVenueId) expireFilter.venue = targetVenueId;
+    else if (targetServiceId) expireFilter.service = targetServiceId;
+    else {
+      expireFilter.subscriberRole = subRole;
+      expireFilter.venue = null;
+      expireFilter.service = null;
+    }
+    await Subscription.updateMany(expireFilter, { $set: { status: 'expired' } });
 
     const now = new Date();
-    const resolvedBillingCycle = plan === 'starter' ? 'free' : (billingCycle || planConfig.billingCycle || 'monthly');
+    const resolvedBillingCycle = plan;
     const resolvedDuration = Number(durationDays) > 0
       ? Number(durationDays)
-      : (resolvedBillingCycle === 'annual' ? 365 : (planConfig.durationDays || 30));
-    const expiryDate = plan === 'starter'
+      : (planConfig.durationDays || 30);
+    const expiryDate = plan === 'free'
       ? null
       : new Date(now.getTime() + resolvedDuration * 24 * 60 * 60 * 1000);
 
-    let resolvedCustomVenues = null;
-    let baseAmount = 0;
-    if (plan === 'starter' || paymentStatus === 'free') {
-      baseAmount = 0;
-    } else if (plan === 'custom') {
-      const minV = planConfig.minVenues || 8;
-      resolvedCustomVenues = Math.max(minV, parseInt(customVenuesCount, 10) || minV);
-      const perVenueRate = planConfig.perVenueMonthlyPrice || 90;
-      baseAmount = resolvedBillingCycle === 'annual'
-        ? perVenueRate * 12 * resolvedCustomVenues
-        : perVenueRate * resolvedCustomVenues;
-    } else {
-      baseAmount = resolvedBillingCycle === 'annual'
-        ? (planConfig.annualPrice ?? planConfig.price ?? 0)
-        : (planConfig.price ?? 0);
-    }
+    const baseAmount = (plan === 'free' || paymentStatus === 'free')
+      ? 0
+      : Number(planConfig.offerPrice ?? planConfig.price ?? 0);
 
     const taxAmount = Math.round(baseAmount * 0.18);
     const totalAmount = baseAmount + taxAmount;
     const subId = `SUB-ADMIN-${Date.now()}`;
-    const resolvedPayStatus = plan === 'starter' ? 'free' : paymentStatus;
-    const hasPaidRef = plan !== 'starter' && resolvedPayStatus !== 'free';
+    const resolvedPayStatus = plan === 'free' ? 'free' : paymentStatus;
+    const hasPaidRef = plan !== 'free' && resolvedPayStatus !== 'free';
 
     const subscription = await Subscription.create({
       owner: ownerId,
+      subscriberRole: subRole,
+      targetType,
+      venue: targetVenueId,
+      service: targetServiceId,
       subscriptionId: subId,
       plan,
-      customVenuesCount: resolvedCustomVenues,
       billingCycle: resolvedBillingCycle,
       amount: baseAmount,
       taxAmount,
@@ -3631,18 +3716,19 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
     });
 
     memoryCache.delByPrefix('venues:');
+    memoryCache.delByPrefix('public:vendor-services:');
 
-    if (plan !== 'starter') {
-      const Venue = require('../models/Venue');
-      Venue.find({ owner: ownerId }).select('businessName').lean()
-        .then((ownerVenues) => sendSubscriptionActivationEmail({
+    if (plan !== 'free') {
+      try {
+        const { sendSubscriptionActivationEmail } = require('../utils/emailService');
+        await sendSubscriptionActivationEmail({
           ownerEmail: ownerUser.email,
           ownerName: ownerUser.name,
           subscription,
           planName: planConfig.name,
-          venueNames: (ownerVenues || []).map(v => v.businessName).filter(Boolean)
-        }))
-        .catch(() => {});
+          venueNames: targetNames
+        });
+      } catch {}
     }
 
     res.json({
@@ -3813,14 +3899,17 @@ router.put('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), c
 
     const updatedLimits = { ...(plan.limits || {}) };
     if (limits && typeof limits === 'object') {
-      updatedLimits.maxVenues = limits.maxVenues !== undefined ? Number(limits.maxVenues) : plan.limits?.maxVenues;
-      updatedLimits.photosPerVenue = limits.photosPerVenue !== undefined ? Number(limits.photosPerVenue) : plan.limits?.photosPerVenue;
-      updatedLimits.videosPerVenue = limits.videosPerVenue !== undefined ? Number(limits.videosPerVenue) : plan.limits?.videosPerVenue;
-      updatedLimits.monthlyOnlineBookings = limits.monthlyOnlineBookings !== undefined ? Number(limits.monthlyOnlineBookings) : plan.limits?.monthlyOnlineBookings;
-      updatedLimits.monthlyOfflineBookings = limits.monthlyOfflineBookings !== undefined ? Number(limits.monthlyOfflineBookings) : plan.limits?.monthlyOfflineBookings;
-      updatedLimits.crm = limits.crm !== undefined ? limits.crm : plan.limits?.crm;
-      updatedLimits.dashboard = limits.dashboard !== undefined ? limits.dashboard : plan.limits?.dashboard;
-      updatedLimits.searchVisibility = limits.searchVisibility !== undefined ? limits.searchVisibility : plan.limits?.searchVisibility;
+      const numFields = ['maxVenues', 'photosPerVenue', 'videosPerVenue', 'mediaPhotosTotal', 'monthlyMediaVideos', 'monthlyMediaPhotos', 'monthlyOnlineBookings', 'monthlyOfflineBookings', 'monthlyPushNotifications', 'searchBoost'];
+      numFields.forEach((f) => {
+        if (limits[f] !== undefined) updatedLimits[f] = Number(limits[f]);
+      });
+      const boolFields = ['allowNewListing', 'mediaIsMonthly', 'pushNotifications', 'allowEnquiries', 'allowCoupons', 'allowMultiStaff', 'allowRoleAccess', 'verifiedBadge', 'trustedBadge', 'socialMediaPromotion', 'profileAssistance', 'onboardingAssistance'];
+      boolFields.forEach((f) => {
+        if (limits[f] !== undefined) updatedLimits[f] = Boolean(limits[f]);
+      });
+      ['crm', 'dashboard', 'searchVisibility', 'promoTier', 'adsTier'].forEach((f) => {
+        if (limits[f] !== undefined) updatedLimits[f] = limits[f];
+      });
     }
 
     const updatePayload = {
@@ -3865,8 +3954,8 @@ router.delete('/subscription-plans/:id', protect, authorize('admin', 'subadmin')
       return res.status(404).json({ success: false, message: 'Plan not found' });
     }
 
-    if (plan.planId === 'starter') {
-      return res.status(400).json({ success: false, message: 'Cannot delete default Starter plan' });
+    if (plan.planId === 'starter' || plan.planId === 'free') {
+      return res.status(400).json({ success: false, message: 'Cannot delete default Free plan' });
     }
 
     await SubscriptionPlan.findByIdAndDelete(plan._id);

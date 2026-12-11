@@ -8,7 +8,12 @@ const { sendBookingNotifications } = require('../utils/bookingNotificationHelper
 const { logAudit, logStatusChange, extractClientIp } = require('../utils/auditLogger');
 const memoryCache = require('../utils/cache');
 const { resolveVenueTypes } = require('../utils/venueTypeHelper');
-const { getActiveOwnerSubscription } = require('../controllers/subscriptionController');
+const {
+  getActiveOwnerSubscription,
+  getEffectiveEntitySubscription,
+  hasAnyPaidSubscription,
+  getIstMonthBounds
+} = require('../controllers/subscriptionController');
 const { sendWithdrawalStatusEmail } = require('../utils/emailService');
 
 const normalizeFoodType = (value) => {
@@ -75,12 +80,46 @@ router.get('/staff', ensurePrimaryOwner, async (req, res) => {
   }
 });
 
+const sanitizeStaffProfile = (raw = {}, existing = {}) => {
+  const numVal = (v) => (v !== undefined && v !== null && String(v).trim() !== '' && !isNaN(Number(v)) ? Number(v) : null);
+  const strVal = (v) => (v !== undefined ? String(v || '').trim() : undefined);
+  const out = { ...(existing || {}) };
+  if (raw.fatherOrHusbandName !== undefined) out.fatherOrHusbandName = strVal(raw.fatherOrHusbandName);
+  if (raw.dob !== undefined) out.dob = raw.dob ? new Date(raw.dob) : null;
+  if (raw.contactNumber !== undefined) out.contactNumber = strVal(raw.contactNumber);
+  if (raw.emergencyContactName !== undefined) out.emergencyContactName = strVal(raw.emergencyContactName);
+  if (raw.emergencyContactPhone !== undefined) out.emergencyContactPhone = strVal(raw.emergencyContactPhone);
+  if (raw.emergencyContactRelation !== undefined) out.emergencyContactRelation = strVal(raw.emergencyContactRelation);
+  if (raw.address !== undefined) out.address = strVal(raw.address);
+  if (raw.photoUrl !== undefined) out.photoUrl = strVal(raw.photoUrl);
+  if (raw.aadhaarNumber !== undefined) out.aadhaarNumber = strVal(raw.aadhaarNumber).replace(/\D/g, '').slice(0, 12);
+  if (raw.aadhaarDocUrl !== undefined) out.aadhaarDocUrl = strVal(raw.aadhaarDocUrl);
+  if (raw.salary !== undefined) out.salary = numVal(raw.salary);
+  if (raw.joiningDate !== undefined) out.joiningDate = raw.joiningDate ? new Date(raw.joiningDate) : null;
+  return out;
+};
+
 // POST /api/owner/staff
 router.post('/staff', ensurePrimaryOwner, async (req, res) => {
   try {
+    const paidUnlock = await hasAnyPaidSubscription(req.user._id, 'owner');
+    if (!paidUnlock) {
+      return res.status(403).json({
+        success: false,
+        requiresUpgrade: true,
+        limitReached: true,
+        currentPlan: 'free',
+        message: 'Multi Staff & Role-Based Access are unlocked on Paid Plans (Monthly ₹499 onwards). Please upgrade any venue plan first.'
+      });
+    }
+
     const User = require('../models/User');
     const { generateUserId } = require('../controllers/authController');
-    const { name, email, phone, password, staffDesignation = '', permissions = {} } = req.body;
+    const {
+      name, email, phone, password,
+      staffDesignation = '', permissions = {},
+      staffProfile = {}
+    } = req.body;
 
     if (!String(name || '').trim() || !String(email || '').trim() || !String(phone || '').trim() || !String(password || '').trim()) {
       return res.status(400).json({ success: false, message: 'Name, email, phone, and password are required' });
@@ -100,6 +139,10 @@ router.post('/staff', ensurePrimaryOwner, async (req, res) => {
     }
 
     const userId = await generateUserId('owner_staff');
+    const mergedProfile = sanitizeStaffProfile({
+      ...staffProfile,
+      contactNumber: staffProfile?.contactNumber || cleanPhone
+    });
     const staffUser = await User.create({
       userId,
       name: String(name).trim(),
@@ -109,6 +152,9 @@ router.post('/staff', ensurePrimaryOwner, async (req, res) => {
       role: 'owner_staff',
       staffOwner: req.user._id,
       staffDesignation: String(staffDesignation || '').trim(),
+      staffProfile: mergedProfile,
+      profilePicture: mergedProfile.photoUrl || undefined,
+      address: mergedProfile.address || undefined,
       permissions: pickOwnerStaffPermissions(permissions),
       isActive: true
     });
@@ -136,7 +182,7 @@ router.put('/staff/:id', ensurePrimaryOwner, async (req, res) => {
       return res.status(404).json({ success: false, message: 'Staff member not found' });
     }
 
-    const { name, email, phone, password, staffDesignation, permissions } = req.body;
+    const { name, email, phone, password, staffDesignation, permissions, staffProfile } = req.body;
     if (email && email.toLowerCase().trim() !== staffUser.email) {
       const dup = await User.findOne({
         email: email.toLowerCase().trim(),
@@ -159,6 +205,14 @@ router.put('/staff/:id', ensurePrimaryOwner, async (req, res) => {
     if (name !== undefined) staffUser.name = String(name).trim();
     if (staffDesignation !== undefined) staffUser.staffDesignation = String(staffDesignation).trim();
     if (permissions !== undefined) staffUser.permissions = pickOwnerStaffPermissions(permissions);
+    if (staffProfile !== undefined) {
+      const existingProfile = typeof staffUser.staffProfile?.toObject === 'function'
+        ? staffUser.staffProfile.toObject()
+        : (staffUser.staffProfile || {});
+      staffUser.staffProfile = sanitizeStaffProfile(staffProfile, existingProfile);
+      if (staffProfile.photoUrl) staffUser.profilePicture = staffProfile.photoUrl;
+      if (staffProfile.address !== undefined) staffUser.address = staffProfile.address;
+    }
     if (password && String(password).trim()) {
       if (String(password).length < 6) {
         return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
@@ -551,6 +605,24 @@ router.put('/venues/:id', async (req, res) => {
     if (req.body.pricing && typeof req.body.pricing === 'object') {
       const { syncPricingLegacyRates } = require('../utils/venueSyncHelper');
       req.body.pricing = syncPricingLegacyRates(req.body.pricing, { overwriteExisting: true });
+    }
+
+    if (Array.isArray(req.body.images)) {
+      const subInfo = await getEffectiveEntitySubscription({
+        userId: req.user._id,
+        role: 'owner',
+        venueId: venue._id
+      });
+      const maxPhotos = subInfo.details?.limits?.photosPerVenue ?? 3;
+      if (req.body.images.length > maxPhotos) {
+        return res.status(403).json({
+          success: false,
+          limitReached: true,
+          requiresUpgrade: maxPhotos < 20,
+          maxPhotos,
+          message: `Your ${subInfo.details?.name || 'Free Plan'} allows maximum ${maxPhotos} profile photos for this venue. Please upgrade your plan or remove extra photos.`
+        });
+      }
     }
 
     // Apply fields to mongoose document
@@ -1225,12 +1297,24 @@ router.get('/enquiries', async (req, res) => {
     const venues = await Venue.find({ owner: req.user._id }).select('_id');
     const venueIds = venues.map(v => v._id);
 
+    const paidUnlock = await hasAnyPaidSubscription(req.user._id, 'owner');
+    if (!paidUnlock) {
+      const lockedCount = await VenueEnquiry.countDocuments({ venue: { $in: venueIds } });
+      return res.json({
+        success: true,
+        requiresUpgrade: true,
+        currentPlan: 'free',
+        lockedCount,
+        enquiries: []
+      });
+    }
+
     const enquiries = await VenueEnquiry.find({ venue: { $in: venueIds } })
       .populate('venue', 'businessName location sku venueType')
       .populate('customer', 'name email phone')
       .sort('-createdAt');
 
-    res.json({ success: true, enquiries });
+    res.json({ success: true, requiresUpgrade: false, enquiries });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
@@ -1239,6 +1323,15 @@ router.get('/enquiries', async (req, res) => {
 // ─── Owner: Update Venue Enquiry Status ──────────────────────────────────────
 router.put('/enquiries/:id/status', async (req, res) => {
   try {
+    const paidUnlock = await hasAnyPaidSubscription(req.user._id, 'owner');
+    if (!paidUnlock) {
+      return res.status(403).json({
+        success: false,
+        requiresUpgrade: true,
+        currentPlan: 'free',
+        message: 'Enquiry access is unlocked on Paid Plans (Monthly ₹499 onwards).'
+      });
+    }
     const VenueEnquiry = require('../models/VenueEnquiry');
     const { status, notes } = req.body;
     const enquiry = await VenueEnquiry.findById(req.params.id);
@@ -1417,18 +1510,23 @@ router.get('/customers', async (req, res) => {
 // ─── Owner: Push Notifications ───────────────────────────────────────────────
 router.post('/push-notifications', async (req, res) => {
   try {
-    const subInfo = await getActiveOwnerSubscription(req.user._id);
-    if (!subInfo?.details?.limits?.pushNotifications) {
+    const { title, body, targetAudience = 'all_customers', venueId, actionLink, imageUrl } = req.body;
+    const subInfo = await getEffectiveEntitySubscription({
+      userId: req.user._id,
+      role: 'owner',
+      venueId: venueId || null
+    });
+    const monthlyLimit = Number(subInfo?.details?.limits?.monthlyPushNotifications ?? 0);
+    if (!subInfo?.details?.limits?.pushNotifications || monthlyLimit <= 0) {
       return res.status(403).json({
         success: false,
         requiresUpgrade: true,
-        currentPlan: subInfo?.plan || 'starter',
-        requiredPlan: 'pro',
-        message: 'Push Notifications are unlocked from the Pro Plan onwards. Please upgrade your subscription.'
+        currentPlan: subInfo?.plan || 'free',
+        requiredPlan: 'monthly',
+        message: 'Push Notifications are unlocked on Paid Plans (Monthly ₹499 onwards: 100–500/month). Please upgrade this venue plan.'
       });
     }
 
-    const { title, body, targetAudience = 'all_customers', venueId, actionLink, imageUrl } = req.body;
     if (!title || !body) {
       return res.status(400).json({ success: false, message: 'Title and message body are required' });
     }
@@ -1441,6 +1539,28 @@ router.post('/push-notifications', async (req, res) => {
     const validCustomerIds = bookings.filter(Boolean);
 
     const Notification = require('../models/Notification');
+    const { monthStart, monthEnd } = getIstMonthBounds();
+    const sentHistory = await Notification.find({
+      userId: req.user._id,
+      role: 'owner_sent_history',
+      createdAt: { $gte: monthStart, $lt: monthEnd },
+      ...(venueId ? { 'data.venueId': String(venueId) } : {})
+    }).select('data.deliveredCount').lean();
+    const usedThisMonth = (sentHistory || []).reduce((sum, n) => sum + Number(n?.data?.deliveredCount ?? 1), 0);
+    const chargeCount = Math.max(1, validCustomerIds.length);
+    if (usedThisMonth >= monthlyLimit || usedThisMonth + chargeCount > monthlyLimit) {
+      return res.status(403).json({
+        success: false,
+        limitReached: true,
+        requiresUpgrade: true,
+        currentPlan: subInfo?.plan || 'monthly',
+        monthlyLimit,
+        usedThisMonth,
+        remainingThisMonth: Math.max(0, monthlyLimit - usedThisMonth),
+        message: `Monthly Push Notification quota reached (${usedThisMonth}/${monthlyLimit} used this month on ${subInfo.details.name}). Upgrade to a higher plan for up to 500/month.`
+      });
+    }
+
     const Device = require('../models/Device');
     const firebase = require('../config/firebase');
     const pushService = require('../utils/pushNotificationService');
@@ -1461,7 +1581,7 @@ router.post('/push-notifications', async (req, res) => {
         data: {
           link: actionLink || '/venues',
           ownerId: req.user._id,
-          venueId: venueId || null
+          venueId: venueId ? String(venueId) : null
         }
       }));
       await Notification.insertMany(notifsToInsert, { ordered: false }).catch(() => {});
@@ -1501,7 +1621,7 @@ router.post('/push-notifications', async (req, res) => {
         deliveredCount: validCustomerIds.length,
         successCount: pushResult.successCount || 0,
         failureCount: pushResult.failureCount || 0,
-        venueId: venueId || null,
+        venueId: venueId ? String(venueId) : null,
         venueName: selectedVenueObj?.businessName || '',
         actionLink: actionLink || ''
       }
@@ -1529,7 +1649,7 @@ router.post('/push-notifications', async (req, res) => {
       data: {
         targetAudience,
         deliveredCount: validCustomerIds.length,
-        venueId: venueId || null
+        venueId: venueId ? String(venueId) : null
       }
     });
 
@@ -1537,6 +1657,8 @@ router.post('/push-notifications', async (req, res) => {
       success: true,
       message: `Notification sent successfully to ${validCustomerIds.length} customer(s)!`,
       deliveredCount: validCustomerIds.length,
+      usedThisMonth: usedThisMonth + chargeCount,
+      monthlyLimit,
       notification: historyDoc
     });
   } catch (error) {
@@ -1547,28 +1669,51 @@ router.post('/push-notifications', async (req, res) => {
 
 router.get('/push-notifications', async (req, res) => {
   try {
-    const subInfo = await getActiveOwnerSubscription(req.user._id);
-    const hasAccess = Boolean(subInfo?.details?.limits?.pushNotifications);
+    const venueId = req.query.venueId || null;
+    const subInfo = await getEffectiveEntitySubscription({
+      userId: req.user._id,
+      role: 'owner',
+      venueId
+    });
+    const monthlyLimit = Number(subInfo?.details?.limits?.monthlyPushNotifications ?? 0);
+    const hasAccess = Boolean(subInfo?.details?.limits?.pushNotifications) && monthlyLimit > 0;
     if (!hasAccess) {
       return res.json({
         success: true,
         requiresUpgrade: true,
-        currentPlan: subInfo?.plan || 'starter',
-        requiredPlan: 'pro',
+        currentPlan: subInfo?.plan || 'free',
+        requiredPlan: 'monthly',
+        monthlyLimit: 0,
+        usedThisMonth: 0,
+        remainingThisMonth: 0,
         history: []
       });
     }
 
     const Notification = require('../models/Notification');
-    const history = await Notification.find({
-      userId: req.user._id,
-      role: 'owner_sent_history'
-    }).sort('-createdAt').limit(50);
+    const { monthStart, monthEnd } = getIstMonthBounds();
+    const [history, monthlyDocs] = await Promise.all([
+      Notification.find({
+        userId: req.user._id,
+        role: 'owner_sent_history'
+      }).sort('-createdAt').limit(50),
+      Notification.find({
+        userId: req.user._id,
+        role: 'owner_sent_history',
+        createdAt: { $gte: monthStart, $lt: monthEnd },
+        ...(venueId ? { 'data.venueId': String(venueId) } : {})
+      }).select('data.deliveredCount').lean()
+    ]);
+
+    const usedThisMonth = (monthlyDocs || []).reduce((sum, n) => sum + Number(n?.data?.deliveredCount ?? 1), 0);
 
     res.json({
       success: true,
       requiresUpgrade: false,
-      currentPlan: subInfo?.plan || 'pro',
+      currentPlan: subInfo?.plan || 'monthly',
+      monthlyLimit,
+      usedThisMonth,
+      remainingThisMonth: Math.max(0, monthlyLimit - usedThisMonth),
       history
     });
   } catch (error) {

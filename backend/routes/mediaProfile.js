@@ -1,9 +1,19 @@
 const express = require('express');
 const router = express.Router();
-const { protect, optionalAuth, authorize, checkOwnerPermission, resolveOwnerScope } = require('../middleware/auth');
+const {
+  protect,
+  optionalAuth,
+  authorize,
+  checkOwnerPermission,
+  resolveOwnerScope,
+  checkVendorPermission,
+  resolveVendorScope
+} = require('../middleware/auth');
 const {
   getVenueMediaProfile,
   getVenuePosts,
+  getServiceMediaProfile,
+  getServicePosts,
   createMediaPost,
   toggleLikePost,
   addComment,
@@ -20,12 +30,28 @@ const {
   streamMediaPost
 } = require('../controllers/mediaProfileController');
 
+const checkMediaPerm = (req, res, next) => {
+  if (req.user?.role === 'vendor' || req.user?.role === 'vendor_staff') {
+    return checkVendorPermission('mediaProfile')(req, res, next);
+  }
+  return checkOwnerPermission('mediaProfile')(req, res, next);
+};
+
+const resolveMediaScope = (req, res, next) => {
+  if (req.user?.role === 'vendor' || req.user?.role === 'vendor_staff') {
+    return resolveVendorScope(req, res, next);
+  }
+  return resolveOwnerScope(req, res, next);
+};
+
 // Public / Semi-public (with optional auth for like/save status)
 router.get('/posts/:postId/stream', streamMediaPost);
 router.get('/venue/:idOrSku', optionalAuth, getVenueMediaProfile);
 router.get('/venue/:idOrSku/posts', optionalAuth, getVenuePosts);
 router.get('/venue/:idOrSku/followers', optionalAuth, getFollowersList);
 router.get('/venue/:idOrSku/following', optionalAuth, getFollowingList);
+router.get('/service/:idOrSlug', optionalAuth, getServiceMediaProfile);
+router.get('/service/:idOrSlug/posts', optionalAuth, getServicePosts);
 router.post('/posts/:postId/view', optionalAuth, recordPostView);
 router.post('/posts/:postId/report', optionalAuth, reportMediaPost);
 
@@ -38,10 +64,11 @@ router.post('/posts/:postId/comments/:commentId/replies/:replyId/like', protect,
 router.post('/posts/:postId/save', protect, toggleSavePost);
 router.post('/venue/:venueId/follow', protect, toggleFollowVenue);
 
-// Owner-only endpoints
-router.post('/posts', protect, authorize('owner'), checkOwnerPermission('mediaProfile'), resolveOwnerScope, createMediaPost);
-router.get('/owner/analytics', protect, authorize('owner'), checkOwnerPermission('mediaProfile'), resolveOwnerScope, getOwnerMediaAnalytics);
-router.get('/owner/followers', protect, authorize('owner'), checkOwnerPermission('mediaProfile'), resolveOwnerScope, getFollowersList);
-router.get('/owner/following', protect, authorize('owner'), checkOwnerPermission('mediaProfile'), resolveOwnerScope, getFollowingList);
+// Owner & Vendor endpoints
+router.post('/posts', protect, authorize('owner', 'vendor'), checkMediaPerm, resolveMediaScope, createMediaPost);
+router.get('/owner/analytics', protect, authorize('owner', 'vendor'), checkMediaPerm, resolveMediaScope, getOwnerMediaAnalytics);
+router.get('/owner/followers', protect, authorize('owner', 'vendor'), checkMediaPerm, resolveMediaScope, getFollowersList);
+router.get('/owner/following', protect, authorize('owner', 'vendor'), checkMediaPerm, resolveMediaScope, getFollowingList);
+router.get('/vendor/analytics', protect, authorize('vendor'), checkMediaPerm, resolveMediaScope, getOwnerMediaAnalytics);
 
 module.exports = router;

@@ -3,6 +3,7 @@ const router = express.Router();
 const { protect, authorize, optionalAuth } = require('../middleware/auth');
 const { logAudit } = require('../utils/auditLogger');
 const Venue = require('../models/Venue');
+const VendorService = require('../models/VendorService');
 const Subscription = require('../models/Subscription');
 const Booking = require('../models/Booking');
 const OfflineBooking = require('../models/OfflineBooking');
@@ -59,11 +60,37 @@ router.get('/certificate/:subscriptionId', protect, async (req, res) => {
     const isOwner = String(sub.owner?._id || sub.owner) === String(req.user._id);
     if (!isAdmin && !isOwner) return res.status(403).json({ success: false, message: 'Not authorized' });
 
-    const venue = req.query.venueId ? await Venue.findById(req.query.venueId).lean() : null;
-    const venues = venue ? [venue] : await Venue.find({ owner: sub.owner?._id || sub.owner }).lean();
+    const ownerId = sub.owner?._id || sub.owner;
+    const isVendorSub = sub.subscriberRole === 'vendor' || Boolean(req.query.serviceId || sub.service);
+
+    let venue = null;
+    let venues = [];
+    let slugOrId = sub._id;
+
+    if (isVendorSub) {
+      const svcId = req.query.serviceId || sub.service;
+      const svc = svcId ? await VendorService.findById(svcId).lean() : null;
+      const svcs = svc ? [svc] : await VendorService.find({ vendor: ownerId }).lean();
+      const mapSvcToEntity = (s) => ({
+        _id: s._id,
+        businessName: s.title || s.companyName || 'Vendor Service',
+        sku: s.slug || String(s._id),
+        location: { city: s.city || '', state: s.state || '' },
+        venueType: [s.category || 'Vendor Service']
+      });
+      venue = svc ? mapSvcToEntity(svc) : (svcs[0] ? mapSvcToEntity(svcs[0]) : null);
+      venues = svcs.map(mapSvcToEntity);
+      slugOrId = venue?.sku || sub._id;
+    } else {
+      const targetVenueId = req.query.venueId || sub.venue;
+      venue = targetVenueId ? await Venue.findById(targetVenueId).lean() : null;
+      venues = venue ? [venue] : await Venue.find({ owner: ownerId }).lean();
+      slugOrId = venue?.sku || sub._id;
+    }
+
     const buf = await generatePartnerCertificatePdf({ subscription: sub, owner: sub.owner, venue, venues });
     logAudit(req, { category: 'VENUE', action: 'CERTIFICATE_PDF_DOWNLOADED', targetType: 'Subscription', targetId: sub._id });
-    return sendPdf(res, buf, `RentalMeet-Partner-Certificate-${venue?.sku || sub._id}.pdf`);
+    return sendPdf(res, buf, `RentalMeet-Partner-Certificate-${slugOrId}.pdf`);
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }

@@ -18,6 +18,7 @@ const generateUserId = async (role) => {
                      role === 'admin' ? 'ADM' :
                      role === 'subadmin' ? 'SUB' :
                      role === 'employee' ? 'EMP' :
+                     role === 'vendor_staff' ? 'VSTF' :
                      role === 'vendor' ? 'VND' : 'CUST';
   
   // Create counter ID: user_ROLE_YEAR
@@ -546,9 +547,11 @@ exports.login = async (req, res) => {
       const normalizedRole = role.toLowerCase().trim();
       const roleFilter = normalizedRole === 'owner'
         ? { $in: ['owner', 'owner_staff'] }
-        : normalizedRole === 'admin'
-          ? { $in: ['admin', 'subadmin'] }
-          : normalizedRole;
+        : normalizedRole === 'vendor'
+          ? { $in: ['vendor', 'vendor_staff'] }
+          : normalizedRole === 'admin'
+            ? { $in: ['admin', 'subadmin'] }
+            : normalizedRole;
       user = await User.findOne({
         role: roleFilter,
         ...identifierQuery

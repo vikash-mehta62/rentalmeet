@@ -150,9 +150,9 @@ export default function OwnerLayout({ children, title, subtitle }) {
                 {!isCollapsed && (
                   <span className="flex-1 flex items-center justify-between gap-2 truncate">
                     <span className="truncate">{item.label}</span>
-                    {item.href === '/owner/push-notifications' && ownerPlan === 'starter' && (
+                    {item.href === '/owner/push-notifications' && (ownerPlan === 'starter' || ownerPlan === 'free') && (
                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-100 text-amber-800 uppercase shrink-0">
-                        <Lock className="w-2.5 h-2.5" /> Pro
+                        <Lock className="w-2.5 h-2.5" /> Paid
                       </span>
                     )}
                     {item.href === '/register-venue' && venueLimitReached && (

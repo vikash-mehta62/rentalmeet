@@ -7,6 +7,30 @@ const subscriptionSchema = new mongoose.Schema({
     required: true,
     index: true
   },
+  subscriberRole: {
+    type: String,
+    enum: ['owner', 'vendor'],
+    default: 'owner',
+    index: true
+  },
+  targetType: {
+    type: String,
+    enum: ['venue', 'service', 'account'],
+    default: 'venue',
+    index: true
+  },
+  venue: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Venue',
+    default: null,
+    index: true
+  },
+  service: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'VendorService',
+    default: null,
+    index: true
+  },
   subscriptionId: {
     type: String,
     unique: true,
@@ -14,8 +38,8 @@ const subscriptionSchema = new mongoose.Schema({
   },
   plan: {
     type: String,
-    enum: ['starter', 'pro', 'business', 'custom'],
-    default: 'starter',
+    enum: ['free', 'monthly', 'quarterly', 'half_yearly', 'yearly', 'starter', 'pro', 'business', 'custom'],
+    default: 'free',
     required: true
   },
   customVenuesCount: {
@@ -24,7 +48,7 @@ const subscriptionSchema = new mongoose.Schema({
   },
   billingCycle: {
     type: String,
-    enum: ['free', 'monthly', 'annual', 'custom'],
+    enum: ['free', 'monthly', 'quarterly', 'half_yearly', 'yearly', 'annual', 'custom'],
     default: 'free'
   },
   amount: {
@@ -130,11 +154,15 @@ const subscriptionSchema = new mongoose.Schema({
 });
 
 subscriptionSchema.index({ owner: 1, status: 1 });
+subscriptionSchema.index({ venue: 1, status: 1 });
+subscriptionSchema.index({ service: 1, status: 1 });
 subscriptionSchema.index({ expiryDate: 1 });
 
 const invalidateSubCaches = () => {
   try {
-    require('../utils/cache').delByPrefix('venues:');
+    const cache = require('../utils/cache');
+    cache.delByPrefix('venues:');
+    cache.delByPrefix('public:vendor-services:');
   } catch {}
 };
 ['save', 'findOneAndUpdate', 'updateOne', 'deleteOne', 'findOneAndDelete'].forEach((hook) => {

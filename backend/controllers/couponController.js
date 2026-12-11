@@ -13,18 +13,32 @@ const generateQuotationNumber = async () => {
 // ─── Owner: Create coupon ────────────────────────────────────────────────────
 exports.createCoupon = async (req, res) => {
   try {
+    const ownerId = req.ownerId || req.user._id;
     const { venueId, code, discountType, discountValue, maxDiscount, minBookingAmount, maxUses, expiryDate } = req.body;
 
     // Verify venue belongs to this owner
-    const venue = await Venue.findOne({ _id: venueId, owner: req.user._id });
+    const venue = await Venue.findOne({ _id: venueId, owner: ownerId });
     if (!venue) return res.status(404).json({ success: false, message: 'Venue not found or not yours' });
+
+    // Enforce Paid Subscription requirement for Discount Coupons
+    const { getEffectiveEntitySubscription } = require('./subscriptionController');
+    const subInfo = await getEffectiveEntitySubscription({ userId: ownerId, role: 'owner', venueId });
+    if (!subInfo?.details?.limits?.allowCoupons) {
+      return res.status(403).json({
+        success: false,
+        requiresUpgrade: true,
+        limitReached: true,
+        currentPlan: subInfo?.plan || 'free',
+        message: 'Discount Coupons are unlocked on Paid Plans (Monthly ₹499 onwards). Please upgrade this venue plan to create coupons.'
+      });
+    }
 
     const quotationNumber = await generateQuotationNumber();
 
     const coupon = await Coupon.create({
       code: code.toUpperCase().trim(),
       venue: venueId,
-      owner: req.user._id,
+      owner: ownerId,
       discountType,
       discountValue,
       maxDiscount: maxDiscount || null,
@@ -44,7 +58,8 @@ exports.createCoupon = async (req, res) => {
 // ─── Owner: Get all coupons (optionally filter by venue) ────────────────────
 exports.getOwnerCoupons = async (req, res) => {
   try {
-    const filter = { owner: req.user._id };
+    const ownerId = req.ownerId || req.user._id;
+    const filter = { owner: ownerId };
     if (req.query.venueId) filter.venue = req.query.venueId;
 
     const coupons = await Coupon.find(filter)
@@ -60,7 +75,8 @@ exports.getOwnerCoupons = async (req, res) => {
 // ─── Owner: Get single coupon with usage details ─────────────────────────────
 exports.getCouponUsage = async (req, res) => {
   try {
-    const coupon = await Coupon.findOne({ _id: req.params.id, owner: req.user._id })
+    const ownerId = req.ownerId || req.user._id;
+    const coupon = await Coupon.findOne({ _id: req.params.id, owner: ownerId })
       .populate('venue', 'businessName sku')
       .populate('usages.user', 'name email phone')
       .populate('usages.booking', 'bookingNumber bookingDate amount');
@@ -76,7 +92,8 @@ exports.getCouponUsage = async (req, res) => {
 // ─── Owner: Update coupon ────────────────────────────────────────────────────
 exports.updateCoupon = async (req, res) => {
   try {
-    const coupon = await Coupon.findOne({ _id: req.params.id, owner: req.user._id });
+    const ownerId = req.ownerId || req.user._id;
+    const coupon = await Coupon.findOne({ _id: req.params.id, owner: ownerId });
     if (!coupon) return res.status(404).json({ success: false, message: 'Coupon not found' });
 
     const allowed = ['discountType', 'discountValue', 'maxDiscount', 'minBookingAmount', 'maxUses', 'expiryDate', 'isActive'];
@@ -102,7 +119,8 @@ exports.updateCoupon = async (req, res) => {
 // ─── Owner: Delete coupon ────────────────────────────────────────────────────
 exports.deleteCoupon = async (req, res) => {
   try {
-    const coupon = await Coupon.findOneAndDelete({ _id: req.params.id, owner: req.user._id });
+    const ownerId = req.ownerId || req.user._id;
+    const coupon = await Coupon.findOneAndDelete({ _id: req.params.id, owner: ownerId });
     if (!coupon) return res.status(404).json({ success: false, message: 'Coupon not found' });
     res.json({ success: true, message: 'Coupon deleted' });
   } catch (err) {

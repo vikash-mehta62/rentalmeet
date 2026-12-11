@@ -1,12 +1,26 @@
 const mongoose = require('mongoose');
 const Venue = require('../models/Venue');
+const VendorService = require('../models/VendorService');
 const User = require('../models/User');
 const MediaPost = require('../models/MediaPost');
 const MediaEngagement = require('../models/MediaEngagement');
 const Booking = require('../models/Booking');
+const ServiceBooking = require('../models/ServiceBooking');
 const VenueEnquiry = require('../models/VenueEnquiry');
-const { getActiveOwnerSubscription } = require('./subscriptionController');
+const {
+  getEffectiveEntitySubscription,
+  getIstMonthBounds
+} = require('./subscriptionController');
 const { streamRemoteVideoChunk } = require('../utils/mediaStreamHelper');
+
+const resolveService = async (identifier) => {
+  if (!identifier) return null;
+  if (mongoose.Types.ObjectId.isValid(identifier)) {
+    const s = await VendorService.findById(identifier).populate('vendor', 'name email phone profilePicture companyName');
+    if (s) return s;
+  }
+  return await VendorService.findOne({ slug: identifier }).populate('vendor', 'name email phone profilePicture companyName');
+};
 
 // Helper to resolve venue by ID or SKU
 const resolveVenue = async (identifier) => {
@@ -36,7 +50,11 @@ exports.getVenueMediaProfile = async (req, res) => {
     }
 
     const ownerId = venue.owner?._id || venue.owner;
-    const subInfo = await getActiveOwnerSubscription(ownerId);
+    const subInfo = await getEffectiveEntitySubscription({
+      userId: ownerId,
+      role: 'owner',
+      venueId: venue._id
+    });
 
     // Aggregate stats
     const [postsCount, followersCount, followingCount, aggregateLikesViews, enquiriesCount, bookingsCount] = await Promise.all([
@@ -213,13 +231,14 @@ exports.getVenuePosts = async (req, res) => {
   }
 };
 
-// @desc    Create New Media Post (Photos / Videos)
+// @desc    Create New Media Post (Photos / Videos) for Venue (Owner) or Service (Vendor)
 // @route   POST /api/media-profile/posts
-// @access  Private (Owner)
+// @access  Private (Owner, owner_staff, Vendor, vendor_staff)
 exports.createMediaPost = async (req, res) => {
   try {
     const {
       venueId,
+      serviceId,
       mediaType = 'photo',
       mediaUrl,
       thumbnailUrl,
@@ -231,43 +250,77 @@ exports.createMediaPost = async (req, res) => {
       status = 'published'
     } = req.body;
 
-    if (!venueId || !mediaUrl) {
-      return res.status(400).json({ success: false, message: 'Venue ID and Media URL are required' });
+    const isVendor = req.user.role === 'vendor' || req.user.role === 'vendor_staff' || Boolean(serviceId && !venueId);
+    const actorUserId = isVendor
+      ? (req.vendorId || req.user.staffOwner || req.user._id)
+      : (req.ownerId || req.user.staffOwner || req.user._id);
+
+    const targetId = isVendor ? (serviceId || venueId) : venueId;
+    if (!targetId || !mediaUrl) {
+      return res.status(400).json({
+        success: false,
+        message: `${isVendor ? 'Service ID' : 'Venue ID'} and Media URL are required`
+      });
     }
 
-    const venue = await Venue.findOne({ _id: venueId, owner: req.user._id });
-    if (!venue) {
-      return res.status(403).json({ success: false, message: 'Venue not found or unauthorized' });
+    let venue = null;
+    let service = null;
+    if (isVendor) {
+      service = await VendorService.findOne({ _id: targetId, vendor: actorUserId });
+      if (!service) {
+        return res.status(403).json({ success: false, message: 'Service not found or unauthorized' });
+      }
+    } else {
+      venue = await Venue.findOne({ _id: targetId, owner: actorUserId });
+      if (!venue) {
+        return res.status(403).json({ success: false, message: 'Venue not found or unauthorized' });
+      }
     }
 
-    // Verify subscription limits
-    const subInfo = await getActiveOwnerSubscription(req.user._id);
-    const limits = subInfo.details.limits;
+    // Verify subscription limits (Free: Total 3 Videos & Total 3 Photos; Paid: Monthly 10/15/20/30)
+    const subInfo = await getEffectiveEntitySubscription({
+      userId: actorUserId,
+      role: isVendor ? 'vendor' : 'owner',
+      venueId: venue?._id || null,
+      serviceId: service?._id || null
+    });
+    const limits = subInfo.details.limits || {};
+    const isMonthly = Boolean(limits.mediaIsMonthly);
+    const { monthStart, monthEnd } = getIstMonthBounds();
+    const baseCountFilter = {
+      ...(isVendor ? { service: service._id } : { venue: venue._id }),
+      status: { $ne: 'archived' },
+      ...(isMonthly ? { createdAt: { $gte: monthStart, $lt: monthEnd } } : {})
+    };
 
     if (mediaType === 'video') {
+      const videoLimit = limits.monthlyMediaVideos ?? limits.videosPerVenue ?? 3;
       const existingVideos = await MediaPost.countDocuments({
-        venue: venue._id,
-        mediaType: 'video',
-        status: { $ne: 'archived' }
+        ...baseCountFilter,
+        mediaType: 'video'
       });
-      if (existingVideos >= limits.videosPerVenue) {
+      if (existingVideos >= videoLimit) {
         return res.status(403).json({
           success: false,
           limitReached: true,
-          message: `Video upload limit reached for ${subInfo.details.name} (${limits.videosPerVenue} videos max per venue). Please upgrade your subscription to upload more videos.`
+          requiresUpgrade: true,
+          currentPlan: subInfo.plan,
+          message: `Video limit reached for ${subInfo.details.name} (${videoLimit} videos ${isMonthly ? 'this month' : 'total'}). Please upgrade this ${isVendor ? 'service' : 'venue'}'s plan to upload more videos.`
         });
       }
     } else {
+      const photoLimit = limits.monthlyMediaPhotos ?? limits.mediaPhotosTotal ?? limits.photosPerVenue ?? 3;
       const existingPhotos = await MediaPost.countDocuments({
-        venue: venue._id,
-        mediaType: 'photo',
-        status: { $ne: 'archived' }
+        ...baseCountFilter,
+        mediaType: 'photo'
       });
-      if (existingPhotos >= limits.photosPerVenue) {
+      if (existingPhotos >= photoLimit) {
         return res.status(403).json({
           success: false,
           limitReached: true,
-          message: `Photo upload limit reached for ${subInfo.details.name} (${limits.photosPerVenue} photos max per venue). Please upgrade your subscription to upload more photos.`
+          requiresUpgrade: true,
+          currentPlan: subInfo.plan,
+          message: `Social photo limit reached for ${subInfo.details.name} (${photoLimit} photos ${isMonthly ? 'this month' : 'total'}). Please upgrade this ${isVendor ? 'service' : 'venue'}'s plan to upload more photos.`
         });
       }
     }
@@ -284,17 +337,26 @@ exports.createMediaPost = async (req, res) => {
       ? (thumbnailUrl && !isVideoThumb(thumbnailUrl) && thumbnailUrl !== mediaUrl ? thumbnailUrl : '')
       : (thumbnailUrl || mediaUrl);
 
+    const entityName = isVendor ? (service.title || service.companyName) : venue.businessName;
+    const entityCity = isVendor ? (service.city || service.location?.city || '') : (venue.location?.city || '');
+    const entityState = isVendor ? (service.state || service.location?.state || '') : (venue.location?.state || '');
+    const defaultBookingUrl = isVendor
+      ? `/services/${service.slug || service._id}`
+      : `/venues/${venue.sku || venue._id}`;
+
     const post = await MediaPost.create({
-      venue: venue._id,
-      owner: req.user._id,
+      targetType: isVendor ? 'service' : 'venue',
+      venue: venue?._id || null,
+      service: service?._id || null,
+      owner: actorUserId,
       mediaType,
       mediaUrl,
       thumbnailUrl: safeThumbnailUrl,
-      title: title || `${venue.businessName} Post`,
+      title: title || `${entityName} Post`,
       caption: caption || '',
       hashtags: parsedHashtags,
-      locationTag: locationTag || `${venue.location?.city || ''}, ${venue.location?.state || ''}`,
-      bookingUrl: bookingUrl || `/venues/${venue.sku}`,
+      locationTag: locationTag || [entityCity, entityState].filter(Boolean).join(', '),
+      bookingUrl: bookingUrl || defaultBookingUrl,
       status
     });
 
@@ -766,15 +828,20 @@ exports.toggleFollowVenue = async (req, res) => {
 // @access  Private (Owner)
 exports.getOwnerMediaAnalytics = async (req, res) => {
   try {
-    const ownerId = req.user._id;
-    const subInfo = await getActiveOwnerSubscription(ownerId);
-    const venues = await Venue.find({ owner: ownerId }).select('_id');
-    const venueIds = venues.map(v => v._id);
+    const isVendor = req.user.role === 'vendor' || req.user.role === 'vendor_staff';
+    const actorId = isVendor
+      ? (req.vendorId || req.user.staffOwner || req.user._id)
+      : (req.ownerId || req.user.staffOwner || req.user._id);
+    const subInfo = await getEffectiveEntitySubscription({ userId: actorId, role: isVendor ? 'vendor' : 'owner' });
 
-    // Calculate aggregated metrics
+    const entities = isVendor
+      ? await VendorService.find({ vendor: actorId }).select('_id')
+      : await Venue.find({ owner: actorId }).select('_id');
+    const entityIds = entities.map(e => e._id);
+
     const [likesViews, newFollowers, bookingEnquiries] = await Promise.all([
       MediaPost.aggregate([
-        { $match: { owner: ownerId, status: { $ne: 'archived' } } },
+        { $match: { owner: actorId, status: { $ne: 'archived' } } },
         {
           $group: {
             _id: null,
@@ -784,20 +851,18 @@ exports.getOwnerMediaAnalytics = async (req, res) => {
         }
       ]),
       MediaEngagement.countDocuments({
-        owner: ownerId,
+        owner: actorId,
         type: 'follow'
       }),
-      Booking.countDocuments({
-        venue: { $in: venueIds }
-      })
+      isVendor
+        ? ServiceBooking.countDocuments({ service: { $in: entityIds } })
+        : Booking.countDocuments({ venue: { $in: entityIds } })
     ]);
 
     const totalLikes = likesViews[0]?.totalLikes || 0;
     const totalViews = likesViews[0]?.totalViews || 0;
     const enquiries = bookingEnquiries || 0;
 
-    // Monthly View Chart Trend (intervals 1-5, 6-10, 11-15, 16-20, 21-25, 26-30)
-    // Distributed strictly from real total views
     const monthlyViewsTrend = [
       { range: '1–5', views: totalViews > 0 ? Math.round(totalViews * 0.10) : 0 },
       { range: '6–10', views: totalViews > 0 ? Math.round(totalViews * 0.14) : 0 },
@@ -814,13 +879,88 @@ exports.getOwnerMediaAnalytics = async (req, res) => {
         newFollowers: newFollowers || 0,
         totalLikes: totalLikes || 0,
         bookingEnquiries: enquiries,
-        isAdvanced: subInfo.details.limits.analytics === 'Advanced',
+        isAdvanced: subInfo.details.limits.crm === 'Advanced' || !subInfo.isFree,
         planName: subInfo.details.name,
         monthlyViewsTrend
       }
     });
   } catch (error) {
     console.error('Owner media analytics error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get Service Media Profile Header & Posts (Vendor)
+// @route   GET /api/media-profile/service/:idOrSlug
+// @access  Public
+exports.getServiceMediaProfile = async (req, res) => {
+  try {
+    const service = await resolveService(req.params.idOrSlug);
+    if (!service) return res.status(404).json({ success: false, message: 'Service not found' });
+    const vendorId = service.vendor?._id || service.vendor;
+    const subInfo = await getEffectiveEntitySubscription({ userId: vendorId, role: 'vendor', serviceId: service._id });
+    const [postsCount, aggregateLikesViews, bookingsCount] = await Promise.all([
+      MediaPost.countDocuments({ service: service._id, status: 'published' }),
+      MediaPost.aggregate([
+        { $match: { service: service._id, status: 'published' } },
+        { $group: { _id: null, totalLikes: { $sum: '$likesCount' }, totalViews: { $sum: '$viewsCount' } } }
+      ]),
+      ServiceBooking.countDocuments({ service: service._id })
+    ]);
+    const canViewStats = Boolean(
+      req.user && (['admin', 'subadmin'].includes(req.user.role) || (vendorId && String(req.user._id) === String(vendorId)))
+    );
+    res.json({
+      success: true,
+      profile: {
+        serviceId: service._id,
+        slug: service.slug,
+        title: service.title,
+        companyName: service.companyName,
+        category: service.category,
+        location: { city: service.city, state: service.state, address: service.address },
+        coverImage: service.featuredImage || service.images?.[0] || null,
+        isVerified: Boolean(service.isVerified),
+        isTrusted: Boolean(subInfo.details?.limits?.trustedBadge),
+        subscriptionPlan: subInfo.details?.badge || 'Free Plan',
+        subscriptionPlanId: subInfo.plan || 'free',
+        canViewStats,
+        stats: canViewStats
+          ? {
+              posts: postsCount,
+              views: aggregateLikesViews[0]?.totalViews || 0,
+              likes: aggregateLikesViews[0]?.totalLikes || 0,
+              enquiries: bookingsCount
+            }
+          : { posts: postsCount }
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.getServicePosts = async (req, res) => {
+  try {
+    const service = await resolveService(req.params.idOrSlug);
+    if (!service) return res.status(404).json({ success: false, message: 'Service not found' });
+    const { tab = 'posts', page = 1, limit = 20 } = req.query;
+    const filter = { service: service._id, status: 'published' };
+    if (tab === 'videos') filter.mediaType = 'video';
+    else if (tab === 'photos') filter.mediaType = 'photo';
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const [posts, total] = await Promise.all([
+      MediaPost.find(filter).sort({ createdAt: -1 }).skip(skip).limit(parseInt(limit)).lean(),
+      MediaPost.countDocuments(filter)
+    ]);
+    res.json({
+      success: true,
+      posts,
+      total,
+      page: parseInt(page),
+      pages: Math.ceil(total / parseInt(limit))
+    });
+  } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 };

@@ -28,7 +28,9 @@ export default function OwnerPushNotificationsPage() {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [requiresUpgrade, setRequiresUpgrade] = useState(false);
-  const [currentPlan, setCurrentPlan] = useState('starter');
+  const [currentPlan, setCurrentPlan] = useState('free');
+  const [monthlyLimit, setMonthlyLimit] = useState(0);
+  const [usedThisMonth, setUsedThisMonth] = useState(0);
   const [historySearch, setHistorySearch] = useState('');
   const [historyAudienceFilter, setHistoryAudienceFilter] = useState('all');
 
@@ -59,9 +61,14 @@ export default function OwnerPushNotificationsPage() {
       if (dataVenues.success) setVenues(dataVenues.venues || []);
       if (dataHistory.requiresUpgrade) {
         setRequiresUpgrade(true);
-        setCurrentPlan(dataHistory.currentPlan || 'starter');
+        setCurrentPlan(dataHistory.currentPlan || 'free');
+        setMonthlyLimit(0);
+        setUsedThisMonth(0);
       } else if (dataHistory.success) {
         setRequiresUpgrade(false);
+        setCurrentPlan(dataHistory.currentPlan || 'monthly');
+        setMonthlyLimit(Number(dataHistory.monthlyLimit || 100));
+        setUsedThisMonth(Number(dataHistory.usedThisMonth || 0));
         setHistory(dataHistory.history || []);
       }
     } catch (err) {
@@ -128,13 +135,13 @@ export default function OwnerPushNotificationsPage() {
             </div>
             <div className="space-y-2">
               <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-800 uppercase tracking-wider">
-                <Sparkles className="w-3.5 h-3.5" /> Pro Plan Feature
+                <Sparkles className="w-3.5 h-3.5" /> Paid Plan Feature
               </span>
               <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
                 Unlock Customer Push Notifications
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-300 max-w-lg mx-auto">
-                Your account is currently on the <strong className="capitalize">{currentPlan} (Free)</strong> plan. Upgrade to the <strong>Pro Plan</strong> or <strong>Business Premium Plan</strong> to broadcast festival offers, last-minute availability, and announcements directly to your customers.
+                Your venue is currently on the <strong className="capitalize">{currentPlan}</strong> plan. Upgrade to <strong>Monthly (100/mo)</strong>, <strong>Quarterly (200/mo)</strong>, <strong>Half Yearly (300/mo)</strong> or <strong>Yearly (500/mo)</strong> to send promotional alerts to customers.
               </p>
             </div>
             <div className="pt-2">
@@ -143,7 +150,7 @@ export default function OwnerPushNotificationsPage() {
                 className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-primary-600 to-orange-500 hover:from-primary-700 hover:to-orange-600 text-white font-bold text-sm shadow-lg shadow-primary-500/25 transition-all"
               >
                 <Sparkles className="w-4 h-4" />
-                Upgrade to Pro Plan
+                View 5-Tier Plans (From ₹499)
               </Link>
             </div>
           </div>

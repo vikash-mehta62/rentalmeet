@@ -4,67 +4,117 @@ const Subscription = require('../models/Subscription');
 const SubscriptionPlan = require('../models/SubscriptionPlan');
 const PaymentAttempt = require('../models/PaymentAttempt');
 const Venue = require('../models/Venue');
+const VendorService = require('../models/VendorService');
 const Booking = require('../models/Booking');
+const ServiceBooking = require('../models/ServiceBooking');
 const OfflineBooking = require('../models/OfflineBooking');
 const MediaPost = require('../models/MediaPost');
-const { SUBSCRIPTION_PLANS } = require('../config/subscriptionPlans');
+const Notification = require('../models/Notification');
+const User = require('../models/User');
+const {
+  SUBSCRIPTION_PLANS,
+  PAID_PLAN_KEYS,
+  normalizePlanKey
+} = require('../config/subscriptionPlans');
 const {
   sendSubscriptionActivationEmail,
   sendSubscriptionAutopayCancelledEmail
 } = require('../utils/emailService');
 
-// Helper to get active subscription or default to starter
-const getActiveOwnerSubscription = async (ownerId) => {
-  const now = new Date();
-  let sub = await Subscription.findOne({
-    owner: ownerId,
-    status: 'active'
-  }).sort({ createdAt: -1 });
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const PLAN_RANK = { free: 0, monthly: 1, quarterly: 2, half_yearly: 3, yearly: 4 };
 
-  if (sub && sub.expiryDate && now > new Date(sub.expiryDate)) {
-    sub.status = 'expired';
-    await sub.save();
-    sub = null;
+const getIstMonthBounds = (refDate = new Date()) => {
+  const istNow = new Date(refDate.getTime() + IST_OFFSET_MS);
+  const year = istNow.getUTCFullYear();
+  const month = istNow.getUTCMonth();
+  const startUtc = new Date(Date.UTC(year, month, 1, 0, 0, 0, 0) - IST_OFFSET_MS);
+  const endUtc = new Date(Date.UTC(year, month + 1, 1, 0, 0, 0, 0) - IST_OFFSET_MS);
+  return { monthStart: startUtc, monthEnd: endUtc, year, month: month + 1 };
+};
+
+const resolveSubscriberContext = (req) => {
+  const roleRaw = String(req?.user?.role || '').toLowerCase();
+  if (roleRaw === 'vendor' || roleRaw === 'vendor_staff') {
+    return {
+      role: 'vendor',
+      staffRole: 'vendor_staff',
+      targetType: 'service',
+      userId: req.vendorId || req.user.staffOwner || req.user._id
+    };
   }
+  return {
+    role: 'owner',
+    staffRole: 'owner_staff',
+    targetType: 'venue',
+    userId: req.ownerId || req.user.staffOwner || req.user._id
+  };
+};
 
-  // Ensure default plans are present in DB
-  try {
-    await SubscriptionPlan.seedDefaultsIfEmpty();
-  } catch {}
-
-  const planKey = sub ? sub.plan : 'starter';
-  const basePlan = SUBSCRIPTION_PLANS[planKey] || SUBSCRIPTION_PLANS.starter;
-  let dbPlan = await SubscriptionPlan.findOne({ planId: planKey });
+const buildMergedPlanDetails = (planKey, dbPlansMap = {}) => {
+  const normalized = normalizePlanKey(planKey || 'free');
+  const basePlan = SUBSCRIPTION_PLANS[normalized] || SUBSCRIPTION_PLANS.free;
+  const dbPlan = dbPlansMap[normalized];
   const rawPlan = dbPlan ? (typeof dbPlan.toObject === 'function' ? dbPlan.toObject() : { ...dbPlan }) : {};
-
   const mergedLimits = {
     ...(basePlan.limits || {}),
     ...(rawPlan.limits || {})
   };
-  if (mergedLimits.pushNotifications === undefined) {
-    mergedLimits.pushNotifications = planKey !== 'starter';
-  }
-  if (planKey === 'custom' && sub?.customVenuesCount > 0) {
-    mergedLimits.maxVenues = Number(sub.customVenuesCount);
-  }
-
-  const planDetails = {
+  return {
     ...basePlan,
     ...rawPlan,
+    planId: normalized,
+    id: normalized,
     limits: mergedLimits
   };
+};
 
+const loadDbPlansMap = async () => {
+  try {
+    await SubscriptionPlan.seedDefaultsIfEmpty();
+    const list = await SubscriptionPlan.find({});
+    const map = {};
+    (list || []).forEach((p) => {
+      const k = normalizePlanKey(p.planId || p.id);
+      map[k] = p;
+    });
+    return map;
+  } catch {
+    return {};
+  }
+};
+
+const expireIfNeeded = async (subDoc) => {
+  if (!subDoc) return null;
+  const now = new Date();
+  if (subDoc.expiryDate && now > new Date(subDoc.expiryDate)) {
+    subDoc.status = 'expired';
+    await subDoc.save().catch(() => {});
+    return null;
+  }
+  return subDoc;
+};
+
+const formatSubscriptionResult = (sub, planDetails, entityId = null, targetType = 'venue') => {
+  const now = new Date();
   if (!sub) {
     return {
-      plan: 'starter',
+      plan: 'free',
       status: 'active',
       isFree: true,
+      isPaid: false,
+      targetType,
+      venue: targetType === 'venue' ? entityId : null,
+      service: targetType === 'service' ? entityId : null,
       expiryDate: null,
       daysRemaining: null,
+      autoRenew: false,
+      autopayStatus: 'none',
       details: planDetails
     };
   }
 
+  const normalizedKey = normalizePlanKey(sub.plan);
   const daysRemaining = sub.expiryDate
     ? Math.max(0, Math.ceil((new Date(sub.expiryDate) - now) / (1000 * 60 * 60 * 24)))
     : null;
@@ -72,13 +122,17 @@ const getActiveOwnerSubscription = async (ownerId) => {
   return {
     _id: sub._id,
     subscriptionId: sub.subscriptionId,
-    plan: sub.plan,
-    customVenuesCount: sub.customVenuesCount || null,
+    subscriberRole: sub.subscriberRole || (targetType === 'service' ? 'vendor' : 'owner'),
+    targetType: sub.targetType || targetType,
+    venue: sub.venue || null,
+    service: sub.service || null,
+    plan: normalizedKey,
     status: sub.status,
     startDate: sub.startDate,
     expiryDate: sub.expiryDate,
     daysRemaining,
-    isFree: sub.plan === 'starter',
+    isFree: normalizedKey === 'free',
+    isPaid: PAID_PLAN_KEYS.includes(normalizedKey),
     autoRenew: Boolean(sub.autoRenew),
     razorpaySubscriptionId: sub.razorpaySubscriptionId || null,
     autopayStatus: sub.autopayStatus || 'none',
@@ -86,7 +140,209 @@ const getActiveOwnerSubscription = async (ownerId) => {
   };
 };
 
-// @desc    Get all available subscription plans
+/**
+ * Resolve effective subscription for a specific venue/service OR highest active plan for owner/vendor.
+ * Also supports legacy call signature: getActiveOwnerSubscription(ownerId)
+ */
+const getEffectiveEntitySubscription = async ({ userId, role = 'owner', venueId = null, serviceId = null }) => {
+  const targetRole = role === 'vendor' ? 'vendor' : 'owner';
+  const targetType = targetRole === 'vendor' ? 'service' : 'venue';
+  const entityId = targetRole === 'vendor' ? serviceId : venueId;
+  const dbPlansMap = await loadDbPlansMap();
+
+  const roleFilter = targetRole === 'vendor'
+    ? { subscriberRole: 'vendor' }
+    : { $or: [{ subscriberRole: 'owner' }, { subscriberRole: { $exists: false } }] };
+
+  const activeCandidates = await Subscription.find({
+    owner: userId,
+    status: 'active',
+    ...roleFilter
+  }).sort({ createdAt: -1 });
+
+  const validSubs = [];
+  for (const cand of activeCandidates) {
+    const alive = await expireIfNeeded(cand);
+    if (alive) validSubs.push(alive);
+  }
+
+  let matched = null;
+  if (entityId) {
+    const entityStr = String(entityId);
+    matched = validSubs.find((s) => {
+      const refId = targetRole === 'vendor' ? s.service : s.venue;
+      return refId && String(refId) === entityStr;
+    }) || null;
+
+    // Fallback: if no entity-specific sub exists yet, only inherit account-level (unassigned) sub
+    if (!matched) {
+      matched = validSubs.find((s) => !s.venue && !s.service) || null;
+    }
+  } else {
+    // Account-level summary: pick highest-ranked active paid sub, else latest
+    matched = validSubs.reduce((best, cur) => {
+      const curRank = PLAN_RANK[normalizePlanKey(cur.plan)] ?? 0;
+      const bestRank = best ? (PLAN_RANK[normalizePlanKey(best.plan)] ?? 0) : -1;
+      return curRank > bestRank ? cur : best;
+    }, null);
+  }
+
+  const planKey = matched ? normalizePlanKey(matched.plan) : 'free';
+  const planDetails = buildMergedPlanDetails(planKey, dbPlansMap);
+  return formatSubscriptionResult(matched, planDetails, entityId || null, targetType);
+};
+
+const getActiveOwnerSubscription = async (ownerId, venueId = null) => {
+  return getEffectiveEntitySubscription({ userId: ownerId, role: 'owner', venueId });
+};
+
+const hasAnyPaidSubscription = async (userId, role = 'owner') => {
+  const targetRole = role === 'vendor' ? 'vendor' : 'owner';
+  const roleFilter = targetRole === 'vendor'
+    ? { subscriberRole: 'vendor' }
+    : { $or: [{ subscriberRole: 'owner' }, { subscriberRole: { $exists: false } }] };
+
+  const now = new Date();
+  const subs = await Subscription.find({
+    owner: userId,
+    status: 'active',
+    plan: { $in: [...PAID_PLAN_KEYS, 'pro', 'business', 'custom'] },
+    ...roleFilter
+  }).lean();
+
+  return subs.some((s) => !s.expiryDate || new Date(s.expiryDate) > now);
+};
+
+const getMonthlyUsageForEntity = async ({ userId, role = 'owner', venueId = null, serviceId = null, mediaIsMonthly = false }) => {
+  const { monthStart, monthEnd } = getIstMonthBounds();
+  const targetRole = role === 'vendor' ? 'vendor' : 'owner';
+
+  if (targetRole === 'vendor') {
+    const svcMatch = serviceId ? { service: serviceId } : { vendor: userId };
+    const mediaScope = serviceId
+      ? { service: serviceId }
+      : { owner: userId, targetType: 'service' };
+    const notifMatch = serviceId
+      ? { 'data.serviceId': String(serviceId) }
+      : {};
+
+    const [
+      onlineCount,
+      offlineCount,
+      mediaPhotosCount,
+      mediaVideosCount,
+      pushHistoryDocs,
+      staffCount
+    ] = await Promise.all([
+      ServiceBooking.countDocuments({
+        ...svcMatch,
+        status: { $in: ['pending', 'confirmed', 'completed'] },
+        createdAt: { $gte: monthStart, $lt: monthEnd }
+      }),
+      OfflineBooking.countDocuments({
+        ...(serviceId ? { service: serviceId } : { owner: userId, targetType: 'service' }),
+        createdAt: { $gte: monthStart, $lt: monthEnd },
+        status: { $ne: 'cancelled' }
+      }),
+      MediaPost.countDocuments({
+        ...mediaScope,
+        mediaType: 'photo',
+        ...(mediaIsMonthly ? { createdAt: { $gte: monthStart, $lt: monthEnd } } : {})
+      }),
+      MediaPost.countDocuments({
+        ...mediaScope,
+        mediaType: 'video',
+        ...(mediaIsMonthly ? { createdAt: { $gte: monthStart, $lt: monthEnd } } : {})
+      }),
+      Notification.find({
+        userId,
+        role: 'vendor_sent_history',
+        createdAt: { $gte: monthStart, $lt: monthEnd },
+        ...notifMatch
+      }).select('data.deliveredCount').lean(),
+      User.countDocuments({ staffOwner: userId, role: 'vendor_staff', isActive: { $ne: false } })
+    ]);
+
+    const pushDelivered = (pushHistoryDocs || []).reduce(
+      (sum, n) => sum + Number(n?.data?.deliveredCount ?? 1),
+      0
+    );
+
+    return {
+      onlineBookingsUsed: onlineCount,
+      offlineBookingsUsed: offlineCount,
+      mediaPhotosUsed: mediaPhotosCount,
+      mediaVideosUsed: mediaVideosCount,
+      pushNotificationsUsed: pushDelivered,
+      staffUsed: staffCount,
+      monthStart,
+      monthEnd
+    };
+  }
+
+  // Owner / Venue scope
+  const venueFilter = venueId ? { venue: venueId } : { owner: userId };
+  const offlineFilter = venueId ? { venue: venueId } : { owner: userId, targetType: { $ne: 'service' } };
+  const mediaScope = venueId
+    ? { venue: venueId }
+    : { owner: userId, targetType: { $ne: 'service' } };
+  const notifMatch = venueId ? { 'data.venueId': String(venueId) } : {};
+
+  const [
+    onlineCount,
+    offlineCount,
+    mediaPhotosCount,
+    mediaVideosCount,
+    pushHistoryDocs,
+    staffCount
+  ] = await Promise.all([
+    Booking.countDocuments({
+      ...venueFilter,
+      status: { $in: ['pending', 'confirmed', 'completed'] },
+      createdAt: { $gte: monthStart, $lt: monthEnd }
+    }),
+    OfflineBooking.countDocuments({
+      ...offlineFilter,
+      createdAt: { $gte: monthStart, $lt: monthEnd },
+      status: { $ne: 'cancelled' }
+    }),
+    MediaPost.countDocuments({
+      ...mediaScope,
+      mediaType: 'photo',
+      ...(mediaIsMonthly ? { createdAt: { $gte: monthStart, $lt: monthEnd } } : {})
+    }),
+    MediaPost.countDocuments({
+      ...mediaScope,
+      mediaType: 'video',
+      ...(mediaIsMonthly ? { createdAt: { $gte: monthStart, $lt: monthEnd } } : {})
+    }),
+    Notification.find({
+      userId,
+      role: 'owner_sent_history',
+      createdAt: { $gte: monthStart, $lt: monthEnd },
+      ...notifMatch
+    }).select('data.deliveredCount').lean(),
+    User.countDocuments({ staffOwner: userId, role: 'owner_staff', isActive: { $ne: false } })
+  ]);
+
+  const pushDelivered = (pushHistoryDocs || []).reduce(
+    (sum, n) => sum + Number(n?.data?.deliveredCount ?? 1),
+    0
+  );
+
+  return {
+    onlineBookingsUsed: onlineCount,
+    offlineBookingsUsed: offlineCount,
+    mediaPhotosUsed: mediaPhotosCount,
+    mediaVideosUsed: mediaVideosCount,
+    pushNotificationsUsed: pushDelivered,
+    staffUsed: staffCount,
+    monthStart,
+    monthEnd
+  };
+};
+
+// @desc    Get all available subscription plans (5-tier 50% OFF catalog)
 // @route   GET /api/subscription/plans
 // @access  Public
 exports.getPlans = async (req, res) => {
@@ -94,108 +350,181 @@ exports.getPlans = async (req, res) => {
     await SubscriptionPlan.seedDefaultsIfEmpty();
     const plans = await SubscriptionPlan.find({ isActive: true }).sort('displayOrder');
     if (plans && plans.length > 0) {
-      return res.json({
-        success: true,
-        plans
-      });
+      return res.json({ success: true, plans });
     }
-
-    res.json({
+    return res.json({
       success: true,
       plans: Object.values(SUBSCRIPTION_PLANS)
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error('Get plans error:', error);
+    res.json({
+      success: true,
+      plans: Object.values(SUBSCRIPTION_PLANS)
+    });
   }
 };
 
-// @desc    Get current logged-in owner subscription status and usage
+// @desc    Get logged-in owner or vendor subscription status (Venue-wise / Service-wise)
 // @route   GET /api/subscription/my-status
-// @access  Private (Owner)
+// @access  Private (Owner, owner_staff, Vendor, vendor_staff)
 exports.getOwnerSubscriptionStatus = async (req, res) => {
   try {
-    const ownerId = req.user._id;
-    const activeSub = await getActiveOwnerSubscription(ownerId);
-    const planLimits = activeSub.details.limits || {};
+    const ctx = resolveSubscriberContext(req);
+    const requestedEntityId = req.query.venueId || req.query.serviceId || req.query.entityId || null;
 
-    // Calculate usage
-    const venues = await Venue.find({ owner: ownerId }).select('_id images businessName location sku');
-    const venueIds = venues.map(v => v._id);
-    const venuesCount = venues.length;
+    let entities = [];
+    if (ctx.role === 'vendor') {
+      entities = await VendorService.find({ vendor: ctx.userId })
+        .select('title category companyName location images isActive status createdAt')
+        .sort({ createdAt: 1 })
+        .lean();
+    } else {
+      entities = await Venue.find({ owner: ctx.userId })
+        .select('businessName venueType location images status isActive sku createdAt')
+        .sort({ createdAt: 1 })
+        .lean();
+    }
 
-    // Start of current calendar month for booking limit
-    const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const dbPlansMap = await loadDbPlansMap();
+    const roleFilter = ctx.role === 'vendor'
+      ? { subscriberRole: 'vendor' }
+      : { $or: [{ subscriberRole: 'owner' }, { subscriberRole: { $exists: false } }] };
 
-    // Only successfully accepted/confirmed bookings count against Starter monthly limit
-    const [confirmedOnlineCount, offlineCount, mediaPosts] = await Promise.all([
-      Booking.countDocuments({
-        venue: { $in: venueIds },
-        status: { $in: ['confirmed', 'completed'] },
-        createdAt: { $gte: startOfMonth }
-      }),
-      OfflineBooking.countDocuments({
-        venue: { $in: venueIds },
-        status: { $in: ['confirmed', 'completed'] },
-        createdAt: { $gte: startOfMonth }
-      }),
-      MediaPost.find({ owner: ownerId, status: { $ne: 'archived' } }).select('mediaType venue')
-    ]);
+    const allActiveSubs = await Subscription.find({
+      owner: ctx.userId,
+      status: 'active',
+      ...roleFilter
+    }).sort({ createdAt: -1 });
 
-    // Count photos and videos across venues & media posts
-    let totalPhotos = 0;
-    let totalVideos = 0;
-    venues.forEach(v => {
-      totalPhotos += (v.images || []).length;
+    const validSubs = [];
+    for (const s of allActiveSubs) {
+      const alive = await expireIfNeeded(s);
+      if (alive) validSubs.push(alive);
+    }
+
+    const entitySummaries = entities.map((item) => {
+      const itemId = String(item._id);
+      const subDoc = validSubs.find((s) => {
+        const refId = ctx.role === 'vendor' ? s.service : s.venue;
+        return refId && String(refId) === itemId;
+      }) || validSubs.find((s) => !s.venue && !s.service) || null;
+      const key = subDoc ? normalizePlanKey(subDoc.plan) : 'free';
+      const details = buildMergedPlanDetails(key, dbPlansMap);
+      const formatted = formatSubscriptionResult(subDoc, details, item._id, ctx.targetType);
+      return {
+        _id: item._id,
+        title: ctx.role === 'vendor' ? item.title : item.businessName,
+        businessName: ctx.role === 'vendor' ? (item.companyName || item.title) : item.businessName,
+        category: ctx.role === 'vendor' ? item.category : (Array.isArray(item.venueType) ? item.venueType[0] : item.venueType),
+        city: item.location?.city || '',
+        state: item.location?.state || '',
+        sku: item.sku || '',
+        photosCount: Array.isArray(item.images) ? item.images.length : 0,
+        status: item.status || (item.isActive === false ? 'inactive' : 'active'),
+        subscription: {
+          _id: formatted._id || null,
+          subscriptionId: formatted.subscriptionId || null,
+          plan: formatted.plan,
+          planName: details.name,
+          isFree: formatted.isFree,
+          isPaid: formatted.isPaid,
+          expiryDate: formatted.expiryDate,
+          daysRemaining: formatted.daysRemaining,
+          autoRenew: formatted.autoRenew,
+          autopayStatus: formatted.autopayStatus,
+          limits: details.limits
+        }
+      };
     });
-    mediaPosts.forEach(p => {
-      if (p.mediaType === 'video') totalVideos += 1;
-      else totalPhotos += 1;
+
+    // Resolve selected entity
+    const selectedEntitySummary = requestedEntityId
+      ? entitySummaries.find((e) => String(e._id) === String(requestedEntityId))
+      : entitySummaries[0] || null;
+
+    const selectedEntityId = selectedEntitySummary ? selectedEntitySummary._id : null;
+    const activeSub = await getEffectiveEntitySubscription({
+      userId: ctx.userId,
+      role: ctx.role,
+      venueId: ctx.role === 'owner' ? selectedEntityId : null,
+      serviceId: ctx.role === 'vendor' ? selectedEntityId : null
     });
 
-    const maxVenues = planLimits.maxVenues ?? 1;
-    const monthlyOnlineBookings = planLimits.monthlyOnlineBookings ?? 3;
-    const monthlyOfflineBookings = planLimits.monthlyOfflineBookings ?? 3;
+    const planLimits = activeSub.details?.limits || SUBSCRIPTION_PLANS.free.limits;
+    const paidUnlock = await hasAnyPaidSubscription(ctx.userId, ctx.role);
+
+    const usageStats = await getMonthlyUsageForEntity({
+      userId: ctx.userId,
+      role: ctx.role,
+      venueId: ctx.role === 'owner' ? selectedEntityId : null,
+      serviceId: ctx.role === 'vendor' ? selectedEntityId : null,
+      mediaIsMonthly: Boolean(planLimits.mediaIsMonthly)
+    });
+
+    const selectedEntityPhotos = selectedEntitySummary
+      ? selectedEntitySummary.photosCount
+      : (entitySummaries[0]?.photosCount || 0);
+
+    const entitiesCount = entities.length;
+    const canAddMoreListings = entitiesCount === 0 || paidUnlock || Boolean(planLimits.allowNewListing);
+    const maxVenues = canAddMoreListings ? 99999 : 1;
 
     const usage = {
-      venuesCount,
+      venuesCount: entitiesCount,
+      servicesCount: entitiesCount,
+      entitiesCount,
       maxVenues,
-      venuesRemaining: maxVenues >= 99999 ? 'Unlimited' : Math.max(0, maxVenues - venuesCount),
-      
-      monthlyOnlineBookingsUsed: confirmedOnlineCount,
-      monthlyOnlineBookingsLimit: monthlyOnlineBookings,
-      
-      monthlyOfflineBookingsUsed: offlineCount,
-      monthlyOfflineBookingsLimit: monthlyOfflineBookings,
+      venuesRemaining: canAddMoreListings ? 'Unlimited' : Math.max(0, 1 - entitiesCount),
 
-      photosUsed: totalPhotos,
-      photosPerVenueLimit: planLimits.photosPerVenue ?? 5,
+      monthlyOnlineBookingsUsed: usageStats.onlineBookingsUsed,
+      monthlyOnlineBookingsLimit: planLimits.monthlyOnlineBookings ?? 3,
 
-      videosUsed: totalVideos,
-      videosPerVenueLimit: planLimits.videosPerVenue ?? 3
+      monthlyOfflineBookingsUsed: usageStats.offlineBookingsUsed,
+      monthlyOfflineBookingsLimit: planLimits.monthlyOfflineBookings ?? 3,
+
+      photosUsed: selectedEntityPhotos,
+      photosPerVenueLimit: planLimits.photosPerVenue ?? 3,
+
+      videosUsed: usageStats.mediaVideosUsed,
+      videosPerVenueLimit: planLimits.monthlyMediaVideos ?? planLimits.videosPerVenue ?? 3,
+
+      mediaPhotosUsed: usageStats.mediaPhotosUsed,
+      mediaPhotosLimit: planLimits.monthlyMediaPhotos ?? planLimits.mediaPhotosTotal ?? 3,
+      mediaIsMonthly: Boolean(planLimits.mediaIsMonthly),
+
+      pushNotificationsUsed: usageStats.pushNotificationsUsed,
+      pushNotificationsLimit: planLimits.monthlyPushNotifications ?? 0,
+
+      staffUsed: usageStats.staffUsed
     };
 
-    const limitReached = maxVenues < 99999 && venuesCount >= maxVenues;
+    const limitReached = !canAddMoreListings && entitiesCount >= 1;
 
     res.json({
       success: true,
+      subscriberRole: ctx.role,
+      targetType: ctx.targetType,
+      selectedEntityId,
+      hasPaidAccountUnlock: paidUnlock,
       planId: activeSub.plan,
-      planName: activeSub.details?.name || 'Free Forever',
+      planName: activeSub.details?.name || 'Free Plan',
       status: activeSub.status,
       daysRemaining: activeSub.daysRemaining,
-      venuesCount,
-      monthlyBookingsCount: confirmedOnlineCount,
+      venuesCount: entitiesCount,
+      servicesCount: entitiesCount,
+      monthlyBookingsCount: usageStats.onlineBookingsUsed,
       limitReached,
       subscription: activeSub,
       usage,
-      limits: planLimits,
-      venues: venues.map(v => ({
-        _id: v._id,
-        businessName: v.businessName,
-        city: v.location?.city || '',
-        state: v.location?.state || '',
-        sku: v.sku || ''
-      }))
+      limits: {
+        ...planLimits,
+        allowNewListing: canAddMoreListings,
+        allowMultiStaff: paidUnlock || Boolean(planLimits.allowMultiStaff),
+        allowRoleAccess: paidUnlock || Boolean(planLimits.allowRoleAccess)
+      },
+      entities: entitySummaries,
+      venues: entitySummaries
     });
   } catch (error) {
     console.error('Subscription status error:', error);
@@ -203,39 +532,78 @@ exports.getOwnerSubscriptionStatus = async (req, res) => {
   }
 };
 
-// @desc    Create Razorpay Order for Subscription Upgrade
+const computePlanPriceAndConfig = async (rawPlanKey) => {
+  const planKey = normalizePlanKey(rawPlanKey);
+  if (!PAID_PLAN_KEYS.includes(planKey)) {
+    return { error: 'Please select a valid paid plan (Monthly, Quarterly, Half Yearly, or Yearly).' };
+  }
+  await SubscriptionPlan.seedDefaultsIfEmpty();
+  let dbPlan = await SubscriptionPlan.findOne({ planId: planKey, isActive: true });
+  const fallback = SUBSCRIPTION_PLANS[planKey];
+  if (!dbPlan && !fallback) {
+    return { error: 'Invalid subscription plan' };
+  }
+  const planConfig = buildMergedPlanDetails(planKey, dbPlan ? { [planKey]: dbPlan } : {});
+  const basePrice = Number(planConfig.offerPrice ?? planConfig.price ?? fallback.price ?? 0);
+  const taxAmount = Math.round(basePrice * 0.18);
+  const totalAmount = basePrice + taxAmount;
+  const durationDays = Number(planConfig.durationDays || fallback.durationDays || 30);
+  return { planKey, planConfig, basePrice, taxAmount, totalAmount, durationDays };
+};
+
+const resolveAndValidateTargetEntity = async ({ ctx, venueId, serviceId, entityId }) => {
+  const requested = ctx.role === 'vendor'
+    ? (serviceId || entityId || null)
+    : (venueId || entityId || null);
+
+  if (ctx.role === 'vendor') {
+    let svc = null;
+    if (requested) {
+      svc = await VendorService.findOne({ _id: requested, vendor: ctx.userId }).select('_id title companyName').lean();
+      if (!svc) return { error: 'Selected service not found for your vendor account.' };
+    } else {
+      svc = await VendorService.findOne({ vendor: ctx.userId }).sort({ createdAt: 1 }).select('_id title companyName').lean();
+    }
+    return {
+      targetType: svc ? 'service' : 'account',
+      venueId: null,
+      serviceId: svc?._id || null,
+      targetTitle: svc ? (svc.title || svc.companyName) : 'Vendor Account'
+    };
+  }
+
+  let venue = null;
+  if (requested) {
+    venue = await Venue.findOne({ _id: requested, owner: ctx.userId }).select('_id businessName').lean();
+    if (!venue) return { error: 'Selected venue not found for your owner account.' };
+  } else {
+    venue = await Venue.findOne({ owner: ctx.userId }).sort({ createdAt: 1 }).select('_id businessName').lean();
+  }
+  return {
+    targetType: venue ? 'venue' : 'account',
+    venueId: venue?._id || null,
+    serviceId: null,
+    targetTitle: venue ? venue.businessName : 'Owner Account'
+  };
+};
+
+// @desc    Create Razorpay Order for Venue-wise / Service-wise Subscription Upgrade
 // @route   POST /api/subscription/create-order
-// @access  Private (Owner)
+// @access  Private (Owner, Vendor & permitted staff)
 exports.createSubscriptionOrder = async (req, res) => {
   try {
-    const { plan, billingCycle = 'monthly', venueCount = 8 } = req.body;
+    const ctx = resolveSubscriberContext(req);
+    const { plan, venueId, serviceId, entityId } = req.body;
 
-    let planConfig = await SubscriptionPlan.findOne({ planId: plan, isActive: true });
-    if (!planConfig) {
-      planConfig = SUBSCRIPTION_PLANS[plan];
-    }
-    if (!planConfig) {
-      return res.status(400).json({ success: false, message: 'Invalid subscription plan' });
+    const pricing = await computePlanPriceAndConfig(plan);
+    if (pricing.error) {
+      return res.status(400).json({ success: false, message: pricing.error });
     }
 
-    let basePrice = planConfig.price || 0;
-
-    if (plan === 'pro') {
-      basePrice = billingCycle === 'annual' ? (planConfig.annualPrice || 2999) : (planConfig.price || 299);
-    } else if (plan === 'business') {
-      basePrice = billingCycle === 'annual' ? (planConfig.annualPrice || 6999) : (planConfig.price || 699);
-    } else if (plan === 'custom') {
-      const minV = planConfig.minVenues || 8;
-      const vCount = Math.max(minV, parseInt(venueCount) || minV);
-      const monthlyPerVenue = planConfig.perVenueMonthlyPrice || 90;
-      basePrice = billingCycle === 'annual' ? (monthlyPerVenue * 12 * vCount) : (monthlyPerVenue * vCount);
-    } else {
-      basePrice = billingCycle === 'annual' ? (planConfig.annualPrice || planConfig.price || 0) : (planConfig.price || 0);
+    const target = await resolveAndValidateTargetEntity({ ctx, venueId, serviceId, entityId });
+    if (target.error) {
+      return res.status(404).json({ success: false, message: target.error });
     }
-
-    const gstRate = 0.18; // 18% GST exclusive
-    const taxAmount = Math.round(basePrice * gstRate);
-    const totalAmount = basePrice + taxAmount;
 
     const razorpay = new Razorpay({
       key_id: process.env.RAZORPAY_KEY_ID,
@@ -243,21 +611,24 @@ exports.createSubscriptionOrder = async (req, res) => {
     });
 
     const receipt = `SUB_${Date.now().toString().slice(-8)}_${Math.floor(Math.random() * 1000)}`;
-
     const options = {
-      amount: Math.round(totalAmount * 100), // in paise
+      amount: Math.round(pricing.totalAmount * 100),
       currency: 'INR',
       receipt,
       notes: {
-        subscriptionType: 'venue_owner',
-        plan,
-        billingCycle,
-        venueCount: plan === 'custom' ? venueCount : undefined,
-        ownerId: req.user._id.toString(),
-        ownerEmail: req.user.email,
-        basePrice,
-        taxAmount,
-        totalAmount
+        subscriptionType: ctx.role === 'vendor' ? 'vendor_service' : 'venue_owner',
+        subscriberRole: ctx.role,
+        targetType: target.targetType,
+        venueId: target.venueId ? String(target.venueId) : '',
+        serviceId: target.serviceId ? String(target.serviceId) : '',
+        targetTitle: target.targetTitle,
+        plan: pricing.planKey,
+        billingCycle: pricing.planKey,
+        ownerId: String(ctx.userId),
+        ownerEmail: req.user.email || '',
+        basePrice: pricing.basePrice,
+        taxAmount: pricing.taxAmount,
+        totalAmount: pricing.totalAmount
       }
     };
 
@@ -266,30 +637,33 @@ exports.createSubscriptionOrder = async (req, res) => {
     let attemptId = null;
     try {
       const attempt = await PaymentAttempt.create({
-        user: req.user._id,
+        user: ctx.userId,
         userSnapshot: {
           userId: req.user.userId || '',
           name: req.user.name || '',
           email: req.user.email || '',
           phone: req.user.phone || '',
-          role: req.user.role || 'owner'
+          role: ctx.role
         },
         type: 'subscription',
         status: 'initiated',
-        targetTitle: `${planConfig.name} (${billingCycle})`,
-        targetId: plan,
-        amount: Number(totalAmount) || 0,
+        targetTitle: `${pricing.planConfig.name} — ${target.targetTitle}`,
+        targetId: String(target.venueId || target.serviceId || pricing.planKey),
+        amount: Number(pricing.totalAmount) || 0,
         currency: 'INR',
         razorpayOrderId: order.id,
         bookingPayload: {
-          ownerId: req.user._id.toString(),
-          plan,
-          planName: planConfig.name,
-          billingCycle,
-          customVenuesCount: plan === 'custom' ? parseInt(venueCount, 10) || (planConfig.minVenues || 8) : null,
-          basePrice,
-          taxAmount,
-          totalAmount
+          ownerId: String(ctx.userId),
+          subscriberRole: ctx.role,
+          targetType: target.targetType,
+          venueId: target.venueId ? String(target.venueId) : null,
+          serviceId: target.serviceId ? String(target.serviceId) : null,
+          plan: pricing.planKey,
+          planName: pricing.planConfig.name,
+          billingCycle: pricing.planKey,
+          basePrice: pricing.basePrice,
+          taxAmount: pricing.taxAmount,
+          totalAmount: pricing.totalAmount
         }
       });
       attemptId = attempt._id;
@@ -300,17 +674,26 @@ exports.createSubscriptionOrder = async (req, res) => {
     res.json({
       success: true,
       attemptId,
-      order,
-      planDetails: {
-        plan,
-        billingCycle,
-        basePrice,
-        taxAmount,
-        totalAmount,
-        planName: planConfig.name,
-        badge: planConfig.badge
+      orderId: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      key: process.env.RAZORPAY_KEY_ID,
+      target: {
+        subscriberRole: ctx.role,
+        targetType: target.targetType,
+        venueId: target.venueId,
+        serviceId: target.serviceId,
+        targetTitle: target.targetTitle
       },
-      key: process.env.RAZORPAY_KEY_ID
+      planDetails: {
+        plan: pricing.planKey,
+        billingCycle: pricing.planKey,
+        basePrice: pricing.basePrice,
+        taxAmount: pricing.taxAmount,
+        totalAmount: pricing.totalAmount,
+        planName: pricing.planConfig.name,
+        durationDays: pricing.durationDays
+      }
     });
   } catch (error) {
     console.error('Create subscription order error:', error);
@@ -318,74 +701,75 @@ exports.createSubscriptionOrder = async (req, res) => {
   }
 };
 
-// @desc    Verify Razorpay Payment and Activate Subscription
+// @desc    Verify Razorpay Payment & Activate Venue-wise / Service-wise Subscription
 // @route   POST /api/subscription/verify
-// @access  Private (Owner)
+// @access  Private (Owner, Vendor & permitted staff)
 exports.verifySubscriptionPayment = async (req, res) => {
   try {
+    const ctx = resolveSubscriberContext(req);
     const {
       razorpay_order_id,
       razorpay_payment_id,
       razorpay_signature,
       plan,
-      billingCycle = 'monthly',
-      venueCount
+      venueId,
+      serviceId,
+      entityId
     } = req.body;
 
-    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature || !plan) {
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return res.status(400).json({ success: false, message: 'Missing payment details' });
     }
 
-    // Verify signature
-    const sign = `${razorpay_order_id}|${razorpay_payment_id}`;
     const expectedSign = crypto
       .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-      .update(sign)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
       .digest('hex');
 
     if (razorpay_signature !== expectedSign) {
       return res.status(400).json({ success: false, message: 'Invalid payment signature' });
     }
 
-    let planConfig = await SubscriptionPlan.findOne({ planId: plan });
-    if (!planConfig) {
-      planConfig = SUBSCRIPTION_PLANS[plan];
-    }
-    if (!planConfig) {
-      return res.status(400).json({ success: false, message: 'Invalid plan selected' });
+    const pricing = await computePlanPriceAndConfig(plan);
+    if (pricing.error) {
+      return res.status(400).json({ success: false, message: pricing.error });
     }
 
-    const durationDays = billingCycle === 'annual' ? 365 : (planConfig.durationDays || 30);
+    const target = await resolveAndValidateTargetEntity({ ctx, venueId, serviceId, entityId });
+    if (target.error) {
+      return res.status(404).json({ success: false, message: target.error });
+    }
+
     const now = new Date();
-    const expiryDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
+    const expiryDate = new Date(now.getTime() + pricing.durationDays * 24 * 60 * 60 * 1000);
 
-    // Expire any existing active subscriptions for this owner
-    await Subscription.updateMany(
-      { owner: req.user._id, status: 'active' },
-      { $set: { status: 'expired' } }
-    );
-
-    let basePrice = billingCycle === 'annual' ? (planConfig.annualPrice || planConfig.price || 0) : (planConfig.price || 0);
-    let customVenuesCount = null;
-    if (plan === 'custom') {
-      const minV = planConfig.minVenues || 8;
-      customVenuesCount = Math.max(minV, parseInt(venueCount) || minV);
-      const monthlyPerVenue = planConfig.perVenueMonthlyPrice || 90;
-      basePrice = billingCycle === 'annual' ? (monthlyPerVenue * 12 * customVenuesCount) : (monthlyPerVenue * customVenuesCount);
+    // Expire previous active subscription ONLY for this same target venue/service
+    const expireFilter = { owner: ctx.userId, status: 'active' };
+    if (target.venueId) {
+      expireFilter.venue = target.venueId;
+    } else if (target.serviceId) {
+      expireFilter.service = target.serviceId;
+    } else {
+      expireFilter.subscriberRole = ctx.role;
+      expireFilter.venue = null;
+      expireFilter.service = null;
     }
-    const taxAmount = Math.round(basePrice * 0.18);
-    const totalAmount = basePrice + taxAmount;
+    await Subscription.updateMany(expireFilter, { $set: { status: 'expired' } });
+
     const subscriptionId = `SUB-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const newSub = await Subscription.create({
-      owner: req.user._id,
+      owner: ctx.userId,
+      subscriberRole: ctx.role,
+      targetType: target.targetType,
+      venue: target.venueId,
+      service: target.serviceId,
       subscriptionId,
-      plan,
-      customVenuesCount,
-      billingCycle,
-      amount: basePrice,
-      taxAmount,
-      totalAmount,
+      plan: pricing.planKey,
+      billingCycle: pricing.planKey,
+      amount: pricing.basePrice,
+      taxAmount: pricing.taxAmount,
+      totalAmount: pricing.totalAmount,
       status: 'active',
       startDate: now,
       expiryDate,
@@ -404,22 +788,24 @@ exports.verifySubscriptionPayment = async (req, res) => {
       { $set: { status: 'paid', razorpayPaymentId: razorpay_payment_id, createdRecordId: String(newSub._id) } }
     ).catch(() => {});
 
-    try { require('../utils/cache').delByPrefix('venues:'); } catch (_) {}
+    try {
+      const cache = require('../utils/cache');
+      cache.delByPrefix('venues:');
+      cache.delByPrefix('public:vendor-services:');
+    } catch (_) {}
 
-    // Fire non-blocking subscription activation email + certificate link
-    Venue.find({ owner: req.user._id }).select('businessName').lean()
-      .then((ownerVenues) => sendSubscriptionActivationEmail({
-        ownerEmail: req.user.email,
-        ownerName: req.user.name,
-        subscription: newSub,
-        planName: planConfig.name,
-        venueNames: (ownerVenues || []).map(v => v.businessName).filter(Boolean)
-      }))
-      .catch(() => {});
+    const recipientUser = await User.findById(ctx.userId).select('email name').lean().catch(() => null);
+    sendSubscriptionActivationEmail({
+      ownerEmail: recipientUser?.email || req.user.email,
+      ownerName: recipientUser?.name || req.user.name,
+      subscription: newSub,
+      planName: pricing.planConfig.name,
+      venueNames: target.targetTitle ? [target.targetTitle] : []
+    }).catch(() => {});
 
     res.json({
       success: true,
-      message: `Congratulations! Your ${planConfig.name} is now active.`,
+      message: `${pricing.planConfig.name} activated for ${target.targetTitle}!`,
       subscription: newSub
     });
   } catch (error) {
@@ -428,13 +814,24 @@ exports.verifySubscriptionPayment = async (req, res) => {
   }
 };
 
-// @desc    Get full subscription & payment history for logged-in owner
+// @desc    Get full subscription & payment history for logged-in owner or vendor
 // @route   GET /api/subscription/my-history
-// @access  Private (Owner)
+// @access  Private (Owner, Vendor & permitted staff)
 exports.getOwnerSubscriptionHistory = async (req, res) => {
   try {
-    const history = await Subscription.find({ owner: req.user._id })
+    const ctx = resolveSubscriberContext(req);
+    const roleFilter = ctx.role === 'vendor'
+      ? { subscriberRole: 'vendor' }
+      : { $or: [{ subscriberRole: 'owner' }, { subscriberRole: { $exists: false } }] };
+
+    const query = { owner: ctx.userId, ...roleFilter };
+    if (req.query.venueId) query.venue = req.query.venueId;
+    if (req.query.serviceId) query.service = req.query.serviceId;
+
+    const history = await Subscription.find(query)
       .populate('assignedByAdmin', 'name email')
+      .populate('venue', 'businessName location.city sku')
+      .populate('service', 'title category location.city')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -447,10 +844,16 @@ exports.getOwnerSubscriptionHistory = async (req, res) => {
       planNameMap[p.planId || p.id] = p.name;
     });
 
-    const enriched = history.map((item) => ({
-      ...item,
-      planName: planNameMap[item.plan] || item.plan
-    }));
+    const enriched = history.map((item) => {
+      const normalized = normalizePlanKey(item.plan);
+      const targetName = item.venue?.businessName || item.service?.title || 'Account';
+      return {
+        ...item,
+        normalizedPlan: normalized,
+        planName: planNameMap[normalized] || planNameMap[item.plan] || item.plan,
+        targetName
+      };
+    });
 
     res.json({
       success: true,
@@ -464,99 +867,98 @@ exports.getOwnerSubscriptionHistory = async (req, res) => {
 
 // @desc    Create Razorpay Recurring Subscription (AutoPay e-Mandate / UPI Autopay)
 // @route   POST /api/subscription/create-autopay
-// @access  Private (Owner)
+// @access  Private (Owner, Vendor & permitted staff)
 exports.createAutopaySubscription = async (req, res) => {
   try {
-    const { plan, billingCycle = 'monthly', venueCount = 8 } = req.body;
-    if (!plan || plan === 'starter') {
+    const ctx = resolveSubscriberContext(req);
+    const { plan, venueId, serviceId, entityId } = req.body;
+
+    const pricing = await computePlanPriceAndConfig(plan);
+    if (pricing.error) {
       return res.status(400).json({ success: false, message: 'AutoPay is only available for paid plans' });
     }
 
-    let planConfig = await SubscriptionPlan.findOne({ planId: plan });
-    if (!planConfig) planConfig = SUBSCRIPTION_PLANS[plan];
-    if (!planConfig) {
-      return res.status(400).json({ success: false, message: 'Invalid subscription plan' });
+    const target = await resolveAndValidateTargetEntity({ ctx, venueId, serviceId, entityId });
+    if (target.error) {
+      return res.status(404).json({ success: false, message: target.error });
     }
-
-    let basePrice = 0;
-    let customVenues = null;
-    if (plan === 'pro') {
-      basePrice = billingCycle === 'annual' ? (planConfig.annualPrice || 2999) : (planConfig.price || 299);
-    } else if (plan === 'business') {
-      basePrice = billingCycle === 'annual' ? (planConfig.annualPrice || 6999) : (planConfig.price || 699);
-    } else if (plan === 'custom') {
-      const minV = planConfig.minVenues || 8;
-      customVenues = Math.max(minV, parseInt(venueCount, 10) || minV);
-      const monthlyPerVenue = planConfig.perVenueMonthlyPrice || 90;
-      basePrice = billingCycle === 'annual' ? (monthlyPerVenue * 12 * customVenues) : (monthlyPerVenue * customVenues);
-    } else {
-      basePrice = billingCycle === 'annual' ? (planConfig.annualPrice || planConfig.price || 0) : (planConfig.price || 0);
-    }
-
-    const taxAmount = Math.round(basePrice * 0.18);
-    const totalAmount = basePrice + taxAmount;
 
     const razorpay = new Razorpay({
       key_id: process.env.RAZORPAY_KEY_ID,
       key_secret: process.env.RAZORPAY_KEY_SECRET
     });
 
+    const rzpPeriodMap = {
+      monthly: { period: 'monthly', interval: 1, total_count: 120 },
+      quarterly: { period: 'monthly', interval: 3, total_count: 40 },
+      half_yearly: { period: 'monthly', interval: 6, total_count: 20 },
+      yearly: { period: 'yearly', interval: 1, total_count: 10 }
+    };
+    const rzpSchedule = rzpPeriodMap[pricing.planKey] || rzpPeriodMap.monthly;
+
     const rzpPlan = await razorpay.plans.create({
-      period: billingCycle === 'annual' ? 'yearly' : 'monthly',
-      interval: 1,
+      period: rzpSchedule.period,
+      interval: rzpSchedule.interval,
       item: {
-        name: `RentalMeet ${planConfig.name} (${billingCycle})`,
-        amount: Math.round(totalAmount * 100),
+        name: `RentalMeet ${pricing.planConfig.name} — ${target.targetTitle}`,
+        amount: Math.round(pricing.totalAmount * 100),
         currency: 'INR',
-        description: customVenues ? `${customVenues} Venues AutoPay` : `${planConfig.name} AutoPay`
+        description: `${pricing.planConfig.name} AutoPay (${target.targetTitle})`
       }
     });
 
     const rzpSub = await razorpay.subscriptions.create({
       plan_id: rzpPlan.id,
-      total_count: billingCycle === 'annual' ? 10 : 120,
+      total_count: rzpSchedule.total_count,
       quantity: 1,
       customer_notify: 1,
       notes: {
-        subscriptionType: 'venue_owner',
-        plan,
-        billingCycle,
-        venueCount: customVenues || undefined,
-        ownerId: req.user._id.toString(),
-        ownerEmail: req.user.email,
-        basePrice,
-        taxAmount,
-        totalAmount
+        subscriptionType: ctx.role === 'vendor' ? 'vendor_service' : 'venue_owner',
+        subscriberRole: ctx.role,
+        targetType: target.targetType,
+        venueId: target.venueId ? String(target.venueId) : '',
+        serviceId: target.serviceId ? String(target.serviceId) : '',
+        targetTitle: target.targetTitle,
+        plan: pricing.planKey,
+        billingCycle: pricing.planKey,
+        ownerId: String(ctx.userId),
+        ownerEmail: req.user.email || '',
+        basePrice: pricing.basePrice,
+        taxAmount: pricing.taxAmount,
+        totalAmount: pricing.totalAmount
       }
     });
 
     let attemptId = null;
     try {
       const attempt = await PaymentAttempt.create({
-        user: req.user._id,
+        user: ctx.userId,
         userSnapshot: {
           userId: req.user.userId || '',
           name: req.user.name || '',
           email: req.user.email || '',
           phone: req.user.phone || '',
-          role: req.user.role || 'owner'
+          role: ctx.role
         },
         type: 'subscription',
         status: 'initiated',
-        targetTitle: `${planConfig.name} (${billingCycle} AutoPay)`,
-        targetId: plan,
-        amount: Number(totalAmount) || 0,
+        targetTitle: `${pricing.planConfig.name} (${target.targetTitle} AutoPay)`,
+        targetId: String(target.venueId || target.serviceId || pricing.planKey),
+        amount: Number(pricing.totalAmount) || 0,
         currency: 'INR',
         razorpaySubscriptionId: rzpSub.id,
         bookingPayload: {
-          ownerId: req.user._id.toString(),
-          plan,
-          planName: planConfig.name,
-          billingCycle,
-          customVenuesCount: plan === 'custom' ? parseInt(venueCount, 10) || (planConfig.minVenues || 8) : null,
-          basePrice,
-          taxAmount,
-          totalAmount,
+          ownerId: String(ctx.userId),
+          subscriberRole: ctx.role,
+          targetType: target.targetType,
+          venueId: target.venueId ? String(target.venueId) : null,
+          serviceId: target.serviceId ? String(target.serviceId) : null,
+          plan: pricing.planKey,
+          planName: pricing.planConfig.name,
+          billingCycle: pricing.planKey,
+          basePrice: pricing.basePrice,
+          taxAmount: pricing.taxAmount,
+          totalAmount: pricing.totalAmount,
           razorpayPlanId: rzpPlan.id
         }
       });
@@ -571,13 +973,14 @@ exports.createAutopaySubscription = async (req, res) => {
       subscriptionId: rzpSub.id,
       razorpayPlanId: rzpPlan.id,
       key: process.env.RAZORPAY_KEY_ID,
+      target,
       planDetails: {
-        plan,
-        billingCycle,
-        basePrice,
-        taxAmount,
-        totalAmount,
-        planName: planConfig.name
+        plan: pricing.planKey,
+        billingCycle: pricing.planKey,
+        basePrice: pricing.basePrice,
+        taxAmount: pricing.taxAmount,
+        totalAmount: pricing.totalAmount,
+        planName: pricing.planConfig.name
       }
     });
   } catch (error) {
@@ -586,19 +989,21 @@ exports.createAutopaySubscription = async (req, res) => {
   }
 };
 
-// @desc    Verify Razorpay AutoPay Mandate & Activate Subscription
+// @desc    Verify Razorpay AutoPay Mandate & Activate Venue-wise / Service-wise Subscription
 // @route   POST /api/subscription/verify-autopay
-// @access  Private (Owner)
+// @access  Private (Owner, Vendor & permitted staff)
 exports.verifyAutopaySubscription = async (req, res) => {
   try {
+    const ctx = resolveSubscriberContext(req);
     const {
       razorpay_payment_id,
       razorpay_subscription_id,
       razorpay_signature,
       razorpayPlanId = null,
       plan,
-      billingCycle = 'monthly',
-      venueCount
+      venueId,
+      serviceId,
+      entityId
     } = req.body;
 
     if (!razorpay_payment_id || !razorpay_subscription_id || !razorpay_signature || !plan) {
@@ -614,43 +1019,45 @@ exports.verifyAutopaySubscription = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid AutoPay payment signature' });
     }
 
-    let planConfig = await SubscriptionPlan.findOne({ planId: plan });
-    if (!planConfig) planConfig = SUBSCRIPTION_PLANS[plan];
-    if (!planConfig) {
+    const pricing = await computePlanPriceAndConfig(plan);
+    if (pricing.error) {
       return res.status(400).json({ success: false, message: 'Invalid plan selected' });
     }
 
-    const durationDays = billingCycle === 'annual' ? 365 : (planConfig.durationDays || 30);
-    const now = new Date();
-    const expiryDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
-
-    await Subscription.updateMany(
-      { owner: req.user._id, status: 'active' },
-      { $set: { status: 'expired' } }
-    );
-
-    let basePrice = billingCycle === 'annual' ? (planConfig.annualPrice || planConfig.price || 0) : (planConfig.price || 0);
-    let customVenuesCount = null;
-    if (plan === 'custom') {
-      const minV = planConfig.minVenues || 8;
-      customVenuesCount = Math.max(minV, parseInt(venueCount, 10) || minV);
-      const monthlyPerVenue = planConfig.perVenueMonthlyPrice || 90;
-      basePrice = billingCycle === 'annual' ? (monthlyPerVenue * 12 * customVenuesCount) : (monthlyPerVenue * customVenuesCount);
+    const target = await resolveAndValidateTargetEntity({ ctx, venueId, serviceId, entityId });
+    if (target.error) {
+      return res.status(404).json({ success: false, message: target.error });
     }
 
-    const taxAmount = Math.round(basePrice * 0.18);
-    const totalAmount = basePrice + taxAmount;
+    const now = new Date();
+    const expiryDate = new Date(now.getTime() + pricing.durationDays * 24 * 60 * 60 * 1000);
+
+    const expireFilter = { owner: ctx.userId, status: 'active' };
+    if (target.venueId) {
+      expireFilter.venue = target.venueId;
+    } else if (target.serviceId) {
+      expireFilter.service = target.serviceId;
+    } else {
+      expireFilter.subscriberRole = ctx.role;
+      expireFilter.venue = null;
+      expireFilter.service = null;
+    }
+    await Subscription.updateMany(expireFilter, { $set: { status: 'expired' } });
+
     const subscriptionId = `SUB-AUTO-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const newSub = await Subscription.create({
-      owner: req.user._id,
+      owner: ctx.userId,
+      subscriberRole: ctx.role,
+      targetType: target.targetType,
+      venue: target.venueId,
+      service: target.serviceId,
       subscriptionId,
-      plan,
-      customVenuesCount,
-      billingCycle,
-      amount: basePrice,
-      taxAmount,
-      totalAmount,
+      plan: pricing.planKey,
+      billingCycle: pricing.planKey,
+      amount: pricing.basePrice,
+      taxAmount: pricing.taxAmount,
+      totalAmount: pricing.totalAmount,
       status: 'active',
       startDate: now,
       expiryDate,
@@ -673,21 +1080,24 @@ exports.verifyAutopaySubscription = async (req, res) => {
       { $set: { status: 'paid', razorpayPaymentId: razorpay_payment_id, createdRecordId: String(newSub._id) } }
     ).catch(() => {});
 
-    try { require('../utils/cache').delByPrefix('venues:'); } catch (_) {}
+    try {
+      const cache = require('../utils/cache');
+      cache.delByPrefix('venues:');
+      cache.delByPrefix('public:vendor-services:');
+    } catch (_) {}
 
-    Venue.find({ owner: req.user._id }).select('businessName').lean()
-      .then((ownerVenues) => sendSubscriptionActivationEmail({
-        ownerEmail: req.user.email,
-        ownerName: req.user.name,
-        subscription: newSub,
-        planName: planConfig.name,
-        venueNames: (ownerVenues || []).map(v => v.businessName).filter(Boolean)
-      }))
-      .catch(() => {});
+    const recipientUser = await User.findById(ctx.userId).select('email name').lean().catch(() => null);
+    sendSubscriptionActivationEmail({
+      ownerEmail: recipientUser?.email || req.user.email,
+      ownerName: recipientUser?.name || req.user.name,
+      subscription: newSub,
+      planName: pricing.planConfig.name,
+      venueNames: target.targetTitle ? [target.targetTitle] : []
+    }).catch(() => {});
 
     res.json({
       success: true,
-      message: `AutoPay activated! Your ${planConfig.name} will renew automatically.`,
+      message: `AutoPay activated for ${target.targetTitle}! Your ${pricing.planConfig.name} will renew automatically.`,
       subscription: newSub
     });
   } catch (error) {
@@ -698,15 +1108,21 @@ exports.verifyAutopaySubscription = async (req, res) => {
 
 // @desc    Cancel / Disable AutoPay at end of current billing cycle
 // @route   POST /api/subscription/cancel-autopay
-// @access  Private (Owner)
+// @access  Private (Owner, Vendor & permitted staff)
 exports.cancelAutopaySubscription = async (req, res) => {
   try {
-    const activeSub = await Subscription.findOne({
-      owner: req.user._id,
+    const ctx = resolveSubscriberContext(req);
+    const { venueId, serviceId } = req.body || {};
+
+    const filter = {
+      owner: ctx.userId,
       status: 'active',
       autoRenew: true
-    }).sort({ createdAt: -1 });
+    };
+    if (venueId) filter.venue = venueId;
+    if (serviceId) filter.service = serviceId;
 
+    const activeSub = await Subscription.findOne(filter).sort({ createdAt: -1 });
     if (!activeSub) {
       return res.status(404).json({ success: false, message: 'No active AutoPay subscription found' });
     }
@@ -727,9 +1143,10 @@ exports.cancelAutopaySubscription = async (req, res) => {
     activeSub.autopayStatus = 'cancelled';
     await activeSub.save();
 
+    const recipientUser = await User.findById(ctx.userId).select('email name').lean().catch(() => null);
     sendSubscriptionAutopayCancelledEmail({
-      ownerEmail: req.user.email,
-      ownerName: req.user.name,
+      ownerEmail: recipientUser?.email || req.user.email,
+      ownerName: recipientUser?.name || req.user.name,
       subscription: activeSub
     }).catch(() => {});
 
@@ -745,3 +1162,7 @@ exports.cancelAutopaySubscription = async (req, res) => {
 };
 
 exports.getActiveOwnerSubscription = getActiveOwnerSubscription;
+exports.getEffectiveEntitySubscription = getEffectiveEntitySubscription;
+exports.hasAnyPaidSubscription = hasAnyPaidSubscription;
+exports.getMonthlyUsageForEntity = getMonthlyUsageForEntity;
+exports.getIstMonthBounds = getIstMonthBounds;

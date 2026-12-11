@@ -1,6 +1,13 @@
 const express = require('express');
 const router = express.Router();
-const { protect, authorize, checkOwnerPermission, resolveOwnerScope } = require('../middleware/auth');
+const {
+  protect,
+  authorize,
+  checkOwnerPermission,
+  resolveOwnerScope,
+  checkVendorPermission,
+  resolveVendorScope
+} = require('../middleware/auth');
 const {
   getPlans,
   getOwnerSubscriptionStatus,
@@ -12,17 +19,31 @@ const {
   cancelAutopaySubscription
 } = require('../controllers/subscriptionController');
 
-// Public: view all subscription plans
+const resolveSubscriberScope = (req, res, next) => {
+  if (req.user?.role === 'vendor' || req.user?.role === 'vendor_staff') {
+    return resolveVendorScope(req, res, next);
+  }
+  return resolveOwnerScope(req, res, next);
+};
+
+const checkSubscriberPermission = (req, res, next) => {
+  if (req.user?.role === 'vendor' || req.user?.role === 'vendor_staff') {
+    return checkVendorPermission('subscription')(req, res, next);
+  }
+  return checkOwnerPermission('subscription')(req, res, next);
+};
+
+// Public: view all 5-tier subscription plans
 router.get('/plans', getPlans);
 
-// Private (Owner + permitted owner_staff)
-router.get('/my-status', protect, authorize('owner'), resolveOwnerScope, getOwnerSubscriptionStatus);
-router.get('/my-history', protect, authorize('owner'), checkOwnerPermission('subscription'), resolveOwnerScope, getOwnerSubscriptionHistory);
-router.post('/create-order', protect, authorize('owner'), checkOwnerPermission('subscription'), resolveOwnerScope, createSubscriptionOrder);
-router.post('/verify', protect, authorize('owner'), checkOwnerPermission('subscription'), resolveOwnerScope, verifySubscriptionPayment);
-router.post('/verify-payment', protect, authorize('owner'), checkOwnerPermission('subscription'), resolveOwnerScope, verifySubscriptionPayment);
-router.post('/create-autopay', protect, authorize('owner'), checkOwnerPermission('subscription'), resolveOwnerScope, createAutopaySubscription);
-router.post('/verify-autopay', protect, authorize('owner'), checkOwnerPermission('subscription'), resolveOwnerScope, verifyAutopaySubscription);
-router.post('/cancel-autopay', protect, authorize('owner'), checkOwnerPermission('subscription'), resolveOwnerScope, cancelAutopaySubscription);
+// Private (Owner/owner_staff OR Vendor/vendor_staff)
+router.get('/my-status', protect, authorize('owner', 'vendor'), resolveSubscriberScope, getOwnerSubscriptionStatus);
+router.get('/my-history', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, getOwnerSubscriptionHistory);
+router.post('/create-order', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, createSubscriptionOrder);
+router.post('/verify', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, verifySubscriptionPayment);
+router.post('/verify-payment', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, verifySubscriptionPayment);
+router.post('/create-autopay', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, createAutopaySubscription);
+router.post('/verify-autopay', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, verifyAutopaySubscription);
+router.post('/cancel-autopay', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, cancelAutopaySubscription);
 
 module.exports = router;

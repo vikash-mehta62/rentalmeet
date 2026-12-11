@@ -68,10 +68,24 @@ const commentSchema = new mongoose.Schema({
 });
 
 const mediaPostSchema = new mongoose.Schema({
+  targetType: {
+    type: String,
+    enum: ['venue', 'service'],
+    default: 'venue',
+    index: true
+  },
   venue: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Venue',
-    required: true,
+    required: false,
+    default: null,
+    index: true
+  },
+  service: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'VendorService',
+    required: false,
+    default: null,
     index: true
   },
   owner: {

@@ -37,12 +37,27 @@ exports.protect = async (req, res, next) => {
         });
       }
       req.isOwnerStaff = true;
+      req.isVendorStaff = false;
       req.staffUser = req.user;
       req.ownerPermissions = req.user.permissions || {};
       req.ownerId = req.user.staffOwner;
+    } else if (req.user.role === 'vendor_staff') {
+      if (req.user.isDeleted || req.user.isActive === false || !req.user.staffOwner) {
+        return res.status(403).json({
+          success: false,
+          message: 'Your staff account is deactivated. Please contact your Service Vendor.'
+        });
+      }
+      req.isOwnerStaff = false;
+      req.isVendorStaff = true;
+      req.staffUser = req.user;
+      req.vendorPermissions = req.user.permissions || {};
+      req.vendorId = req.user.staffOwner;
     } else {
       req.isOwnerStaff = false;
+      req.isVendorStaff = false;
       req.ownerId = req.user._id;
+      req.vendorId = req.user._id;
     }
     
     next();
@@ -85,6 +100,9 @@ exports.authorize = (...roles) => {
     if (roles.includes('owner') && !roles.includes('owner_staff')) {
       allowedRoles.push('owner_staff');
     }
+    if (roles.includes('vendor') && !roles.includes('vendor_staff')) {
+      allowedRoles.push('vendor_staff');
+    }
     
     if (!allowedRoles.includes(req.user.role)) {
       return res.status(403).json({
@@ -121,6 +139,31 @@ exports.resolveOwnerScope = (req, res, next) => {
     req.user._id = req.ownerId;
     req.user.id = String(req.ownerId);
     req.user.role = 'owner';
+  }
+  next();
+};
+
+exports.checkVendorPermission = (permission) => {
+  return (req, res, next) => {
+    if (!req.isVendorStaff) return next();
+    const perms = req.vendorPermissions || req.staffUser?.permissions || req.user.permissions || {};
+    const required = Array.isArray(permission) ? permission : [permission];
+    const hasPerm = required.some((perm) => perms[perm] === true);
+    if (!hasPerm) {
+      return res.status(403).json({
+        success: false,
+        message: "You don't have permission to access this resource"
+      });
+    }
+    return next();
+  };
+};
+
+exports.resolveVendorScope = (req, res, next) => {
+  if (req.isVendorStaff && req.vendorId) {
+    req.user._id = req.vendorId;
+    req.user.id = String(req.vendorId);
+    req.user.role = 'vendor';
   }
   next();
 };

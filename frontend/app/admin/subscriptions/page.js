@@ -64,10 +64,12 @@ export default function AdminSubscriptionsPage() {
   const [ownerSearch, setOwnerSearch] = useState('');
   const [assignForm, setAssignForm] = useState({
     ownerId: '',
-    plan: 'pro',
+    subscriberRole: 'owner',
+    venueId: '',
+    serviceId: '',
+    plan: 'monthly',
     billingCycle: 'monthly',
     durationDays: 30,
-    customVenuesCount: 8,
     paymentStatus: 'paid',
     adminNote: ''
   });
@@ -368,10 +370,12 @@ export default function AdminSubscriptionsPage() {
         setOwnerSearch('');
         setAssignForm({
           ownerId: '',
-          plan: 'pro',
+          subscriberRole: 'owner',
+          venueId: '',
+          serviceId: '',
+          plan: 'monthly',
           billingCycle: 'monthly',
           durationDays: 30,
-          customVenuesCount: 8,
           paymentStatus: 'paid',
           adminNote: ''
         });
@@ -388,31 +392,41 @@ export default function AdminSubscriptionsPage() {
 
   const getPlanBadge = (planKey) => {
     switch (planKey) {
+      case 'yearly':
       case 'business':
+      case 'custom':
+        return (
+          <span className="px-2.5 py-1 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-black uppercase rounded-lg flex items-center gap-1 w-fit">
+            <Crown className="w-3 h-3 text-rose-500" />
+            Yearly Plan
+          </span>
+        );
+      case 'half_yearly':
+        return (
+          <span className="px-2.5 py-1 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-black uppercase rounded-lg flex items-center gap-1 w-fit">
+            <Sparkles className="w-3 h-3 text-amber-500" />
+            Half Yearly
+          </span>
+        );
+      case 'quarterly':
         return (
           <span className="px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-black uppercase rounded-lg flex items-center gap-1 w-fit">
             <Sparkles className="w-3 h-3 text-indigo-500" />
-            Business Premium
+            Quarterly
           </span>
         );
+      case 'monthly':
       case 'pro':
         return (
           <span className="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-black uppercase rounded-lg flex items-center gap-1 w-fit">
             <Crown className="w-3 h-3 text-emerald-500" />
-            Pro Plan
-          </span>
-        );
-      case 'custom':
-        return (
-          <span className="px-2.5 py-1 bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-black uppercase rounded-lg flex items-center gap-1 w-fit">
-            <Sliders className="w-3 h-3 text-amber-500" />
-            Custom Plan
+            Monthly Plan
           </span>
         );
       default:
         return (
           <span className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs font-black uppercase rounded-lg w-fit">
-            Starter (Free)
+            Free Plan
           </span>
         );
     }
@@ -607,41 +621,26 @@ export default function AdminSubscriptionsPage() {
                       <div className="px-6 pb-6 space-y-4 flex-1 flex flex-col justify-between">
                         {/* Pricing Display Card */}
                         <div className={`p-4 rounded-2xl border ${tierPalette.priceBox}`}>
-                          {p.planId === 'custom' ? (
-                            <div>
-                              <div className="flex items-baseline gap-1.5">
-                                <span className="text-3xl font-black tracking-tight text-slate-900 dark:text-white">₹{p.perVenueMonthlyPrice}</span>
-                                <span className="text-xs font-semibold text-slate-500">/ venue / mo</span>
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-baseline gap-1">
+                                <span className="text-3xl font-black tracking-tight text-slate-900 dark:text-white">
+                                  ₹{Number(p.offerPrice ?? p.price ?? 0).toLocaleString('en-IN')}
+                                </span>
+                                <span className="text-xs font-semibold text-slate-500">
+                                  {p.planId === 'free' ? '/Forever' : `/ ${p.durationDays || 30}d`}
+                                </span>
                               </div>
-                              <p className="text-[11px] text-slate-500 mt-1">Min {p.minVenues || 8} Venues • Volume Calculator</p>
-                            </div>
-                          ) : (
-                            <div>
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-baseline gap-1">
-                                  <span className="text-3xl font-black tracking-tight text-slate-900 dark:text-white">₹{p.price}</span>
-                                  <span className="text-xs font-semibold text-slate-500">/mo</span>
-                                </div>
-                                {moSavePct > 0 && (
-                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-black">
-                                    SAVE {moSavePct}%
-                                  </span>
-                                )}
-                              </div>
-                              {p.regularMonthlyPrice > p.price && (
-                                <p className="text-xs text-slate-400 line-through">₹{p.regularMonthlyPrice}/mo regular</p>
+                              {p.regularMonthlyPrice > (p.offerPrice ?? p.price ?? 0) && (
+                                <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">
+                                  50% OFF
+                                </span>
                               )}
-                              <div className="mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between text-xs">
-                                <span className="text-slate-500 font-medium">Annual Billing</span>
-                                <div className="flex items-center gap-1.5">
-                                  {p.regularAnnualPrice > p.annualPrice && (
-                                    <span className="text-[11px] line-through text-slate-400">₹{p.regularAnnualPrice}</span>
-                                  )}
-                                  <span className="font-black text-emerald-600 dark:text-emerald-400">₹{p.annualPrice}/yr</span>
-                                </div>
-                              </div>
                             </div>
-                          )}
+                            {p.regularMonthlyPrice > (p.offerPrice ?? p.price ?? 0) && (
+                              <p className="text-xs text-slate-400 line-through">₹{Number(p.regularMonthlyPrice).toLocaleString('en-IN')}/- regular</p>
+                            )}
+                          </div>
                         </div>
 
                         {/* Compact 2x2 Limits Grid */}
@@ -737,21 +736,21 @@ export default function AdminSubscriptionsPage() {
 
               <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
                 <div className="flex items-center justify-between text-slate-500 mb-2">
-                  <span className="text-xs font-bold uppercase tracking-wider">Pro Subscribers</span>
+                  <span className="text-xs font-bold uppercase tracking-wider">Monthly &amp; Quarterly</span>
                   <Crown className="w-4 h-4 text-emerald-500" />
                 </div>
                 <p className="text-2xl font-black text-emerald-600">
-                  {stats?.proCount || 0}
+                  {(stats?.monthlyCount || 0) + (stats?.quarterlyCount || 0)}
                 </p>
               </div>
 
               <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
                 <div className="flex items-center justify-between text-slate-500 mb-2">
-                  <span className="text-xs font-bold uppercase tracking-wider">Business Premium</span>
-                  <Sparkles className="w-4 h-4 text-indigo-500" />
+                  <span className="text-xs font-bold uppercase tracking-wider">Half Yearly &amp; Yearly</span>
+                  <Sparkles className="w-4 h-4 text-rose-500" />
                 </div>
-                <p className="text-2xl font-black text-indigo-600">
-                  {stats?.businessCount || 0}
+                <p className="text-2xl font-black text-rose-600">
+                  {(stats?.halfYearlyCount || 0) + (stats?.yearlyCount || 0)}
                 </p>
               </div>
 
@@ -770,7 +769,7 @@ export default function AdminSubscriptionsPage() {
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wider pl-1">Filter Plan:</span>
-                {['all', 'starter', 'pro', 'business', 'custom'].map((p) => (
+                {['all', 'free', 'monthly', 'quarterly', 'half_yearly', 'yearly'].map((p) => (
                   <button
                     key={p}
                     onClick={() => {
@@ -783,7 +782,7 @@ export default function AdminSubscriptionsPage() {
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
                     }`}
                   >
-                    {p}
+                    {p.replace('_', ' ')}
                   </button>
                 ))}
               </div>
@@ -863,6 +862,11 @@ export default function AdminSubscriptionsPage() {
                               </span>
                             )}
                             <p className="text-[11px] text-slate-400">{sub.owner?.email} • {sub.owner?.phone}</p>
+                            {(sub.venue?.businessName || sub.service?.title) && (
+                              <p className="text-[11px] font-bold text-rose-600 mt-0.5">
+                                {sub.service ? `Service: ${sub.service.title}` : `Venue: ${sub.venue.businessName}`}
+                              </p>
+                            )}
                           </td>
                           <td className="px-4 py-3.5">
                             {getPlanBadge(sub.plan)}
@@ -1408,71 +1412,117 @@ export default function AdminSubscriptionsPage() {
                       o.email?.toLowerCase().includes(q) ||
                       o.phone?.includes(q) ||
                       o.venueNames?.some((vn) => vn.toLowerCase().includes(q)) ||
+                      o.serviceTitles?.some((st) => st.toLowerCase().includes(q)) ||
                       o.venueIds?.some((vid) => vid.toLowerCase().includes(q))
                     );
                   });
+                  const selectedPartner = ownersList.find((o) => o._id === assignForm.ownerId) || null;
+                  const partnerVenues = selectedPartner?.venues || [];
+                  const partnerServices = selectedPartner?.services || [];
+
+                  const handlePartnerSelect = (id) => {
+                    const pObj = ownersList.find((o) => o._id === id);
+                    const subRole = pObj?.role === 'vendor' ? 'vendor' : 'owner';
+                    setAssignForm((p) => ({
+                      ...p,
+                      ownerId: id,
+                      subscriberRole: subRole,
+                      venueId: subRole === 'owner' ? (pObj?.venues?.[0]?._id || '') : '',
+                      serviceId: subRole === 'vendor' ? (pObj?.services?.[0]?._id || '') : ''
+                    }));
+                  };
 
                   return (
-                    <div>
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
-                        Search &amp; Select Venue Owner *
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Type owner name, venue name, RM-OWN / RM-VEN ID, email or phone..."
-                        value={ownerSearch}
-                        onChange={(e) => setOwnerSearch(e.target.value)}
-                        className="w-full px-3.5 py-2 mb-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500"
-                      />
-                      {q && (
-                        <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                          {filteredOwners.length === 0 ? (
-                            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                              No matching owner or venue found for &quot;{ownerSearch}&quot;.
-                            </span>
+                    <div className="space-y-3">
+                      <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
+                          Search &amp; Select Partner (Owner or Vendor) *
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Type name, venue/service name, RM ID, email or phone..."
+                          value={ownerSearch}
+                          onChange={(e) => setOwnerSearch(e.target.value)}
+                          className="w-full px-3.5 py-2 mb-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500"
+                        />
+                        {q && (
+                          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                            {filteredOwners.length === 0 ? (
+                              <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                                No matching owner, vendor, venue or service found for &quot;{ownerSearch}&quot;.
+                              </span>
+                            ) : (
+                              filteredOwners.slice(0, 6).map((o) => {
+                                const isSelected = assignForm.ownerId === o._id;
+                                const tag = o.role === 'vendor' ? o.serviceTitles?.[0] : o.venueNames?.[0];
+                                return (
+                                  <button
+                                    key={o._id}
+                                    type="button"
+                                    onClick={() => handlePartnerSelect(o._id)}
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors text-left ${
+                                      isSelected
+                                        ? 'bg-primary-600 text-white border-primary-600'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-primary-400'
+                                    }`}
+                                  >
+                                    [{o.role}] {o.name}{tag ? ` • ${tag}` : ''}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                        <select
+                          required
+                          value={assignForm.ownerId}
+                          onChange={(e) => handlePartnerSelect(e.target.value)}
+                          className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold"
+                        >
+                          <option value="">
+                            {ownersLoading
+                              ? 'Loading owners & vendors...'
+                              : `-- Select Owner / Vendor (${filteredOwners.length}) --`}
+                          </option>
+                          {filteredOwners.map((o) => (
+                            <option key={o._id} value={o._id}>
+                              [{o.role?.toUpperCase()}] {o.name}
+                              {o.venueNames?.length > 0 ? ` [Venues: ${o.venueNames.join(', ')}]` : ''}
+                              {o.serviceTitles?.length > 0 ? ` [Services: ${o.serviceTitles.join(', ')}]` : ''}
+                              {o.userId ? ` (${o.userId})` : ''} — {o.phone || o.email}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {selectedPartner && (partnerVenues.length > 0 || partnerServices.length > 0) && (
+                        <div>
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
+                            Select Target {assignForm.subscriberRole === 'vendor' ? 'Service' : 'Venue'} *
+                          </label>
+                          {assignForm.subscriberRole === 'vendor' ? (
+                            <select
+                              value={assignForm.serviceId}
+                              onChange={(e) => setAssignForm((p) => ({ ...p, serviceId: e.target.value }))}
+                              className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold"
+                            >
+                              {partnerServices.map((s) => (
+                                <option key={s._id} value={s._id}>{s.title} ({s.category})</option>
+                              ))}
+                            </select>
                           ) : (
-                            filteredOwners.slice(0, 6).map((o) => {
-                              const isSelected = assignForm.ownerId === o._id;
-                              return (
-                                <button
-                                  key={o._id}
-                                  type="button"
-                                  onClick={() => setAssignForm((p) => ({ ...p, ownerId: o._id }))}
-                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors text-left ${
-                                    isSelected
-                                      ? 'bg-primary-600 text-white border-primary-600'
-                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-primary-400'
-                                  }`}
-                                >
-                                  {o.name}
-                                  {o.venueNames?.length > 0 ? ` • ${o.venueNames[0]}${o.venueNames.length > 1 ? ` +${o.venueNames.length - 1}` : ''}` : ''}
-                                </button>
-                              );
-                            })
+                            <select
+                              value={assignForm.venueId}
+                              onChange={(e) => setAssignForm((p) => ({ ...p, venueId: e.target.value }))}
+                              className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold"
+                            >
+                              {partnerVenues.map((v) => (
+                                <option key={v._id} value={v._id}>{v.businessName} {v.city ? `(${v.city})` : ''}</option>
+                              ))}
+                            </select>
                           )}
                         </div>
                       )}
-                      <select
-                        required
-                        value={assignForm.ownerId}
-                        onChange={(e) => setAssignForm((p) => ({ ...p, ownerId: e.target.value }))}
-                        className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold"
-                      >
-                        <option value="">
-                          {ownersLoading
-                            ? 'Loading venue owners...'
-                            : q
-                            ? `-- Select Venue Owner (${filteredOwners.length} match${filteredOwners.length === 1 ? '' : 'es'}) --`
-                            : '-- Select Venue Owner --'}
-                        </option>
-                        {filteredOwners.map((o) => (
-                          <option key={o._id} value={o._id}>
-                            {o.name}
-                            {o.venueNames?.length > 0 ? ` [${o.venueNames.join(', ')}]` : ''}
-                            {o.userId ? ` (${o.userId})` : ''} — {o.phone || o.email}
-                          </option>
-                        ))}
-                      </select>
                     </div>
                   );
                 })()}
@@ -1486,63 +1536,24 @@ export default function AdminSubscriptionsPage() {
                       value={assignForm.plan}
                       onChange={(e) => {
                         const nextPlan = e.target.value;
+                        const matchObj = plans.find((p) => p.planId === nextPlan);
                         setAssignForm((p) => ({
                           ...p,
                           plan: nextPlan,
-                          billingCycle: nextPlan === 'starter' ? 'free' : p.billingCycle === 'free' ? 'monthly' : p.billingCycle,
-                          durationDays: nextPlan === 'starter' ? 3650 : p.billingCycle === 'annual' ? 365 : 30
+                          billingCycle: nextPlan,
+                          durationDays: matchObj?.durationDays || (nextPlan === 'yearly' ? 365 : nextPlan === 'half_yearly' ? 180 : nextPlan === 'quarterly' ? 90 : nextPlan === 'free' ? 3650 : 30)
                         }));
                       }}
                       className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold"
                     >
                       {plans.map((p) => (
                         <option key={p.planId} value={p.planId}>
-                          {p.name}
+                          {p.name} (₹{Number(p.offerPrice ?? p.price ?? 0).toLocaleString('en-IN')})
                         </option>
                       ))}
                     </select>
                   </div>
 
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
-                      Billing Cycle
-                    </label>
-                    <select
-                      value={assignForm.billingCycle}
-                      disabled={assignForm.plan === 'starter'}
-                      onChange={(e) => {
-                        const cycle = e.target.value;
-                        setAssignForm((p) => ({
-                          ...p,
-                          billingCycle: cycle,
-                          durationDays: cycle === 'annual' ? 365 : 30
-                        }));
-                      }}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold disabled:opacity-50"
-                    >
-                      <option value="monthly">Monthly</option>
-                      <option value="annual">Annual (1 Year)</option>
-                      {assignForm.plan === 'starter' && <option value="free">Free Forever</option>}
-                    </select>
-                  </div>
-                </div>
-
-                {assignForm.plan === 'custom' && (
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
-                      Custom Venue Quota (Min 8 Venues)
-                    </label>
-                    <input
-                      type="number"
-                      min={8}
-                      value={assignForm.customVenuesCount}
-                      onChange={(e) => setAssignForm((p) => ({ ...p, customVenuesCount: Number(e.target.value) || 8 }))}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500"
-                    />
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
                       Duration (Days)
@@ -1555,21 +1566,21 @@ export default function AdminSubscriptionsPage() {
                       className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500"
                     />
                   </div>
+                </div>
 
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
-                      Payment Recording
-                    </label>
-                    <select
-                      value={assignForm.paymentStatus}
-                      disabled={assignForm.plan === 'starter'}
-                      onChange={(e) => setAssignForm((p) => ({ ...p, paymentStatus: e.target.value }))}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold disabled:opacity-50"
-                    >
-                      <option value="paid">Paid (Offline / Received)</option>
-                      <option value="free">Complimentary (Free VIP ₹0)</option>
-                    </select>
-                  </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 block">
+                    Payment Recording
+                  </label>
+                  <select
+                    value={assignForm.paymentStatus}
+                    disabled={assignForm.plan === 'free'}
+                    onChange={(e) => setAssignForm((p) => ({ ...p, paymentStatus: e.target.value }))}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold disabled:opacity-50"
+                  >
+                    <option value="paid">Paid (Offline / Received)</option>
+                    <option value="free">Complimentary (Free VIP ₹0)</option>
+                  </select>
                 </div>
 
                 <div>

@@ -3,9 +3,15 @@ const crypto = require('crypto');
 const OfflineBooking = require('../models/OfflineBooking');
 const Booking = require('../models/Booking');
 const Venue = require('../models/Venue');
+const VendorService = require('../models/VendorService');
+const ServiceBooking = require('../models/ServiceBooking');
 const User = require('../models/User');
 const { buildVenueTypeQueryRegex } = require('../utils/venueTypeHelper');
 const { sendOfflineBookingEmail } = require('../utils/emailService');
+const {
+  getEffectiveEntitySubscription,
+  getIstMonthBounds
+} = require('./subscriptionController');
 const {
   startOfDayIST,
   endOfDayIST,
@@ -76,16 +82,18 @@ exports.lookupCustomer = async (req, res) => {
 };
 
 // @route   POST /api/offline-bookings/check-availability
-// @desc    Check if venue is available on a specific date and slot
-// @access  Private (Owner / Admin)
+// @desc    Check if venue or service is available on a specific date and slot
+// @access  Private (Owner / Vendor / Admin)
 exports.checkAvailability = async (req, res) => {
   try {
-    const { venueId, eventDate, eventSlot, excludeBookingId } = req.body;
+    const { venueId, serviceId, eventDate, eventSlot, excludeBookingId } = req.body;
+    const isVendorMode = req.user.role === 'vendor' || req.user.role === 'vendor_staff' || Boolean(serviceId && !venueId);
+    const targetId = isVendorMode ? (serviceId || venueId) : venueId;
 
-    if (!venueId || !eventDate || !eventSlot) {
+    if (!targetId || !eventDate || !eventSlot) {
       return res.status(400).json({
         success: false,
-        message: 'venueId, eventDate, and eventSlot are required'
+        message: `${isVendorMode ? 'serviceId' : 'venueId'}, eventDate, and eventSlot are required`
       });
     }
 
@@ -93,7 +101,7 @@ exports.checkAvailability = async (req, res) => {
 
     // 1. Check Offline Bookings
     const offlineQuery = {
-      venue: venueId,
+      ...(isVendorMode ? { service: targetId } : { venue: targetId }),
       eventDate: { $gte: start, $lte: end },
       bookingStatus: { $in: ['Confirmed', 'Tentative'] }
     };
@@ -109,30 +117,46 @@ exports.checkAvailability = async (req, res) => {
         success: true,
         available: false,
         conflictType: 'OFFLINE_BOOKING',
-        message: `This venue already has an offline booking on this date for slot: ${eventSlot}`
+        message: `Already has an offline booking on this date for slot: ${eventSlot}`
       });
     }
 
     // 2. Check Online Bookings
-    const conflictingOnline = await Booking.find({
-      venue: venueId,
-      bookingDate: { $gte: start, $lte: end },
-      status: { $in: ['confirmed', 'pending'] }
-    });
-
-    if (conflictingOnline.length > 0) {
-      return res.json({
-        success: true,
-        available: false,
-        conflictType: 'ONLINE_BOOKING',
-        message: `This venue is already booked online on this date`
+    if (isVendorMode) {
+      const conflictingOnlineSvc = await ServiceBooking.find({
+        service: targetId,
+        eventDate: { $gte: start, $lte: end },
+        status: { $in: ['confirmed', 'pending'] }
       });
+      if (conflictingOnlineSvc.length > 0) {
+        return res.json({
+          success: true,
+          available: false,
+          conflictType: 'ONLINE_BOOKING',
+          message: 'This service already has an active online booking on this date'
+        });
+      }
+    } else {
+      const conflictingOnline = await Booking.find({
+        venue: targetId,
+        bookingDate: { $gte: start, $lte: end },
+        status: { $in: ['confirmed', 'pending'] }
+      });
+
+      if (conflictingOnline.length > 0) {
+        return res.json({
+          success: true,
+          available: false,
+          conflictType: 'ONLINE_BOOKING',
+          message: 'This venue is already booked online on this date'
+        });
+      }
     }
 
     return res.json({
       success: true,
       available: true,
-      message: 'Venue is available for booking'
+      message: `${isVendorMode ? 'Service' : 'Venue'} is available for booking`
     });
   } catch (error) {
     console.error('Error checking availability:', error);
@@ -141,12 +165,13 @@ exports.checkAvailability = async (req, res) => {
 };
 
 // @route   POST /api/offline-bookings
-// @desc    Create a new offline booking
-// @access  Private (Owner / Admin)
+// @desc    Create a new offline booking (Venue or Service)
+// @access  Private (Owner / Vendor / Admin)
 exports.createOfflineBooking = async (req, res) => {
   try {
     const {
       venue: venueId,
+      service: serviceId,
       hallName,
       customerPhone,
       customerName,
@@ -173,11 +198,13 @@ exports.createOfflineBooking = async (req, res) => {
       notes
     } = req.body;
 
-    // Basic Validation
-    if (!venueId || !customerPhone || !customerName || !eventDate || !eventSlot || !eventType || totalAmount === undefined) {
+    const isVendorMode = req.user.role === 'vendor' || req.user.role === 'vendor_staff' || Boolean(serviceId && !venueId);
+    const targetId = isVendorMode ? (serviceId || venueId) : venueId;
+
+    if (!targetId || !customerPhone || !customerName || !eventDate || !eventSlot || !eventType || totalAmount === undefined) {
       return res.status(400).json({
         success: false,
-        message: 'Please provide all mandatory fields (venue, customer phone, name, event date, slot, type, total amount)'
+        message: `Please provide all mandatory fields (${isVendorMode ? 'service' : 'venue'}, customer phone, name, event date, slot, type, total amount)`
       });
     }
 
@@ -191,40 +218,96 @@ exports.createOfflineBooking = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Advance amount cannot be negative or greater than total amount' });
     }
 
-    // Verify Venue Ownership (if owner)
-    const venueDoc = await Venue.findById(venueId);
-    if (!venueDoc) {
-      return res.status(404).json({ success: false, message: 'Venue not found' });
+    const isPartner = !['admin', 'subadmin'].includes(req.user.role);
+    let venueDoc = null;
+    let serviceDoc = null;
+    let entityOwnerId = null;
+    let entityDisplayName = '';
+
+    if (isVendorMode) {
+      serviceDoc = await VendorService.findById(targetId);
+      if (!serviceDoc) return res.status(404).json({ success: false, message: 'Service not found' });
+      entityOwnerId = serviceDoc.vendor;
+      entityDisplayName = serviceDoc.title || serviceDoc.companyName || 'Vendor Service';
+      if (isPartner && String(serviceDoc.vendor) !== String(req.user._id)) {
+        return res.status(403).json({ success: false, message: 'You are not authorized to book for this service' });
+      }
+    } else {
+      venueDoc = await Venue.findById(targetId);
+      if (!venueDoc) return res.status(404).json({ success: false, message: 'Venue not found' });
+      entityOwnerId = venueDoc.owner;
+      entityDisplayName = venueDoc.businessName;
+      if (isPartner && String(venueDoc.owner) !== String(req.user._id)) {
+        return res.status(403).json({ success: false, message: 'You are not authorized to book for this venue' });
+      }
     }
 
-    if (req.user.role === 'owner' && venueDoc.owner.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ success: false, message: 'You are not authorized to book for this venue' });
+    // Enforce Monthly Offline Booking Limit (3/mo on Free Plan vs Unlimited on Paid)
+    if (isPartner) {
+      const subInfo = await getEffectiveEntitySubscription({
+        userId: entityOwnerId,
+        role: isVendorMode ? 'vendor' : 'owner',
+        venueId: venueDoc?._id || null,
+        serviceId: serviceDoc?._id || null
+      });
+      const monthlyLimit = subInfo.details?.limits?.monthlyOfflineBookings ?? 3;
+      if (monthlyLimit !== Infinity && typeof monthlyLimit === 'number' && monthlyLimit < 99999) {
+        const { monthStart, monthEnd } = getIstMonthBounds();
+        const usedThisMonth = await OfflineBooking.countDocuments({
+          ...(isVendorMode ? { service: serviceDoc._id } : { venue: venueDoc._id }),
+          createdAt: { $gte: monthStart, $lt: monthEnd },
+          bookingStatus: { $ne: 'Cancelled' }
+        });
+        if (usedThisMonth >= monthlyLimit) {
+          return res.status(403).json({
+            success: false,
+            limitReached: true,
+            requiresUpgrade: true,
+            currentPlan: subInfo.plan || 'free',
+            message: `Monthly offline booking limit (${monthlyLimit}/month) reached for ${entityDisplayName} under ${subInfo.details?.name || 'Free Plan'}. Upgrade this ${isVendorMode ? 'service' : 'venue'} to unlock Unlimited offline bookings.`
+          });
+        }
+      }
     }
 
     // Check Availability Conflict
     const { start, end } = getDayRange(eventDate);
     const existingOffline = await OfflineBooking.find({
-      venue: venueId,
+      ...(isVendorMode ? { service: serviceDoc._id } : { venue: venueDoc._id }),
       eventDate: { $gte: start, $lte: end },
       bookingStatus: { $in: ['Confirmed', 'Tentative'] }
     });
     if (existingOffline.some(b => doSlotsConflict(b.eventSlot, eventSlot))) {
       return res.status(400).json({
         success: false,
-        message: `Date and slot conflict: Venue is already booked offline for ${eventSlot} on this date.`
+        message: `Date and slot conflict: Already booked offline for ${eventSlot} on this date.`
       });
     }
 
-    const existingOnline = await Booking.find({
-      venue: venueId,
-      bookingDate: { $gte: start, $lte: end },
-      status: { $in: ['confirmed', 'pending'] }
-    });
-    if (existingOnline.length > 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Date conflict: Venue already has an active online booking on this date.'
+    if (isVendorMode) {
+      const existingOnlineSvc = await ServiceBooking.find({
+        service: serviceDoc._id,
+        eventDate: { $gte: start, $lte: end },
+        status: { $in: ['confirmed', 'pending'] }
       });
+      if (existingOnlineSvc.length > 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Date conflict: Service already has an active online booking on this date.'
+        });
+      }
+    } else {
+      const existingOnline = await Booking.find({
+        venue: venueDoc._id,
+        bookingDate: { $gte: start, $lte: end },
+        status: { $in: ['confirmed', 'pending'] }
+      });
+      if (existingOnline.length > 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Date conflict: Venue already has an active online booking on this date.'
+        });
+      }
     }
 
     // Customer Handling
@@ -256,8 +339,8 @@ exports.createOfflineBooking = async (req, res) => {
         password: randomPassword,
         isOfflineCreated: true,
         registrationSource: 'OFFLINE_BOOKING',
-        registeredByVenue: venueDoc._id,
-        registeredByVenueName: venueDoc.businessName
+        registeredByVenue: venueDoc?._id || null,
+        registeredByVenueName: entityDisplayName
       });
     }
 
@@ -280,10 +363,13 @@ exports.createOfflineBooking = async (req, res) => {
     }
 
     const newBooking = new OfflineBooking({
-      venue: venueDoc._id,
-      venueName: venueDoc.businessName,
+      targetType: isVendorMode ? 'service' : 'venue',
+      venue: venueDoc?._id || null,
+      venueName: venueDoc?.businessName || entityDisplayName,
+      service: serviceDoc?._id || null,
+      serviceTitle: serviceDoc ? (serviceDoc.title || serviceDoc.companyName || '') : '',
       hallName: hallName || '',
-      owner: venueDoc.owner,
+      owner: entityOwnerId,
       createdBy: req.user._id,
       customer: customerDoc._id,
       customerName: customerName.trim(),
@@ -357,29 +443,36 @@ exports.getOfflineBookings = async (req, res) => {
 
     const query = {};
 
-    // Role-based scope + optional venue location / venueType filter
-    const venueMatchFilter = {};
-    if (req.user.role === 'owner') venueMatchFilter.owner = req.user._id;
-    if (state && state !== 'all') venueMatchFilter['location.state'] = { $regex: String(state).trim(), $options: 'i' };
-    if (city && city !== 'all') venueMatchFilter['location.city'] = { $regex: String(city).trim(), $options: 'i' };
-    if (venueType && venueType !== 'all') venueMatchFilter.venueType = buildVenueTypeQueryRegex(venueType);
+    // Role-based scope + optional venue/service filter
+    const isVendorCaller = req.user.role === 'vendor' || req.user.role === 'vendor_staff';
+    if (isVendorCaller) {
+      query.owner = req.user._id;
+      query.targetType = 'service';
+      if (req.query.service) query.service = req.query.service;
+    } else {
+      const venueMatchFilter = {};
+      if (req.user.role === 'owner' || req.user.role === 'owner_staff') venueMatchFilter.owner = req.user._id;
+      if (state && state !== 'all') venueMatchFilter['location.state'] = { $regex: String(state).trim(), $options: 'i' };
+      if (city && city !== 'all') venueMatchFilter['location.city'] = { $regex: String(city).trim(), $options: 'i' };
+      if (venueType && venueType !== 'all') venueMatchFilter.venueType = buildVenueTypeQueryRegex(venueType);
 
-    let ownerVenueIds = null;
-    if (Object.keys(venueMatchFilter).length > 0) {
-      const matchedVenues = await Venue.find(venueMatchFilter).select('_id');
-      ownerVenueIds = matchedVenues.map(v => String(v._id));
-      query.venue = { $in: matchedVenues.map(v => v._id) };
-    }
-
-    if (venue) {
-      if (ownerVenueIds && !ownerVenueIds.includes(String(venue))) {
-        return res.json({
-          success: true,
-          bookings: [],
-          pagination: { totalCount: 0, page: parseInt(page, 10), limit: parseInt(limit, 10), totalPages: 0 }
-        });
+      let ownerVenueIds = null;
+      if (Object.keys(venueMatchFilter).length > 0) {
+        const matchedVenues = await Venue.find(venueMatchFilter).select('_id');
+        ownerVenueIds = matchedVenues.map(v => String(v._id));
+        query.venue = { $in: matchedVenues.map(v => v._id) };
       }
-      query.venue = venue;
+
+      if (venue) {
+        if (ownerVenueIds && !ownerVenueIds.includes(String(venue))) {
+          return res.json({
+            success: true,
+            bookings: [],
+            pagination: { totalCount: 0, page: parseInt(page, 10), limit: parseInt(limit, 10), totalPages: 0 }
+          });
+        }
+        query.venue = venue;
+      }
     }
 
     // Search query
@@ -506,7 +599,10 @@ exports.getOfflineBookings = async (req, res) => {
 exports.getOfflineStats = async (req, res) => {
   try {
     const query = {};
-    if (req.user.role === 'owner') {
+    if (req.user.role === 'vendor' || req.user.role === 'vendor_staff') {
+      query.owner = req.user._id;
+      query.targetType = 'service';
+    } else if (req.user.role === 'owner' || req.user.role === 'owner_staff') {
       const ownerVenues = await Venue.find({ owner: req.user._id }).select('_id');
       query.venue = { $in: ownerVenues.map(v => v._id) };
     }
@@ -620,7 +716,7 @@ exports.getOfflineBookingById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Offline booking not found' });
     }
 
-    if (req.user.role === 'owner' && booking.owner.toString() !== req.user._id.toString()) {
+    if (!['admin', 'subadmin'].includes(req.user.role) && booking.owner.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: 'Not authorized to view this booking' });
     }
 
@@ -641,7 +737,7 @@ exports.updateOfflineBooking = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Offline booking not found' });
     }
 
-    if (req.user.role === 'owner' && booking.owner.toString() !== req.user._id.toString()) {
+    if (!['admin', 'subadmin'].includes(req.user.role) && booking.owner.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: 'Not authorized to modify this booking' });
     }
 
@@ -750,7 +846,7 @@ exports.recordPayment = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Offline booking not found' });
     }
 
-    if (req.user.role === 'owner' && booking.owner.toString() !== req.user._id.toString()) {
+    if (!['admin', 'subadmin'].includes(req.user.role) && booking.owner.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: 'Not authorized to record payment for this booking' });
     }
 
@@ -821,7 +917,7 @@ exports.cancelOfflineBooking = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Offline booking not found' });
     }
 
-    if (req.user.role === 'owner' && booking.owner.toString() !== req.user._id.toString()) {
+    if (!['admin', 'subadmin'].includes(req.user.role) && booking.owner.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: 'Not authorized to cancel this booking' });
     }
 
@@ -857,7 +953,10 @@ exports.exportReports = async (req, res) => {
     const { venue, startDate, endDate, bookingStatus, paymentStatus } = req.query;
     const query = {};
 
-    if (req.user.role === 'owner') {
+    if (req.user.role === 'vendor' || req.user.role === 'vendor_staff') {
+      query.owner = req.user._id;
+      query.targetType = 'service';
+    } else if (req.user.role === 'owner' || req.user.role === 'owner_staff') {
       const ownerVenues = await Venue.find({ owner: req.user._id }).select('_id');
       query.venue = { $in: ownerVenues.map(v => v._id) };
     }

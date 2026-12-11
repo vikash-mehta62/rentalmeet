@@ -57,15 +57,34 @@ const offlineBookingSchema = new mongoose.Schema({
     unique: true,
     index: true
   },
+  targetType: {
+    type: String,
+    enum: ['venue', 'service'],
+    default: 'venue',
+    index: true
+  },
   venue: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Venue',
-    required: true,
+    required: false,
+    default: null,
     index: true
   },
   venueName: {
     type: String,
     trim: true
+  },
+  service: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'VendorService',
+    required: false,
+    default: null,
+    index: true
+  },
+  serviceTitle: {
+    type: String,
+    trim: true,
+    default: ''
   },
   hallName: {
     type: String,

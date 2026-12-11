@@ -5,9 +5,13 @@ import { downloadBackendPdf } from '@/lib/backendPdf';
  * (identical across Website and Mobile App).
  */
 export async function downloadPartnerCertificate(sub, ownerInfo = {}, venues = [], singleVenue = null) {
-  if (!sub || !sub._id || sub.plan === 'starter') return;
-  const venueQuery = singleVenue?._id ? `?venueId=${encodeURIComponent(singleVenue._id)}` : '';
-  const suffix = singleVenue?.sku || sub._id;
+  if (!sub || !sub._id || sub.plan === 'starter' || sub.plan === 'free') return;
+  const venueQuery = singleVenue?._id
+    ? (sub.subscriberRole === 'vendor' || sub.service
+        ? `?serviceId=${encodeURIComponent(singleVenue._id)}`
+        : `?venueId=${encodeURIComponent(singleVenue._id)}`)
+    : '';
+  const suffix = singleVenue?.sku || singleVenue?.slug || sub._id;
   return downloadBackendPdf({
     endpoint: `/certificate/${sub._id}${venueQuery}`,
     filename: `RentalMeet-Partner-Certificate-${suffix}.pdf`
