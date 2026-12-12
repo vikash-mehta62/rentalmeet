@@ -54,6 +54,7 @@ export default function AdminSubscriptionsPage() {
   const [stats, setStats] = useState(null);
   const [subscribersLoading, setSubscribersLoading] = useState(true);
   const [filterPlan, setFilterPlan] = useState('all');
+  const [filterRole, setFilterRole] = useState('all'); // 'all' | 'owner' | 'vendor'
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
 
@@ -154,7 +155,7 @@ export default function AdminSubscriptionsPage() {
   const fetchSubscriptions = async () => {
     try {
       setSubscribersLoading(true);
-      const url = `${process.env.NEXT_PUBLIC_API_URL}/admin/subscriptions?plan=${filterPlan}&page=${page}&limit=20`;
+      const url = `${process.env.NEXT_PUBLIC_API_URL}/admin/subscriptions?plan=${filterPlan}&subscriberRole=${filterRole}&page=${page}&limit=20`;
       const res = await fetch(url, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -172,6 +173,27 @@ export default function AdminSubscriptionsPage() {
   };
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const urlRole = sp.get('role');
+      if (urlRole === 'vendor' || urlRole === 'owner') {
+        setFilterRole(urlRole);
+        setActiveTab('subscribers');
+      }
+      const handleRoleEvent = (e) => {
+        const nextRole = e?.detail;
+        if (nextRole === 'vendor' || nextRole === 'owner') {
+          setFilterRole(nextRole);
+          setActiveTab('subscribers');
+          setPage(1);
+        }
+      };
+      window.addEventListener('rm-admin-sub-role', handleRoleEvent);
+      return () => window.removeEventListener('rm-admin-sub-role', handleRoleEvent);
+    }
+  }, []);
+
+  useEffect(() => {
     if (token) {
       fetchPlans();
       fetchSubscriptions();
@@ -182,7 +204,7 @@ export default function AdminSubscriptionsPage() {
     if (token && activeTab === 'subscribers') {
       fetchSubscriptions();
     }
-  }, [token, filterPlan, page, activeTab]);
+  }, [token, filterPlan, filterRole, page, activeTab]);
 
   // Open Plan Edit Modal
   const handleEditPlan = (plan) => {
@@ -504,11 +526,20 @@ export default function AdminSubscriptionsPage() {
             </div>
           ) : (
             <button
-              onClick={() => setShowAssignModal(true)}
+              onClick={() => {
+                setAssignForm((p) => ({
+                  ...p,
+                  subscriberRole: filterRole === 'vendor' ? 'vendor' : 'owner',
+                  ownerId: '',
+                  venueId: '',
+                  serviceId: ''
+                }));
+                setShowAssignModal(true);
+              }}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary-600 hover:bg-primary-500 text-white text-xs font-bold rounded-xl shadow-sm transition-all"
             >
               <Plus className="w-4 h-4" />
-              Assign Plan to Owner
+              Assign Plan (Owner / Vendor)
             </button>
           )}
         </div>
@@ -569,13 +600,13 @@ export default function AdminSubscriptionsPage() {
                         btn: 'bg-indigo-600 hover:bg-indigo-700 text-white',
                       }
                     : {
-                        shell: 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm hover:shadow-lg',
-                        topBar: 'from-slate-800 via-slate-700 to-amber-500',
-                        headerBg: 'bg-gradient-to-b from-slate-100/90 to-transparent dark:from-slate-800/60',
-                        badge: 'bg-slate-900 text-amber-300 shadow text-[11px] px-4 py-1 -top-3.5 ring-2 ring-white dark:ring-slate-900',
-                        accentText: 'text-slate-700 dark:text-amber-300',
-                        priceBox: 'bg-slate-100/80 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700',
-                        btn: 'bg-slate-900 hover:bg-slate-800 text-white',
+                        shell: 'border border-amber-300 dark:border-amber-700 bg-gradient-to-b from-amber-50/70 to-white dark:bg-slate-900 shadow-sm hover:shadow-lg',
+                        topBar: 'from-amber-500 via-orange-400 to-rose-500',
+                        headerBg: 'bg-gradient-to-b from-amber-50/90 to-transparent dark:from-slate-800/60',
+                        badge: 'bg-amber-400 text-slate-950 shadow text-[11px] px-4 py-1 -top-3.5 ring-2 ring-white dark:ring-slate-900',
+                        accentText: 'text-amber-700 dark:text-amber-300',
+                        priceBox: 'bg-amber-50/70 dark:bg-slate-800/60 border-amber-200 dark:border-slate-700',
+                        btn: 'bg-rose-600 hover:bg-rose-700 text-white',
                       };
 
                   const moSavePct = p.regularMonthlyPrice > p.price && p.regularMonthlyPrice > 0
@@ -766,8 +797,68 @@ export default function AdminSubscriptionsPage() {
             </div>
 
             {/* Filter Bar */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wider pl-1">Partner Type:</span>
+                  {[
+                    { id: 'all', label: `All (${stats?.totalActive || 0})` },
+                    { id: 'owner', label: `Venue Owners (${stats?.ownerActiveCount || 0})` },
+                    { id: 'vendor', label: `Service Vendors (${stats?.vendorActiveCount || 0})` },
+                  ].map((r) => (
+                    <button
+                      key={r.id}
+                      onClick={() => {
+                        setFilterRole(r.id);
+                        setPage(1);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                        filterRole === r.id
+                          ? 'bg-rose-600 text-white shadow-xs'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                      }`}
+                    >
+                      {r.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => downloadCsv(
+                      'admin-subscriptions',
+                      ['Sr. No.', 'Partner', 'Role', 'Target', 'Email', 'Phone', 'Plan', 'Billing Cycle', 'Amount', 'Start Date', 'Expiry Date', 'Status'],
+                      subscriptions.map((sub, i) => [
+                        i + 1,
+                        sub.owner?.name || '',
+                        sub.subscriberRole === 'vendor' ? 'Vendor' : 'Owner',
+                        sub.service?.title || sub.venue?.businessName || '',
+                        sub.owner?.email || '',
+                        sub.owner?.phone || '',
+                        sub.plan || '',
+                        sub.billingCycle || 'monthly',
+                        sub.totalAmount || sub.amount || 0,
+                        sub.startDate ? new Date(sub.startDate).toLocaleDateString('en-IN') : '',
+                        sub.expiryDate ? new Date(sub.expiryDate).toLocaleDateString('en-IN') : '',
+                        sub.status || '',
+                      ])
+                    )}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                  >
+                    Export CSV
+                  </button>
+                  <button
+                    onClick={fetchSubscriptions}
+                    className="p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl"
+                    title="Refresh"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wider pl-1">Filter Plan:</span>
                 {['all', 'free', 'monthly', 'quarterly', 'half_yearly', 'yearly'].map((p) => (
                   <button
@@ -778,45 +869,13 @@ export default function AdminSubscriptionsPage() {
                     }}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize transition-all ${
                       filterPlan === p
-                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                        ? 'bg-primary-600 text-white shadow-xs'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
                     }`}
                   >
                     {p.replace('_', ' ')}
                   </button>
                 ))}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => downloadCsv(
-                    'admin-subscriptions',
-                    ['Sr. No.', 'Owner', 'Email', 'Phone', 'Plan', 'Billing Cycle', 'Amount', 'Start Date', 'Expiry Date', 'Status'],
-                    subscriptions.map((sub, i) => [
-                      i + 1,
-                      sub.owner?.name || '',
-                      sub.owner?.email || '',
-                      sub.owner?.phone || '',
-                      sub.plan || '',
-                      sub.billingCycle || 'monthly',
-                      sub.totalAmount || sub.amount || 0,
-                      sub.startDate ? new Date(sub.startDate).toLocaleDateString('en-IN') : '',
-                      sub.endDate ? new Date(sub.endDate).toLocaleDateString('en-IN') : '',
-                      sub.status || '',
-                    ])
-                  )}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
-                >
-                  Export CSV
-                </button>
-              <button
-                onClick={fetchSubscriptions}
-                className="p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl"
-                title="Refresh"
-              >
-                <RefreshCw className="w-4 h-4" />
-              </button>
               </div>
             </div>
 
@@ -855,7 +914,16 @@ export default function AdminSubscriptionsPage() {
                         <tr key={sub._id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
                           <td className="px-4 py-3.5 font-semibold text-slate-500">{idx + 1}</td>
                           <td className="px-4 py-3.5">
-                            <p className="font-bold text-slate-900 dark:text-white">{sub.owner?.name || 'Owner'}</p>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="font-bold text-slate-900 dark:text-white">{sub.owner?.name || 'Partner'}</p>
+                              <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                sub.subscriberRole === 'vendor'
+                                  ? 'bg-purple-100 text-purple-700'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {sub.subscriberRole === 'vendor' ? 'Vendor' : 'Owner'}
+                              </span>
+                            </div>
                             {sub.owner?.userId && (
                               <span className="inline-block text-[10px] font-mono font-bold text-primary-600 bg-primary-50 px-1.5 py-0.5 rounded mt-0.5">
                                 {sub.owner.userId}

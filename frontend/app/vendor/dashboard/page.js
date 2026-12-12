@@ -7,7 +7,8 @@ import VendorLayout from '@/components/vendor/VendorLayout';
 import Link from 'next/link';
 import {
   Plus, TrendingUp, Briefcase, CheckCircle2, Clock,
-  XCircle, AlertCircle, Edit, IndianRupee, MapPin, Users, UserCheck, BookOpen
+  XCircle, AlertCircle, Edit, IndianRupee, MapPin, Users, UserCheck, BookOpen,
+  Crown, ArrowUpRight, ShieldCheck
 } from 'lucide-react';
 import CrmAnalyticsCharts from '@/components/dashboard/CrmAnalyticsCharts';
 import DashboardCustomizer, {
@@ -38,6 +39,7 @@ export default function VendorDashboard() {
   const [services, setServices] = useState([]);
   const [recentBookings, setRecentBookings] = useState([]);
   const [bookingStats, setBookingStats] = useState({ total: 0, enquiry: 0 });
+  const [subStatus, setSubStatus] = useState(null);
 
   const {
     prefs,
@@ -56,18 +58,25 @@ export default function VendorDashboard() {
 
   const fetchDashboard = async () => {
     try {
-      const [svcRes, statsRes, bookRes] = await Promise.all([
+      const [svcRes, statsRes, bookRes, subRes] = await Promise.all([
         fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor/services`, { headers: { Authorization: `Bearer ${token}` } }),
         fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor/stats`, { headers: { Authorization: `Bearer ${token}` } }),
         fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor/service-bookings`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${process.env.NEXT_PUBLIC_API_URL}/subscription/my-status`, { headers: { Authorization: `Bearer ${token}` } }),
       ]);
-      const [svcData, statsData, bookData] = await Promise.all([svcRes.json(), statsRes.json(), bookRes.json()]);
+      const [svcData, statsData, bookData, subData] = await Promise.all([
+        svcRes.json(),
+        statsRes.json(),
+        bookRes.json(),
+        subRes.json().catch(() => ({ success: false })),
+      ]);
       if (svcData.success) setServices((svcData.services || []).slice(0, 5));
       if (statsData.success) setStats((prev) => ({ ...prev, ...statsData.stats }));
       if (bookData.success) {
         setRecentBookings((bookData.bookings || []).slice(0, 5));
         setBookingStats(bookData.stats || { total: 0, enquiry: 0 });
       }
+      if (subData?.success) setSubStatus(subData);
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
   };
@@ -323,6 +332,52 @@ export default function VendorDashboard() {
   return (
     <VendorLayout title="Dashboard" subtitle="Manage your services • Drag sections or customize settings below">
       <div className="space-y-6 pb-8">
+        {/* Service Subscription Summary Card */}
+        {(() => {
+          const activeSub = subStatus?.subscription || {};
+          const usage = subStatus?.usage || {};
+          const subLimits = subStatus?.limits || {};
+          const planName = activeSub?.details?.name || (subStatus?.planId === 'free' || !subStatus?.planId ? 'Free Plan' : subStatus.planId);
+          const isPaid = Boolean(activeSub && activeSub.plan && activeSub.plan !== 'free' && !activeSub.isFree);
+          return (
+            <div className="bg-gradient-to-r from-amber-50/90 via-rose-50/70 to-white rounded-2xl border border-amber-200/80 p-5 shadow-sm">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <div className="w-11 h-11 rounded-2xl bg-amber-100 border border-amber-300 text-amber-700 flex items-center justify-center shrink-0">
+                    <Crown className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-black text-slate-900">Service Subscription: {planName}</h2>
+                      {subLimits?.trustedBadge ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                          <ShieldCheck className="w-3 h-3" /> Trusted ★
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          Verified ✓
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1">
+                      {isPaid && activeSub.expiryDate
+                        ? `Valid until ${new Date(activeSub.expiryDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })} • Photos ${usage.photosUsed ?? 0}/${usage.photosPerVenueLimit ?? 3} • Online Bookings ${usage.monthlyOnlineBookingsUsed ?? 0}/${(usage.monthlyOnlineBookingsLimit ?? 3) >= 99999 ? 'Unlimited' : (usage.monthlyOnlineBookingsLimit ?? 3)}`
+                        : `1st Service Free forever • Photos ${usage.photosUsed ?? 0}/${usage.photosPerVenueLimit ?? 3} • Bookings ${usage.monthlyOnlineBookingsUsed ?? 0}/${(usage.monthlyOnlineBookingsLimit ?? 3) >= 99999 ? 'Unlimited' : (usage.monthlyOnlineBookingsLimit ?? 3)}/Mo. Upgrade any service to unlock Trusted Badge & Unlimited Bookings.`}
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  href="/vendor/subscription"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition shrink-0"
+                >
+                  {isPaid ? 'Manage Service Plan' : 'View / Upgrade Plans'}
+                  <ArrowUpRight className="w-4 h-4" />
+                </Link>
+              </div>
+            </div>
+          );
+        })()}
+
         {visibleOrder.map((secId, idx) => (
           <DraggableDashboardSection
             key={secId}

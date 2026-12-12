@@ -377,9 +377,9 @@ export default function AmbassadorRoyaltyPlansPage() {
                   <p className="text-[9px] text-emerald-500 dark:text-emerald-400 mt-0.5">₹300 / venue</p>
                 </div>
                 <div className="p-3.5 rounded-2xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800">
-                  <p className="text-[10px] text-purple-600 dark:text-purple-300 font-semibold">Royalty Share</p>
-                  <p className="text-xl font-black text-purple-700 dark:text-purple-300 mt-1">25%</p>
-                  <p className="text-[9px] text-purple-500 dark:text-purple-400 mt-0.5">For 1 full year</p>
+                  <p className="text-[10px] text-purple-600 dark:text-purple-300 font-semibold">Booking Commission</p>
+                  <p className="text-xl font-black text-purple-700 dark:text-purple-300 mt-1">25% Share</p>
+                  <p className="text-[9px] text-purple-500 dark:text-purple-400 mt-0.5">Of platform fee for 1 year</p>
                 </div>
               </div>
 

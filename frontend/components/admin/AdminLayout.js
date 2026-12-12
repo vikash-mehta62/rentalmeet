@@ -20,10 +20,17 @@ export default function AdminLayout({ children, title, subtitle }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [currentSearch, setCurrentSearch] = useState('');
 
   useEffect(() => {
     setHydrated(true);
   }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setCurrentSearch(window.location.search || '');
+    }
+  }, [pathname]);
 
   useEffect(() => {
     if (hydrated && (!token || (user?.role !== 'admin' && user?.role !== 'subadmin'))) {
@@ -51,7 +58,7 @@ export default function AdminLayout({ children, title, subtitle }) {
     { name: 'Venue Payments', href: '/admin/payments', icon: IndianRupee, permission: 'payments', section: 'Venues' },
     { name: 'Venue Coupons', href: '/admin/coupons', icon: Tag, permission: 'coupons', section: 'Venues' },
     { name: 'Venue Quotations', href: '/admin/quotation-downloads', icon: FileText, permission: 'quotations', section: 'Venues' },
-    { name: 'Venue Subscriptions', href: '/admin/subscriptions', icon: Crown, permission: 'subscriptions', section: 'Venues' },
+    { name: 'Venue Subscriptions', href: '/admin/subscriptions?role=owner', icon: Crown, permission: 'subscriptions', section: 'Venues' },
     { name: 'Venue Media Posts', href: '/admin/media-posts', icon: Camera, permission: 'mediaPosts', section: 'Venues' },
 
     { name: 'Services', href: '/admin/vendor-services', icon: Package, permission: 'vendorServices', section: 'Services' },
@@ -59,6 +66,7 @@ export default function AdminLayout({ children, title, subtitle }) {
     { name: 'Service Payments', href: '/admin/vendor-payments', icon: IndianRupee, permission: 'vendorPayments', section: 'Services' },
     { name: 'Service Coupons', href: '/admin/vendor-coupons', icon: Tag, permission: 'vendorCoupons', section: 'Services' },
     { name: 'Service Bookings', href: '/admin/service-bookings', icon: Package, permission: 'serviceBookings', section: 'Services' },
+    { name: 'Service Subscriptions', href: '/admin/subscriptions?role=vendor', icon: Crown, permission: 'subscriptions', section: 'Services' },
     { name: 'Service Quotations', href: '/admin/service-quotation-downloads', icon: Package, permission: 'serviceQuotations', section: 'Services' },
 
     { name: 'Users', href: '/admin/users', icon: Users, permission: 'users', section: 'System' },
@@ -149,15 +157,31 @@ export default function AdminLayout({ children, title, subtitle }) {
 
               <div className="space-y-1">
                 {group.items.map((item) => {
-                  const isActive = (item.href === '/admin/venues' || item.href === '/admin/vendor-services')
-                    ? pathname === item.href
-                    : (pathname === item.href || pathname.startsWith(item.href + '/'));
+                  const [itemPath, itemQuery] = item.href.split('?');
+                  const isActive = itemQuery
+                    ? pathname === itemPath && (currentSearch === `?${itemQuery}` || (!currentSearch && itemQuery === 'role=owner'))
+                    : (item.href === '/admin/venues' || item.href === '/admin/vendor-services')
+                      ? pathname === itemPath
+                      : (pathname === itemPath || pathname.startsWith(itemPath + '/'));
                   const Icon = item.icon;
                   return (
                     <Link
                       key={item.name}
                       href={item.href}
-                      onClick={() => setSidebarOpen(false)}
+                      onClick={() => {
+                        setSidebarOpen(false);
+                        if (itemQuery) {
+                          setCurrentSearch(`?${itemQuery}`);
+                          if (typeof window !== 'undefined') {
+                            const roleVal = new URLSearchParams(itemQuery).get('role');
+                            if (roleVal) {
+                              window.dispatchEvent(new CustomEvent('rm-admin-sub-role', { detail: roleVal }));
+                            }
+                          }
+                        } else {
+                          setCurrentSearch('');
+                        }
+                      }}
                       title={sidebarCollapsed ? item.name : undefined}
                       className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
                         isActive

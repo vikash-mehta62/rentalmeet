@@ -4,18 +4,19 @@ import { ShieldCheck, Award, Info, Wifi, Car, Wind, Sparkles, Utensils, Coffee }
 
 export function hasVenueActiveSubscription(venue) {
   if (!venue) return false;
+  if (typeof venue.isTrusted === 'boolean') return venue.isTrusted;
   if (typeof venue.hasActiveSubscription === 'boolean') return venue.hasActiveSubscription;
-  const plan = String(venue.ownerPlan || '').toLowerCase();
-  return Boolean(plan && plan !== 'starter' && plan !== 'free');
+  return false;
 }
 
 /**
  * Justdial-inspired Verified & Trusted Badges
- * - `Trusted` is rendered when venue owner holds an active paid subscription
- * - `Verified` is rendered when venue passes profile/verification checks
+ * - `Trusted` and `Verified` come directly from backend flags (`venue.isTrusted`, `venue.isVerified`)
  */
 export function VenueTrustBadges({ venue, verified, showInfoFallback = true, size = 'sm', className = '' }) {
-  const isVerified = typeof verified === 'boolean' ? verified : Boolean(venue?.isVerified);
+  const isVerified = typeof venue?.isVerified === 'boolean'
+    ? venue.isVerified
+    : (typeof verified === 'boolean' ? verified : false);
   const isTrusted = hasVenueActiveSubscription(venue);
 
   const isMd = size === 'md';

@@ -2245,7 +2245,33 @@ router.get('/vendor-services/pending', protect, authorize('admin'), checkPermiss
 // Get ALL services (with optional status filter, search, category, source, date range, and pagination)
 router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPermission('vendorServices'), async (req, res) => {
   try {
+    const Subscription = require('../models/Subscription');
+    const { PAID_PLAN_KEYS, normalizePlanKey } = require('../config/subscriptionPlans');
     const { status, search, category, state, city, source, listingSource, verified, startDate, endDate, page = 1, limit = 10, export: isExport } = req.query;
+
+    const now = new Date();
+    const activeSubs = await Subscription.find({
+      status: 'active',
+      subscriberRole: 'vendor',
+      plan: { $in: [...PAID_PLAN_KEYS, 'pro', 'business', 'custom'] },
+      $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
+    }).select('owner service plan').sort({ createdAt: -1 }).lean();
+
+    const serviceSubMap = new Map();
+    const unassignedVendorSubMap = new Map();
+    activeSubs.forEach((sub) => {
+      const norm = normalizePlanKey(sub.plan);
+      if (sub.service) {
+        const sk = String(sub.service);
+        if (!serviceSubMap.has(sk)) serviceSubMap.set(sk, norm);
+      } else if (sub.owner) {
+        const ok = String(sub.owner);
+        if (!unassignedVendorSubMap.has(ok)) unassignedVendorSubMap.set(ok, norm);
+      }
+    });
+    const paidServiceIds = [...serviceSubMap.keys()];
+    const paidUnassignedVendorIds = [...unassignedVendorSubMap.keys()];
+
     const query = {};
     
     if (status && status !== 'all') {
@@ -2256,6 +2282,20 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
       query.isVerified = true;
     } else if (verified === 'info' || verified === 'false') {
       query.isVerified = { $ne: true };
+    } else if (verified === 'trusted' || verified === 'subscription') {
+      query.$and = [
+        ...(query.$and || []),
+        {
+          $or: [
+            ...(paidServiceIds.length > 0 ? [{ _id: { $in: paidServiceIds } }] : []),
+            ...(paidUnassignedVendorIds.length > 0 ? [{ vendor: { $in: paidUnassignedVendorIds } }] : []),
+            ...(paidServiceIds.length === 0 && paidUnassignedVendorIds.length === 0 ? [{ _id: { $in: [] } }] : [])
+          ]
+        }
+      ];
+    } else if (verified === 'free') {
+      if (paidServiceIds.length > 0) query._id = { $nin: paidServiceIds };
+      if (paidUnassignedVendorIds.length > 0) query.vendor = { $nin: paidUnassignedVendorIds };
     }
 
     if (category && category !== 'all') {
@@ -2323,12 +2363,26 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
       }
     }
     
+    const enrichServiceWithSubscription = (svcDoc) => {
+      const obj = typeof svcDoc.toObject === 'function' ? svcDoc.toObject() : { ...svcDoc };
+      const svcId = String(obj._id);
+      const vendorKey = obj.vendor?._id ? String(obj.vendor._id) : (obj.vendor ? String(obj.vendor) : null);
+      const servicePlan = serviceSubMap.get(svcId) || (vendorKey ? (unassignedVendorSubMap.get(vendorKey) || 'free') : 'free');
+      const hasActiveSubscription = servicePlan !== 'free' && servicePlan !== 'starter';
+      return {
+        ...obj,
+        servicePlan,
+        hasActiveSubscription,
+        isTrusted: hasActiveSubscription
+      };
+    };
+
     if (isExport === 'true') {
       const services = await VendorService.find(query)
         .populate('vendor', 'name email phone companyName vendorCategory')
         .populate('addedByAdmin', 'name email')
         .sort('-createdAt');
-      return res.json({ success: true, services });
+      return res.json({ success: true, services: services.map(enrichServiceWithSubscription) });
     }
     
     const limitNum = parseInt(limit);
@@ -2355,7 +2409,7 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
     
     res.json({
       success: true,
-      services,
+      services: services.map(enrichServiceWithSubscription),
       total,
       totalPages: Math.ceil(total / limitNum),
       currentPage: pageNum,

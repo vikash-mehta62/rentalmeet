@@ -247,6 +247,8 @@ export default function AdminVendorServices() {
               <select value={verifiedFilter} onChange={e => setVerifiedFilter(e.target.value)}
                 className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500 font-medium">
                 <option value="all">All Verification</option>
+                <option value="trusted">Trusted (Paid Subscription) ★</option>
+                <option value="free">Free Tier Only</option>
                 <option value="verified">Verified ✓</option>
                 <option value="info">Info Only ℹ</option>
               </select>
@@ -354,6 +356,15 @@ export default function AdminVendorServices() {
                         <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_STYLE[svc.status] || STATUS_STYLE.draft}`}>
                           {svc.status}
                         </span>
+                        {svc.isTrusted ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 capitalize">
+                            ★ Trusted ({String(svc.servicePlan || 'paid').replace('_', ' ')})
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                            Free Plan
+                          </span>
+                        )}
                         {svc.isVerified ? (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200">
                             <CheckCircle className="w-2.5 h-2.5" /> Verified

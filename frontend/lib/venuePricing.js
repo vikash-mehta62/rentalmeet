@@ -187,18 +187,14 @@ export const hasVenueConfiguredPricing = (venue = {}) => {
 export const isVenueVerified = (venue = {}) => {
   if (!venue) return false;
 
-  // Strict verification check:
-  // 1. Pricing must be configured (can never be verified without pricing)
-  // 2. Profile completion score must be strictly >= 70%
-  // No bypass fallbacks.
-  const hasPricing = hasVenueConfiguredPricing(venue);
-  if (!hasPricing || !hasVenueConfiguredPhotos(venue)) return false;
-
-  // If backend computed isVerified: true with stored profileCompletion >= 70 from full document
-  if (venue.isVerified === true && Number(venue.profileCompletion) >= 70) {
-    return true;
+  // Prefer authoritative verification flag computed by backend whenever present
+  if (typeof venue.isVerified === 'boolean') {
+    return venue.isVerified;
   }
 
+  // Fallback for unsaved local preview drafts before backend computation
+  const hasPricing = hasVenueConfiguredPricing(venue);
+  if (!hasPricing || !hasVenueConfiguredPhotos(venue)) return false;
   const score = calculateProfileCompletion(venue);
   return score >= 70;
 };

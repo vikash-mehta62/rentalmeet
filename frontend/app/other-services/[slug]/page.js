@@ -662,6 +662,9 @@ export default function ServiceDetailPage() {
                 </div>
                 <div className="flex flex-wrap gap-4 text-sm text-gray-500 mb-4">
                   <span className="flex items-center gap-1"><MapPin className="w-4 h-4 text-primary-500" />{[svc.city, svc.state].filter(Boolean).join(', ') || '—'}</span>
+                  {svc.isTrusted && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 text-xs font-extrabold uppercase border border-amber-200 shadow-xs">Trusted</span>
+                  )}
                   {svc.isVerified ? (
                     <span className="flex items-center gap-1 text-green-600 font-semibold"><BadgeCheck className="w-4 h-4" />Verified Vendor</span>
                   ) : (

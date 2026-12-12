@@ -159,30 +159,35 @@ export default function VenueLimitUpgradeModal({
     }
   };
 
+  const paidPrices = plans
+    .map((p) => Number(p.offerPrice ?? p.price ?? 0))
+    .filter((v) => Number.isFinite(v) && v > 0);
+  const minPaidPrice = paidPrices.length > 0 ? Math.min(...paidPrices) : null;
+
   return (
-    <div className="fixed inset-0 z-[130] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-[130] bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
       <div className="bg-white rounded-3xl max-w-5xl w-full shadow-2xl border border-slate-200 overflow-hidden my-auto max-h-[92vh] flex flex-col">
-        <div className="bg-gradient-to-r from-slate-900 via-rose-950 to-slate-900 text-white px-6 py-5 flex items-start justify-between gap-4">
+        <div className="bg-gradient-to-r from-rose-50 via-amber-50/80 to-white text-slate-900 px-6 py-5 flex items-start justify-between gap-4 border-b border-rose-200/70">
           <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-amber-100 border border-amber-300 text-amber-700 flex items-center justify-center shrink-0">
               <Lock className="w-5 h-5" />
             </div>
             <div>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-500/25 text-rose-200 border border-rose-400/30 mb-1.5">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-100 text-rose-700 border border-rose-200 mb-1.5">
                 <AlertTriangle className="w-3 h-3" /> Upgrade Required (50% OFF Offer)
               </span>
-              <h2 className="text-lg sm:text-xl font-black">
+              <h2 className="text-lg sm:text-xl font-black text-slate-900">
                 Unlock Paid Features &amp; New {entityNoun} Listings
               </h2>
-              <p className="text-xs text-slate-300 mt-1">
-                Current Plan: <strong className="text-white">{currentPlanName}</strong> ({entitiesUsed} {entityNoun}(s) listed). Subscribe to any Paid Plan starting at ₹499/- to unlock Trusted Badge, Unlimited Bookings, Coupons, Multi-Staff &amp; new listings.
+              <p className="text-xs text-slate-600 mt-1">
+                Current Plan: <strong className="text-slate-900">{currentPlanName}</strong> ({entitiesUsed} {entityNoun}(s) listed). Subscribe to any Paid Plan{minPaidPrice ? ` starting at ₹${minPaidPrice.toLocaleString('en-IN')}/-` : ''} to unlock Trusted Badge, Unlimited Bookings, Coupons, Multi-Staff &amp; new listings.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0"
+            className="p-2 rounded-xl bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 transition-colors shrink-0"
             aria-label="Close"
           >
             <X className="w-4 h-4" />

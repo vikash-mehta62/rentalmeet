@@ -114,8 +114,13 @@ function VendorCard({ svc }) {
           </button>
         </div>
 
-        {/* Verified / Info Pill Bottom Left */}
-        <div className="absolute bottom-2.5 left-2.5">
+        {/* Trusted / Verified / Info Pills Bottom Left */}
+        <div className="absolute bottom-2.5 left-2.5 flex flex-wrap items-center gap-1.5">
+          {svc.isTrusted && (
+            <span className="inline-flex items-center gap-1 bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full shadow-sm border border-amber-200">
+              Trusted
+            </span>
+          )}
           {svc.isVerified ? (
             <span className="inline-flex items-center gap-1 bg-emerald-600/95 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-sm">
               <BadgeCheck className="w-3 h-3" /> Verified
