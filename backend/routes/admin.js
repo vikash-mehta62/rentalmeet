@@ -3350,7 +3350,11 @@ router.get('/subscriptions', protect, authorize('admin', 'subadmin'), checkPermi
       filter.plan = legacyEquiv ? { $in: legacyEquiv } : plan;
     }
     if (status && status !== 'all') filter.status = status;
-    if (subscriberRole && subscriberRole !== 'all') filter.subscriberRole = subscriberRole;
+    if (subscriberRole === 'vendor') {
+      filter.subscriberRole = 'vendor';
+    } else if (subscriberRole === 'owner') {
+      filter.$or = [{ subscriberRole: 'owner' }, { subscriberRole: { $exists: false } }];
+    }
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [subscriptions, total, allActive] = await Promise.all([
@@ -3366,14 +3370,20 @@ router.get('/subscriptions', protect, authorize('admin', 'subadmin'), checkPermi
       Subscription.find({ status: 'active' }).select('plan amount totalAmount subscriberRole')
     ]);
 
+    const scopedActive = subscriberRole === 'vendor'
+      ? allActive.filter(s => s.subscriberRole === 'vendor')
+      : subscriberRole === 'owner'
+        ? allActive.filter(s => s.subscriberRole !== 'vendor')
+        : allActive;
+
     const normCounts = { free: 0, monthly: 0, quarterly: 0, half_yearly: 0, yearly: 0 };
-    allActive.forEach((s) => {
+    scopedActive.forEach((s) => {
       const k = normalizePlanKey(s.plan);
       normCounts[k] = (normCounts[k] || 0) + 1;
     });
 
     const stats = {
-      totalActive: allActive.length,
+      totalActive: scopedActive.length,
       freeCount: normCounts.free,
       monthlyCount: normCounts.monthly,
       quarterlyCount: normCounts.quarterly,
@@ -3381,7 +3391,7 @@ router.get('/subscriptions', protect, authorize('admin', 'subadmin'), checkPermi
       yearlyCount: normCounts.yearly,
       ownerActiveCount: allActive.filter(s => s.subscriberRole !== 'vendor').length,
       vendorActiveCount: allActive.filter(s => s.subscriberRole === 'vendor').length,
-      totalRevenue: allActive.reduce((sum, s) => sum + (s.totalAmount || s.amount || 0), 0)
+      totalRevenue: scopedActive.reduce((sum, s) => sum + (s.totalAmount || s.amount || 0), 0)
     };
 
     res.json({
@@ -3770,7 +3780,9 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
     });
 
     memoryCache.delByPrefix('venues:');
+    memoryCache.delByPrefix('services:');
     memoryCache.delByPrefix('public:vendor-services:');
+    memoryCache.del('services:categories');
 
     if (plan !== 'free') {
       try {
@@ -3817,6 +3829,9 @@ router.put('/subscriptions/:id/cancel', protect, authorize('admin', 'subadmin'),
     await subscription.save();
 
     memoryCache.delByPrefix('venues:');
+    memoryCache.delByPrefix('services:');
+    memoryCache.delByPrefix('public:vendor-services:');
+    memoryCache.del('services:categories');
 
     res.json({
       success: true,

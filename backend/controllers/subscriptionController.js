@@ -791,7 +791,9 @@ exports.verifySubscriptionPayment = async (req, res) => {
     try {
       const cache = require('../utils/cache');
       cache.delByPrefix('venues:');
+      cache.delByPrefix('services:');
       cache.delByPrefix('public:vendor-services:');
+      cache.del('services:categories');
     } catch (_) {}
 
     const recipientUser = await User.findById(ctx.userId).select('email name').lean().catch(() => null);
@@ -1083,7 +1085,9 @@ exports.verifyAutopaySubscription = async (req, res) => {
     try {
       const cache = require('../utils/cache');
       cache.delByPrefix('venues:');
+      cache.delByPrefix('services:');
       cache.delByPrefix('public:vendor-services:');
+      cache.del('services:categories');
     } catch (_) {}
 
     const recipientUser = await User.findById(ctx.userId).select('email name').lean().catch(() => null);

@@ -37,13 +37,13 @@ const checkSubscriberPermission = (req, res, next) => {
 router.get('/plans', getPlans);
 
 // Private (Owner/owner_staff OR Vendor/vendor_staff)
-router.get('/my-status', protect, authorize('owner', 'vendor'), resolveSubscriberScope, getOwnerSubscriptionStatus);
-router.get('/my-history', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, getOwnerSubscriptionHistory);
-router.post('/create-order', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, createSubscriptionOrder);
-router.post('/verify', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, verifySubscriptionPayment);
-router.post('/verify-payment', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, verifySubscriptionPayment);
-router.post('/create-autopay', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, createAutopaySubscription);
-router.post('/verify-autopay', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, verifyAutopaySubscription);
-router.post('/cancel-autopay', protect, authorize('owner', 'vendor'), checkSubscriberPermission, resolveSubscriberScope, cancelAutopaySubscription);
+router.get('/my-status', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), resolveSubscriberScope, getOwnerSubscriptionStatus);
+router.get('/my-history', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, getOwnerSubscriptionHistory);
+router.post('/create-order', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, createSubscriptionOrder);
+router.post('/verify', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, verifySubscriptionPayment);
+router.post('/verify-payment', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, verifySubscriptionPayment);
+router.post('/create-autopay', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, createAutopaySubscription);
+router.post('/verify-autopay', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, verifyAutopaySubscription);
+router.post('/cancel-autopay', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, cancelAutopaySubscription);
 
 module.exports = router;
