@@ -76,6 +76,8 @@ async function creditCvpBookingShare({ booking, bookingType = 'venue' }) {
 
     const platformFeeBase = Number(
       booking.platformFee ??
+      booking.priceBreakdown?.platformFee ??
+      booking.platformInvoice?.platformFee ??
       booking.pricing?.platformFee ??
       booking.servicePlatformFee ??
       0
