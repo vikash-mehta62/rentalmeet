@@ -165,6 +165,11 @@ const platformSettingsSchema = new mongoose.Schema({
     default: []
   },
 
+  vendorSubscriptionPlans: {
+    type: Array,
+    default: []
+  },
+
   updatedBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'

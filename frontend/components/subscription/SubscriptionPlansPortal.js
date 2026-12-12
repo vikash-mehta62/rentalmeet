@@ -77,7 +77,7 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
         : '';
 
       const [plansRes, statusRes, histRes] = await Promise.all([
-        fetch(`${API_BASE}/subscription/plans`),
+        fetch(`${API_BASE}/subscription/plans?role=${portalRole}`),
         fetch(`${API_BASE}/subscription/my-status${queryParam}`, {
           headers: { Authorization: `Bearer ${token}` },
         }),
@@ -291,7 +291,7 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
 
   const comparisonRows = [
     {
-      label: `Listing First ${entityNoun}`,
+      label: `${entityNoun} Listing`,
       getValue: () => 'Free',
     },
     {
@@ -299,43 +299,43 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
       getValue: (p) => Boolean(p?.limits?.allowNewListing),
     },
     {
-      label: 'Profile Photos',
-      getValue: (p) => String(p?.limits?.photosPerVenue ?? 3),
+      label: `${entityNoun} Profile Photos`,
+      getValue: (p) => `Up to ${p?.limits?.photosPerVenue ?? 3}`,
     },
     {
       label: 'Social Post (Videos)',
       getValue: (p) =>
         p?.limits?.mediaIsMonthly
-          ? `${p?.limits?.monthlyMediaVideos ?? 10} / Mo`
+          ? `${p?.limits?.monthlyMediaVideos ?? 10} Videos / Mo`
           : `Total ${p?.limits?.monthlyMediaVideos ?? p?.limits?.videosPerVenue ?? 3}`,
     },
     {
       label: 'Social Post (Photos)',
       getValue: (p) =>
         p?.limits?.mediaIsMonthly
-          ? `${p?.limits?.monthlyMediaPhotos ?? 10} / Mo`
+          ? `${p?.limits?.monthlyMediaPhotos ?? 10} Photos / Mo`
           : `Total ${p?.limits?.monthlyMediaPhotos ?? p?.limits?.mediaPhotosTotal ?? 3}`,
     },
     {
-      label: 'Search Listing / Ranking',
+      label: 'Standard Search Listing & Ranking',
       getValue: (p) =>
         p?.limits?.searchVisibility ||
         (p?.limits?.promoTier === 'priority'
-          ? 'Top Priority (✓)'
+          ? 'Priority Ranking (✓)'
           : p?.limits?.promoTier === 'limited'
             ? 'Ranked (✓)'
             : 'Standard'),
     },
     {
-      label: 'Verified Badge',
+      label: `Verified ${entityNoun} Badge`,
       getValue: (p) => p?.limits?.verifiedBadge !== false,
     },
     {
-      label: 'Trusted Badge',
+      label: `Trusted ${entityNoun} Badge`,
       getValue: (p) => Boolean(p?.limits?.trustedBadge),
     },
     {
-      label: 'Homepage Promo, Highlights & Ads',
+      label: `Homepage Promo, ${entityNoun} Highlights & Digital Ads`,
       getValue: (p) =>
         p?.limits?.promoTier === 'priority'
           ? 'Priority'
@@ -344,32 +344,32 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
             : false,
     },
     {
-      label: 'Push Notifications',
+      label: 'Push Notification Broadcast',
       getValue: (p) =>
         (p?.limits?.monthlyPushNotifications ?? 0) > 0
           ? `${p.limits.monthlyPushNotifications} / Mo`
-          : '—',
+          : false,
     },
     {
       label: 'CRM & Customer Insights',
       getValue: (p) => p?.limits?.crm || 'Limited',
     },
     {
-      label: 'Bookings (Online)',
+      label: 'Online Booking',
       getValue: (p) =>
         (p?.limits?.monthlyOnlineBookings ?? 3) >= 99999
           ? 'Unlimited'
           : `${p?.limits?.monthlyOnlineBookings ?? 3} / Mo`,
     },
     {
-      label: 'Offline Booking Tracker',
+      label: 'Offline Booking System',
       getValue: (p) =>
         (p?.limits?.monthlyOfflineBookings ?? 3) >= 99999
           ? 'Unlimited'
           : `${p?.limits?.monthlyOfflineBookings ?? 3} / Mo`,
     },
     {
-      label: 'Direct Customer Enquiries',
+      label: 'Online Booking Enquiries',
       getValue: (p) => Boolean(p?.limits?.allowEnquiries),
     },
     {
@@ -377,15 +377,15 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
       getValue: (p) => Boolean(p?.limits?.socialMediaPromotion),
     },
     {
-      label: 'Discount Coupons',
+      label: 'Discount Coupon Manager',
       getValue: (p) => Boolean(p?.limits?.allowCoupons),
     },
     {
-      label: 'Multi Staff & Role Access',
+      label: 'Multi Staff & Role-Based Access',
       getValue: (p) => Boolean(p?.limits?.allowMultiStaff),
     },
     {
-      label: 'Profile / Onboarding Assistance',
+      label: `${entityNoun} Profile & Onboarding Assistance`,
       getValue: (p) => Boolean(p?.limits?.onboardingAssistance || p?.limits?.profileAssistance),
     },
   ];

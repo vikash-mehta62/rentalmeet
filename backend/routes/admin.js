@@ -3667,7 +3667,7 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
     const User = require('../models/User');
     const Venue = require('../models/Venue');
     const VendorService = require('../models/VendorService');
-    const { SUBSCRIPTION_PLANS, normalizePlanKey } = require('../config/subscriptionPlans');
+    const { getDefaultPlansByRole, normalizePlanKey } = require('../config/subscriptionPlans');
     const {
       ownerId,
       venueId = null,
@@ -3688,9 +3688,10 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
       return res.status(404).json({ success: false, message: 'Selected owner/vendor not found' });
     }
 
+    const subRole = rawSubRole || (serviceId || ownerUser.role === 'vendor' ? 'vendor' : 'owner');
     const plan = normalizePlanKey(rawPlan);
-    const dbPlan = await SubscriptionPlan.findOne({ planId: plan });
-    const basePlan = SUBSCRIPTION_PLANS[plan];
+    const dbPlan = await SubscriptionPlan.findOne({ planId: plan, subscriberRole: subRole });
+    const basePlan = getDefaultPlansByRole(subRole)[plan];
     const planConfig = dbPlan
       ? { ...(basePlan || {}), ...(typeof dbPlan.toObject === 'function' ? dbPlan.toObject() : dbPlan) }
       : basePlan;
@@ -3699,7 +3700,6 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
       return res.status(400).json({ success: false, message: 'Invalid plan' });
     }
 
-    const subRole = rawSubRole || (serviceId || ownerUser.role === 'vendor' ? 'vendor' : 'owner');
     let targetVenueId = null;
     let targetServiceId = null;
     let targetType = 'account';
@@ -3853,14 +3853,20 @@ router.put('/subscriptions/:id/cancel', protect, authorize('admin', 'subadmin'),
 });
 
 // ==================== DYNAMIC SUBSCRIPTION PLANS MANAGER (ADMIN) ====================
-// @desc    Get all subscription plans for admin configuration
+const resolveAdminPlanRole = (req) => {
+  const raw = String(req.query?.role || req.query?.subscriberRole || req.body?.subscriberRole || req.body?.role || 'owner').toLowerCase();
+  return raw === 'vendor' || raw === 'service' ? 'vendor' : 'owner';
+};
+
+// @desc    Get all subscription plans for admin configuration (scoped by owner/venue vs vendor/service)
 // @route   GET /api/admin/subscription-plans
 router.get('/subscription-plans', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
-    await SubscriptionPlan.seedDefaultsIfEmpty();
-    const plans = await SubscriptionPlan.find().sort({ displayOrder: 1, createdAt: 1 });
-    res.json({ success: true, plans });
+    const role = resolveAdminPlanRole(req);
+    await SubscriptionPlan.seedDefaultsIfEmpty(false, role);
+    const plans = await SubscriptionPlan.find({ subscriberRole: role }).sort({ displayOrder: 1, createdAt: 1 });
+    res.json({ success: true, subscriberRole: role, plans });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -3871,6 +3877,7 @@ router.get('/subscription-plans', protect, authorize('admin', 'subadmin'), check
 router.post('/subscription-plans', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
+    const role = resolveAdminPlanRole(req);
     const {
       planId,
       name,
@@ -3898,13 +3905,14 @@ router.post('/subscription-plans', protect, authorize('admin', 'subadmin'), chec
 
     const cleanPlanId = (planId || name).toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').trim();
 
-    const existing = await SubscriptionPlan.findOne({ planId: cleanPlanId });
+    const existing = await SubscriptionPlan.findOne({ planId: cleanPlanId, subscriberRole: role });
     if (existing) {
-      return res.status(400).json({ success: false, message: `A plan with ID "${cleanPlanId}" already exists` });
+      return res.status(400).json({ success: false, message: `A plan with ID "${cleanPlanId}" already exists for ${role === 'vendor' ? 'Services' : 'Venues'}` });
     }
 
     const newPlan = await SubscriptionPlan.create({
       planId: cleanPlanId,
+      subscriberRole: role,
       name,
       badge,
       subtitle,
@@ -3933,7 +3941,7 @@ router.post('/subscription-plans', protect, authorize('admin', 'subadmin'), chec
       isActive: Boolean(isActive),
       isHighlighted: Boolean(isHighlighted),
       displayOrder: Number(displayOrder) || 0
-    });
+    }, role);
 
     res.json({
       success: true,
@@ -3950,7 +3958,8 @@ router.post('/subscription-plans', protect, authorize('admin', 'subadmin'), chec
 router.put('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
-    const plan = await SubscriptionPlan.findById(req.params.id);
+    const role = (req.query?.role || req.body?.subscriberRole || req.body?.role) ? resolveAdminPlanRole(req) : null;
+    const plan = await SubscriptionPlan.findById(req.params.id, role);
     if (!plan) {
       return res.status(404).json({ success: false, message: 'Subscription plan not found' });
     }
@@ -4010,7 +4019,7 @@ router.put('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), c
       ...(displayOrder !== undefined && { displayOrder: Number(displayOrder) || 0 })
     };
 
-    const updatedPlan = await SubscriptionPlan.findByIdAndUpdate(req.params.id, updatePayload);
+    const updatedPlan = await SubscriptionPlan.findByIdAndUpdate(req.params.id, updatePayload, {}, plan.subscriberRole || role);
 
     res.json({
       success: true,
@@ -4027,7 +4036,8 @@ router.put('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), c
 router.delete('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
-    const plan = await SubscriptionPlan.findById(req.params.id);
+    const role = (req.query?.role || req.body?.subscriberRole) ? resolveAdminPlanRole(req) : null;
+    const plan = await SubscriptionPlan.findById(req.params.id, role);
     if (!plan) {
       return res.status(404).json({ success: false, message: 'Plan not found' });
     }
@@ -4036,23 +4046,25 @@ router.delete('/subscription-plans/:id', protect, authorize('admin', 'subadmin')
       return res.status(400).json({ success: false, message: 'Cannot delete default Free plan' });
     }
 
-    await SubscriptionPlan.findByIdAndDelete(plan._id);
+    await SubscriptionPlan.findByIdAndDelete(plan._id, plan.subscriberRole || role);
     res.json({ success: true, message: `Plan "${plan.name}" deleted successfully` });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 });
 
-// @desc    Reset all subscription plans to default from Excel configuration
+// @desc    Reset all subscription plans to default from Plans.docx configuration (scoped by role)
 // @route   POST /api/admin/subscription-plans/reset-defaults
 router.post('/subscription-plans/reset-defaults', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
-    await SubscriptionPlan.seedDefaultsIfEmpty(true);
-    const plans = await SubscriptionPlan.find().sort({ displayOrder: 1 });
+    const role = resolveAdminPlanRole(req);
+    await SubscriptionPlan.seedDefaultsIfEmpty(true, role);
+    const plans = await SubscriptionPlan.find({ subscriberRole: role }).sort({ displayOrder: 1 });
     res.json({
       success: true,
-      message: 'All subscription plans have been reset to factory defaults',
+      subscriberRole: role,
+      message: `All ${role === 'vendor' ? 'Service' : 'Venue'} subscription plans have been reset to defaults`,
       plans
     });
   } catch (error) {

@@ -13,6 +13,7 @@ const Notification = require('../models/Notification');
 const User = require('../models/User');
 const {
   SUBSCRIPTION_PLANS,
+  getDefaultPlansByRole,
   PAID_PLAN_KEYS,
   normalizePlanKey
 } = require('../config/subscriptionPlans');
@@ -51,9 +52,10 @@ const resolveSubscriberContext = (req) => {
   };
 };
 
-const buildMergedPlanDetails = (planKey, dbPlansMap = {}) => {
+const buildMergedPlanDetails = (planKey, dbPlansMap = {}, role = 'owner') => {
   const normalized = normalizePlanKey(planKey || 'free');
-  const basePlan = SUBSCRIPTION_PLANS[normalized] || SUBSCRIPTION_PLANS.free;
+  const roleDefaults = getDefaultPlansByRole(role);
+  const basePlan = roleDefaults[normalized] || roleDefaults.free;
   const dbPlan = dbPlansMap[normalized];
   const rawPlan = dbPlan ? (typeof dbPlan.toObject === 'function' ? dbPlan.toObject() : { ...dbPlan }) : {};
   const mergedLimits = {
@@ -63,16 +65,18 @@ const buildMergedPlanDetails = (planKey, dbPlansMap = {}) => {
   return {
     ...basePlan,
     ...rawPlan,
+    subscriberRole: role === 'vendor' ? 'vendor' : 'owner',
     planId: normalized,
     id: normalized,
     limits: mergedLimits
   };
 };
 
-const loadDbPlansMap = async () => {
+const loadDbPlansMap = async (role = 'owner') => {
+  const targetRole = role === 'vendor' ? 'vendor' : 'owner';
   try {
-    await SubscriptionPlan.seedDefaultsIfEmpty();
-    const list = await SubscriptionPlan.find({});
+    await SubscriptionPlan.seedDefaultsIfEmpty(false, targetRole);
+    const list = await SubscriptionPlan.find({ subscriberRole: targetRole });
     const map = {};
     (list || []).forEach((p) => {
       const k = normalizePlanKey(p.planId || p.id);
@@ -148,7 +152,7 @@ const getEffectiveEntitySubscription = async ({ userId, role = 'owner', venueId 
   const targetRole = role === 'vendor' ? 'vendor' : 'owner';
   const targetType = targetRole === 'vendor' ? 'service' : 'venue';
   const entityId = targetRole === 'vendor' ? serviceId : venueId;
-  const dbPlansMap = await loadDbPlansMap();
+  const dbPlansMap = await loadDbPlansMap(targetRole);
 
   const roleFilter = targetRole === 'vendor'
     ? { subscriberRole: 'vendor' }
@@ -188,7 +192,7 @@ const getEffectiveEntitySubscription = async ({ userId, role = 'owner', venueId 
   }
 
   const planKey = matched ? normalizePlanKey(matched.plan) : 'free';
-  const planDetails = buildMergedPlanDetails(planKey, dbPlansMap);
+  const planDetails = buildMergedPlanDetails(planKey, dbPlansMap, targetRole);
   return formatSubscriptionResult(matched, planDetails, entityId || null, targetType);
 };
 
@@ -346,21 +350,25 @@ const getMonthlyUsageForEntity = async ({ userId, role = 'owner', venueId = null
 // @route   GET /api/subscription/plans
 // @access  Public
 exports.getPlans = async (req, res) => {
+  const reqRoleRaw = String(req.query.role || req.query.subscriberRole || req.user?.role || 'owner').toLowerCase();
+  const role = reqRoleRaw === 'vendor' || reqRoleRaw === 'service' || reqRoleRaw === 'vendor_staff' ? 'vendor' : 'owner';
   try {
-    await SubscriptionPlan.seedDefaultsIfEmpty();
-    const plans = await SubscriptionPlan.find({ isActive: true }).sort('displayOrder');
+    await SubscriptionPlan.seedDefaultsIfEmpty(false, role);
+    const plans = await SubscriptionPlan.find({ isActive: true, subscriberRole: role }).sort('displayOrder');
     if (plans && plans.length > 0) {
-      return res.json({ success: true, plans });
+      return res.json({ success: true, subscriberRole: role, plans });
     }
     return res.json({
       success: true,
-      plans: Object.values(SUBSCRIPTION_PLANS)
+      subscriberRole: role,
+      plans: Object.values(getDefaultPlansByRole(role))
     });
   } catch (error) {
     console.error('Get plans error:', error);
     res.json({
       success: true,
-      plans: Object.values(SUBSCRIPTION_PLANS)
+      subscriberRole: role,
+      plans: Object.values(getDefaultPlansByRole(role))
     });
   }
 };
@@ -386,7 +394,7 @@ exports.getOwnerSubscriptionStatus = async (req, res) => {
         .lean();
     }
 
-    const dbPlansMap = await loadDbPlansMap();
+    const dbPlansMap = await loadDbPlansMap(ctx.role);
     const roleFilter = ctx.role === 'vendor'
       ? { subscriberRole: 'vendor' }
       : { $or: [{ subscriberRole: 'owner' }, { subscriberRole: { $exists: false } }] };
@@ -410,7 +418,7 @@ exports.getOwnerSubscriptionStatus = async (req, res) => {
         return refId && String(refId) === itemId;
       }) || validSubs.find((s) => !s.venue && !s.service) || null;
       const key = subDoc ? normalizePlanKey(subDoc.plan) : 'free';
-      const details = buildMergedPlanDetails(key, dbPlansMap);
+      const details = buildMergedPlanDetails(key, dbPlansMap, ctx.role);
       const formatted = formatSubscriptionResult(subDoc, details, item._id, ctx.targetType);
       return {
         _id: item._id,
@@ -532,18 +540,19 @@ exports.getOwnerSubscriptionStatus = async (req, res) => {
   }
 };
 
-const computePlanPriceAndConfig = async (rawPlanKey) => {
+const computePlanPriceAndConfig = async (rawPlanKey, role = 'owner') => {
+  const targetRole = role === 'vendor' ? 'vendor' : 'owner';
   const planKey = normalizePlanKey(rawPlanKey);
   if (!PAID_PLAN_KEYS.includes(planKey)) {
     return { error: 'Please select a valid paid plan (Monthly, Quarterly, Half Yearly, or Yearly).' };
   }
-  await SubscriptionPlan.seedDefaultsIfEmpty();
-  let dbPlan = await SubscriptionPlan.findOne({ planId: planKey, isActive: true });
-  const fallback = SUBSCRIPTION_PLANS[planKey];
+  await SubscriptionPlan.seedDefaultsIfEmpty(false, targetRole);
+  let dbPlan = await SubscriptionPlan.findOne({ planId: planKey, isActive: true, subscriberRole: targetRole });
+  const fallback = getDefaultPlansByRole(targetRole)[planKey];
   if (!dbPlan && !fallback) {
     return { error: 'Invalid subscription plan' };
   }
-  const planConfig = buildMergedPlanDetails(planKey, dbPlan ? { [planKey]: dbPlan } : {});
+  const planConfig = buildMergedPlanDetails(planKey, dbPlan ? { [planKey]: dbPlan } : {}, targetRole);
   const basePrice = Number(planConfig.offerPrice ?? planConfig.price ?? fallback.price ?? 0);
   const taxAmount = Math.round(basePrice * 0.18);
   const totalAmount = basePrice + taxAmount;
@@ -595,7 +604,7 @@ exports.createSubscriptionOrder = async (req, res) => {
     const ctx = resolveSubscriberContext(req);
     const { plan, venueId, serviceId, entityId } = req.body;
 
-    const pricing = await computePlanPriceAndConfig(plan);
+    const pricing = await computePlanPriceAndConfig(plan, ctx.role);
     if (pricing.error) {
       return res.status(400).json({ success: false, message: pricing.error });
     }
@@ -730,7 +739,7 @@ exports.verifySubscriptionPayment = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid payment signature' });
     }
 
-    const pricing = await computePlanPriceAndConfig(plan);
+    const pricing = await computePlanPriceAndConfig(plan, ctx.role);
     if (pricing.error) {
       return res.status(400).json({ success: false, message: pricing.error });
     }
@@ -842,9 +851,9 @@ exports.getOwnerSubscriptionHistory = async (req, res) => {
       .sort({ createdAt: -1 })
       .lean();
 
-    const dbPlans = await SubscriptionPlan.find({});
+    const dbPlans = await SubscriptionPlan.find({ subscriberRole: ctx.role });
     const planNameMap = {};
-    Object.values(SUBSCRIPTION_PLANS).forEach((p) => {
+    Object.values(getDefaultPlansByRole(ctx.role)).forEach((p) => {
       planNameMap[p.id] = p.name;
     });
     (dbPlans || []).forEach((p) => {
@@ -880,7 +889,7 @@ exports.createAutopaySubscription = async (req, res) => {
     const ctx = resolveSubscriberContext(req);
     const { plan, venueId, serviceId, entityId } = req.body;
 
-    const pricing = await computePlanPriceAndConfig(plan);
+    const pricing = await computePlanPriceAndConfig(plan, ctx.role);
     if (pricing.error) {
       return res.status(400).json({ success: false, message: 'AutoPay is only available for paid plans' });
     }
@@ -1026,7 +1035,7 @@ exports.verifyAutopaySubscription = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid AutoPay payment signature' });
     }
 
-    const pricing = await computePlanPriceAndConfig(plan);
+    const pricing = await computePlanPriceAndConfig(plan, ctx.role);
     if (pricing.error) {
       return res.status(400).json({ success: false, message: 'Invalid plan selected' });
     }

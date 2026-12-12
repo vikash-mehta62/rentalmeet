@@ -140,7 +140,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
   const fetchPlans = async () => {
     try {
       setPlansLoading(true);
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/subscription-plans`, {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/subscription-plans?role=${portalRole}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       const data = await res.json();
@@ -256,8 +256,8 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
 
       const isNew = !selectedPlan._id;
       const url = isNew
-        ? `${process.env.NEXT_PUBLIC_API_URL}/admin/subscription-plans`
-        : `${process.env.NEXT_PUBLIC_API_URL}/admin/subscription-plans/${selectedPlan._id}`;
+        ? `${process.env.NEXT_PUBLIC_API_URL}/admin/subscription-plans?role=${portalRole}`
+        : `${process.env.NEXT_PUBLIC_API_URL}/admin/subscription-plans/${selectedPlan._id}?role=${portalRole}`;
 
       const res = await fetch(url, {
         method: isNew ? 'POST' : 'PUT',
@@ -265,7 +265,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify(selectedPlan)
+        body: JSON.stringify({ ...selectedPlan, subscriberRole: portalRole })
       });
 
       const data = await res.json();
@@ -295,7 +295,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
     }
 
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/subscription-plans/${plan._id}`, {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/subscription-plans/${plan._id}?role=${portalRole}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -311,14 +311,14 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
     }
   };
 
-  // Reset all plans to factory defaults from Excel
+  // Reset all plans to factory defaults for current role (Venue vs Service)
   const handleResetDefaults = async () => {
-    if (!window.confirm('Reset all plans to factory defaults? Any custom price or description changes will be restored to the initial plans.')) {
+    if (!window.confirm(`Reset all ${entityLabel} plans to default Plans.docx configuration? Any custom price or description edits for ${entityLabel}s will be restored.`)) {
       return;
     }
 
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/subscription-plans/reset-defaults`, {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/subscription-plans/reset-defaults?role=${portalRole}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` }
       });
