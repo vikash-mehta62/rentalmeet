@@ -1,0 +1,449 @@
+'use client';
+
+import { useState, useMemo, useEffect, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
+import Link from 'next/link';
+import { State, City } from 'country-state-city';
+import Navbar from '@/components/Navbar';
+import Footer from '@/components/Footer';
+import { CheckCircle2, AlertCircle, MapPin, Upload, ArrowLeft, Sparkles, ShieldCheck } from 'lucide-react';
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+
+const TIER_INFO = {
+  tier_1: { label: 'Tier-1 – Metro Cities', deposit: '₹2,50,000', fee: '₹50,000', total: '₹3,00,000', team: '5–15 members', v: 500, s: 500, vs: 150, ss: 150 },
+  tier_2: { label: 'Tier-2 – Major Cities', deposit: '₹1,00,000', fee: '₹25,000', total: '₹1,25,000', team: '5–10 members', v: 250, s: 250, vs: 90, ss: 90 },
+  tier_3: { label: 'Tier-3 – Small Cities & Rural', deposit: '₹50,000', fee: '₹10,000', total: '₹60,000', team: '2–5 members', v: 100, s: 100, vs: 30, ss: 30 }
+};
+
+function CvpApplyFormInner() {
+  const searchParams = useSearchParams();
+  const initialTier = searchParams.get('tier');
+
+  const indiaStates = useMemo(() => State.getStatesOfCountry('IN') || [], []);
+
+  const [form, setForm] = useState({
+    tier: ['tier_1', 'tier_2', 'tier_3'].includes(initialTier) ? initialTier : 'tier_2',
+    applicantType: 'Individual',
+    fullName: '',
+    organizationName: '',
+    mobile: '',
+    whatsapp: '',
+    email: '',
+    address: '',
+    state: 'Madhya Pradesh',
+    city: 'Bhopal',
+    pincode: '',
+    currentOccupation: '',
+    experienceYears: '1-2 years',
+    sectors: ['Sales & Marketing'],
+    motivation: '',
+    preferredState: 'Madhya Pradesh',
+    preferredCity: 'Bhopal',
+    operatingAreas: '',
+    estimatedVenues: '500-1,000',
+    hasLocalContacts: true,
+    investmentTimeline: 'Yes, within 15 days',
+    investmentSource: 'Business funds',
+    officeSpace: 'Owned',
+    proposedTeamSize: '3-5 members',
+    startTimeline: 'Immediately',
+    declarationAccepted: false
+  });
+
+  const [files, setFiles] = useState({});
+  const [territoryStatus, setTerritoryStatus] = useState(null);
+  const [checkingTerritory, setCheckingTerritory] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [submittedApp, setSubmittedApp] = useState(null);
+
+  const applicantCities = useMemo(() => {
+    const st = indiaStates.find((s) => s.name === form.state);
+    return st ? City.getCitiesOfState('IN', st.isoCode) : [];
+  }, [indiaStates, form.state]);
+
+  const preferredCities = useMemo(() => {
+    const st = indiaStates.find((s) => s.name === form.preferredState);
+    return st ? City.getCitiesOfState('IN', st.isoCode) : [];
+  }, [indiaStates, form.preferredState]);
+
+  useEffect(() => {
+    if (!form.preferredCity) return;
+    let active = true;
+    const check = async () => {
+      setCheckingTerritory(true);
+      try {
+        const res = await fetch(
+          `${API_BASE}/cvp/check-territory?state=${encodeURIComponent(form.preferredState)}&city=${encodeURIComponent(form.preferredCity)}`
+        );
+        const data = await res.json();
+        if (active && data.success) setTerritoryStatus(data);
+      } catch {
+        if (active) setTerritoryStatus(null);
+      } finally {
+        if (active) setCheckingTerritory(false);
+      }
+    };
+    const t = setTimeout(check, 250);
+    return () => { active = false; clearTimeout(t); };
+  }, [form.preferredState, form.preferredCity]);
+
+  const toggleSector = (sec) => {
+    setForm((p) => ({
+      ...p,
+      sectors: p.sectors.includes(sec) ? p.sectors.filter((x) => x !== sec) : [...p.sectors, sec]
+    }));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!form.declarationAccepted) {
+      setError('Please confirm the declaration checkboxes before submitting.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const fd = new FormData();
+      Object.entries(form).forEach(([k, v]) => {
+        if (k === 'sectors') fd.append(k, JSON.stringify(v));
+        else fd.append(k, String(v));
+      });
+      Object.entries(files).forEach(([k, f]) => {
+        if (f) fd.append(k, f);
+      });
+
+      const res = await fetch(`${API_BASE}/cvp/apply`, {
+        method: 'POST',
+        body: fd
+      });
+      const data = await res.json();
+      if (!data.success) {
+        setError(data.message || 'Failed to submit application');
+        return;
+      }
+      setSubmittedApp(data.application);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      setError('Network error while submitting application. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const tierDetails = TIER_INFO[form.tier] || TIER_INFO.tier_2;
+
+  if (submittedApp) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col">
+        <Navbar />
+        <main className="flex-1 max-w-2xl mx-auto w-full px-4 py-14">
+          <div className="bg-white rounded-3xl border border-emerald-200 shadow-lg p-8 text-center space-y-5">
+            <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+            <h1 className="text-2xl font-black text-slate-900">City Venue Partner Application Submitted!</h1>
+            <p className="text-sm text-slate-600">
+              Our Partnership Review Team will verify your KYC documents and contact you for territory evaluation &amp; LOI.
+            </p>
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-1">
+              <p className="text-xs font-bold text-emerald-700 uppercase">Your Application ID</p>
+              <p className="text-2xl font-black font-mono text-emerald-900">{submittedApp.applicationId}</p>
+              <p className="text-xs text-emerald-700">
+                Territory: {submittedApp.preferredCity}, {submittedApp.preferredState} • {TIER_INFO[submittedApp.tier]?.label}
+              </p>
+            </div>
+            <div className="flex justify-center gap-3 pt-2">
+              <Link href="/city-partner" className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">
+                Track Application Status
+              </Link>
+              <Link href="/" className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">
+                Back to Home
+              </Link>
+            </div>
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  const inputCls = 'w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500';
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      <Navbar />
+      <main className="flex-1 max-w-5xl mx-auto w-full px-4 py-8 space-y-6">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <Link href="/city-partner" className="text-xs font-bold text-rose-600 inline-flex items-center gap-1 hover:underline mb-2">
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Programme Details
+            </Link>
+            <h1 className="text-2xl sm:text-3xl font-black text-slate-900">City Venue Partner Online Application</h1>
+            <p className="text-xs sm:text-sm text-slate-600">Complete all 8 sections to apply for your city territory.</p>
+          </div>
+        </div>
+
+        {error && (
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-semibold flex items-center gap-2">
+            <AlertCircle className="w-5 h-5 shrink-0" /> {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-6">
+          {/* Section 1 */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2">Section 1 – Partnership Selection</h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {Object.entries(TIER_INFO).map(([k, info]) => (
+                <label
+                  key={k}
+                  className={`p-4 rounded-2xl border cursor-pointer transition ${
+                    form.tier === k ? 'border-2 border-rose-500 bg-rose-50/50' : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
+                    <input type="radio" name="tier" checked={form.tier === k} onChange={() => setForm((p) => ({ ...p, tier: k }))} />
+                    {info.label}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">Initial Amount: <strong className="text-slate-900">{info.total}</strong></p>
+                </label>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-amber-50/60 border border-amber-200 rounded-xl p-4 text-xs">
+              <div><span className="text-slate-500 block">Refundable Deposit</span><strong className="text-slate-900">{tierDetails.deposit}</strong></div>
+              <div><span className="text-slate-500 block">Non-Refundable Fee</span><strong className="text-slate-900">{tierDetails.fee}</strong></div>
+              <div><span className="text-slate-500 block">Minimum Field Team</span><strong className="text-slate-900">{tierDetails.team}</strong></div>
+              <div><span className="text-slate-500 block">Monthly Targets</span><strong className="text-slate-900">{tierDetails.v}V / {tierDetails.s}S • {tierDetails.vs}+{tierDetails.ss} Subs</strong></div>
+            </div>
+          </div>
+
+          {/* Section 2 */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2">Section 2 – Applicant Details</h2>
+            <div>
+              <label className="text-xs font-bold text-slate-700 block mb-2">Applicant Type *</label>
+              <div className="flex flex-wrap gap-2">
+                {['Company / Firm / Organization', 'Individual', 'Proprietorship', 'Partnership Firm', 'Private Limited Company', 'LLP', 'Society / NGO / Trust'].map((tp) => (
+                  <button
+                    type="button"
+                    key={tp}
+                    onClick={() => setForm((p) => ({ ...p, applicantType: tp }))}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
+                      form.applicantType === tp ? 'bg-rose-600 text-white border-rose-600' : 'bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {tp}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div><label className="text-xs font-bold text-slate-700 block mb-1">Applicant / Authorized Person Name *</label><input required className={inputCls} value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} placeholder="Enter full name" /></div>
+              <div><label className="text-xs font-bold text-slate-700 block mb-1">Organization / Firm Name</label><input className={inputCls} value={form.organizationName} onChange={(e) => setForm({ ...form, organizationName: e.target.value })} placeholder="Organization name (if applicable)" /></div>
+              <div><label className="text-xs font-bold text-slate-700 block mb-1">Mobile Number *</label><input required className={inputCls} value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} placeholder="10-digit mobile number" /></div>
+              <div><label className="text-xs font-bold text-slate-700 block mb-1">WhatsApp Number</label><input className={inputCls} value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} placeholder="WhatsApp number" /></div>
+              <div><label className="text-xs font-bold text-slate-700 block mb-1">Email Address *</label><input required type="email" className={inputCls} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="Email address" /></div>
+              <div><label className="text-xs font-bold text-slate-700 block mb-1">PIN Code *</label><input required className={inputCls} value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value })} placeholder="PIN Code" /></div>
+            </div>
+            <div><label className="text-xs font-bold text-slate-700 block mb-1">Complete Communication Address *</label><input required className={inputCls} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="House/Office No., Street, Locality, Area Name" /></div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">State *</label>
+                <select required className={inputCls} value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value, city: '' })}>
+                  <option value="">Select State</option>
+                  {indiaStates.map((s) => <option key={s.isoCode} value={s.name}>{s.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">City *</label>
+                <select required className={inputCls} value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })}>
+                  <option value="">Select City</option>
+                  {applicantCities.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 3 */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2">Section 3 – Business &amp; Professional Background</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div><label className="text-xs font-bold text-slate-700 block mb-1">Current Occupation / Business *</label><input required className={inputCls} value={form.currentOccupation} onChange={(e) => setForm({ ...form, currentOccupation: e.target.value })} placeholder="Current business or profession" /></div>
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Business / Management Experience *</label>
+                <select className={inputCls} value={form.experienceYears} onChange={(e) => setForm({ ...form, experienceYears: e.target.value })}>
+                  {['No experience', '1-2 years', '3-5 years', '5-10 years', 'More than 10 years'].map((x) => <option key={x} value={x}>{x}</option>)}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-700 block mb-2">Experience in Which Sectors?</label>
+              <div className="flex flex-wrap gap-2">
+                {['Real estate', 'Sales & Marketing', 'Hospitality', 'Event Management', 'Business Development'].map((sec) => (
+                  <button
+                    type="button"
+                    key={sec}
+                    onClick={() => toggleSector(sec)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
+                      form.sectors.includes(sec) ? 'bg-rose-600 text-white border-rose-600' : 'bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {sec}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div><label className="text-xs font-bold text-slate-700 block mb-1">Why do you want to become a RentalMeet City Venue Partner? *</label><textarea required rows={3} className={inputCls} value={form.motivation} onChange={(e) => setForm({ ...form, motivation: e.target.value })} placeholder="Describe your interest, local market knowledge and business plan." /></div>
+          </div>
+
+          {/* Section 4 */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2">Section 4 – Proposed Territory</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Preferred State *</label>
+                <select required className={inputCls} value={form.preferredState} onChange={(e) => setForm({ ...form, preferredState: e.target.value, preferredCity: '' })}>
+                  <option value="">Select State</option>
+                  {indiaStates.map((s) => <option key={s.isoCode} value={s.name}>{s.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Preferred City / District *</label>
+                <div className="flex gap-2 items-center">
+                  <select required className={inputCls} value={form.preferredCity} onChange={(e) => setForm({ ...form, preferredCity: e.target.value })}>
+                    <option value="">Select City</option>
+                    {preferredCities.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                  </select>
+                  {territoryStatus && !checkingTerritory && (
+                    <span className={`px-3 py-2 rounded-xl text-xs font-black whitespace-nowrap ${
+                      territoryStatus.available ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
+                    }`}>
+                      {territoryStatus.available ? 'Available ✓' : 'Occupied'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            {territoryStatus && !territoryStatus.available && (
+              <p className="text-xs font-semibold text-rose-600">{territoryStatus.message}</p>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div><label className="text-xs font-bold text-slate-700 block mb-1">Preferred Operating Areas / PINs</label><input className={inputCls} value={form.operatingAreas} onChange={(e) => setForm({ ...form, operatingAreas: e.target.value })} placeholder="e.g. 462001, 462011" /></div>
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Estimated Venues in Area</label>
+                <select className={inputCls} value={form.estimatedVenues} onChange={(e) => setForm({ ...form, estimatedVenues: e.target.value })}>
+                  {['Below 500', '500-1,000', '1,000-2,500', '2,500-5,000', 'More than 5,000'].map((v) => <option key={v} value={v}>{v}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Local Venue Owner Contacts?</label>
+                <select className={inputCls} value={form.hasLocalContacts ? 'yes' : 'no'} onChange={(e) => setForm({ ...form, hasLocalContacts: e.target.value === 'yes' })}>
+                  <option value="yes">Yes</option>
+                  <option value="no">No</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 5 & 6 */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2">Section 5 &amp; 6 – Financial &amp; Operational Capacity</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Initial Amount Readiness *</label>
+                <select className={inputCls} value={form.investmentTimeline} onChange={(e) => setForm({ ...form, investmentTimeline: e.target.value })}>
+                  {['Yes, immediately', 'Yes, within 15 days', 'Yes, within 30 days', 'Need discussion'].map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Source of Investment *</label>
+                <select className={inputCls} value={form.investmentSource} onChange={(e) => setForm({ ...form, investmentSource: e.target.value })}>
+                  {['Self-funded', 'Business funds', 'Partner / Investor', 'Bank finance'].map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Office / Commercial Space</label>
+                <select className={inputCls} value={form.officeSpace} onChange={(e) => setForm({ ...form, officeSpace: e.target.value })}>
+                  {['Owned', 'Rented', 'No'].map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Proposed Field Team Size *</label>
+                <select className={inputCls} value={form.proposedTeamSize} onChange={(e) => setForm({ ...form, proposedTeamSize: e.target.value })}>
+                  {['1-2 members', '3-5 members', '6-10 members', '11-15 members', 'Will recruit after approval'].map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Start Operations Timeline</label>
+                <select className={inputCls} value={form.startTimeline} onChange={(e) => setForm({ ...form, startTimeline: e.target.value })}>
+                  {['Immediately', 'Within 15 days', 'Within 30 days', 'Within 45 days'].map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 7 */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2">Section 7 – Documents Required (PDF / JPG / PNG)</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              {[
+                ['applicantPhoto', 'Applicant Photograph'],
+                ['panCard', 'PAN Card of Applicant / Organization'],
+                ['identityProof', 'Aadhaar / Identity Proof'],
+                ['businessRegistration', 'Business Registration Certificate (if applicable)'],
+                ['gstCertificate', 'GST Registration Certificate (if applicable)'],
+                ['addressProof', 'Address Proof of Applicant / Office'],
+                ['companyProfile', 'Brief Company Profile or Individual Resume'],
+                ['officePhoto', 'Office Photograph (if available)']
+              ].map(([key, label]) => (
+                <div key={key} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-slate-800">{label}</p>
+                    <p className="text-[11px] text-slate-500">{files[key] ? files[key].name : 'Optional / PDF, JPG, PNG'}</p>
+                  </div>
+                  <label className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold text-slate-700 cursor-pointer hover:bg-slate-100 shrink-0 inline-flex items-center gap-1">
+                    <Upload className="w-3.5 h-3.5" /> Upload
+                    <input type="file" accept=".pdf,image/*" className="hidden" onChange={(e) => setFiles((p) => ({ ...p, [key]: e.target.files?.[0] || null }))} />
+                  </label>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Section 8 */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2">Section 8 – Declaration &amp; Submission</h2>
+            <div className="space-y-2 text-xs text-slate-600">
+              <p>• I confirm that the information provided in this application is true and correct to the best of my knowledge.</p>
+              <p>• I understand that submission of this application does not guarantee appointment as a City Venue Partner. Appointment is subject to verification, approval and execution of the formal agreement.</p>
+              <p>• I agree to comply with RentalMeet&apos;s partnership policies, commercial terms, brand guidelines and final agreement.</p>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-900 cursor-pointer">
+              <input type="checkbox" checked={form.declarationAccepted} onChange={(e) => setForm({ ...form, declarationAccepted: e.target.checked })} />
+              I confirm and accept all terms of the declaration above. *
+            </label>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-sm shadow-md transition disabled:opacity-50"
+            >
+              {submitting ? 'Submitting Application...' : 'Submit City Partner Application'}
+            </button>
+          </div>
+        </form>
+      </main>
+      <Footer />
+    </div>
+  );
+}
+
+export default function CvpApplyPage() {
+  return (
+    <Suspense fallback={null}>
+      <CvpApplyFormInner />
+    </Suspense>
+  );
+}

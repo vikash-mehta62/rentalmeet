@@ -193,6 +193,7 @@ app.use('/api/analytics', require('./routes/analytics'));
 app.use('/api/subscription', require('./routes/subscription'));
 app.use('/api/media-profile', require('./routes/mediaProfile'));
 app.use('/api/pdf', require('./routes/pdf'));
+app.use('/api/cvp', require('./routes/cvp'));
 
 // Public: get service platform settings (for quotation calculation)
 app.get('/api/service-platform-settings', async (req, res) => {

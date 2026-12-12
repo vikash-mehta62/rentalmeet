@@ -63,6 +63,7 @@ export default function AdminLayout({ children, title, subtitle }) {
     { name: 'Service Quotations', href: '/admin/service-quotation-downloads', icon: Package, permission: 'serviceQuotations', section: 'Services' },
 
     { name: 'Users', href: '/admin/users', icon: Users, permission: 'users', section: 'System' },
+    { name: 'City Venue Partners', href: '/admin/city-partners', icon: Briefcase, permission: 'cityPartners', section: 'System' },
     { name: 'Ambassadors', href: '/admin/ambassadors', icon: Award, permission: 'ambassadors', section: 'System' },
     { name: 'Employees', href: '/admin/employees', icon: Users, permission: 'employees', section: 'System' },
     { name: 'SubAdmins', href: '/admin/subadmins', icon: Shield, permission: 'subadmins', section: 'System' },

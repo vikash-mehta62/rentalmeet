@@ -332,7 +332,14 @@ export default function AdminVendorServices() {
                       <p className="text-xs text-gray-400">{svc.vendor?.email}</p>
                     </td>
                     <td className="px-4 py-3">
-                      {svc.listedBy?.name ? (
+                      {svc.cityPartner ? (
+                        <div>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                            CVP: {svc.cityPartner.partnerId || svc.cityPartner.city}
+                          </span>
+                          <p className="text-[10px] text-gray-500">{svc.cityPartnerExecutive?.name || svc.listedBy?.name || 'Partner'}</p>
+                        </div>
+                      ) : svc.listedBy?.name ? (
                         <div>
                           <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
                             {svc.listedBy.name}

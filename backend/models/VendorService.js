@@ -30,12 +30,24 @@ const vendorServiceSchema = new mongoose.Schema({
   vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   listingSource: {
     type: String,
-    enum: ['vendor', 'admin', 'ambassador'],
+    enum: ['vendor', 'admin', 'ambassador', 'city_partner'],
     default: 'vendor'
   },
   addedByAdmin: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'
+  },
+  cityPartner: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'CityPartner',
+    default: null,
+    index: true
+  },
+  cityPartnerExecutive: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true
   },
   listedBy: {
     name:   String,

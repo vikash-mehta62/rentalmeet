@@ -301,6 +301,8 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
         .populate('owner', 'userId name email phone')
         .populate('ambassador', 'userId name email phone referralCode')
         .populate('addedByAdmin', 'userId name email role phone')
+        .populate('cityPartner', 'partnerId city state tier organizationName')
+        .populate('cityPartnerExecutive', 'name email phone cvpTeamRole role')
         .sort('-createdAt')
         .skip(skip)
         .limit(parseInt(limit)),
@@ -2393,6 +2395,8 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
       VendorService.find(query)
         .populate('vendor', 'name email phone companyName vendorCategory')
         .populate('addedByAdmin', 'name email')
+        .populate('cityPartner', 'partnerId city state tier organizationName')
+        .populate('cityPartnerExecutive', 'name email phone cvpTeamRole role')
         .sort('-createdAt')
         .skip(skip)
         .limit(limitNum),
@@ -3783,6 +3787,11 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
     memoryCache.delByPrefix('services:');
     memoryCache.delByPrefix('public:vendor-services:');
     memoryCache.del('services:categories');
+
+    try {
+      const { creditCvpSubscriptionShare } = require('../utils/cvpLedgerService');
+      await creditCvpSubscriptionShare({ subscription });
+    } catch (_) {}
 
     if (plan !== 'free') {
       try {

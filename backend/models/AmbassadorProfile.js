@@ -7,6 +7,12 @@ const ambassadorProfileSchema = new mongoose.Schema({
     required: true,
     unique: true
   },
+  cityPartner: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'CityPartner',
+    default: null,
+    index: true
+  },
   
   // Office ID assigned upon approval
   ambassadorId: {

@@ -551,7 +551,9 @@ exports.login = async (req, res) => {
           ? { $in: ['vendor', 'vendor_staff'] }
           : normalizedRole === 'admin'
             ? { $in: ['admin', 'subadmin'] }
-            : normalizedRole;
+            : normalizedRole === 'city_partner'
+              ? { $in: ['city_partner', 'cvp_executive'] }
+              : normalizedRole;
       user = await User.findOne({
         role: roleFilter,
         ...identifierQuery

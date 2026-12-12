@@ -44,8 +44,25 @@ const userSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['owner', 'owner_staff', 'vendor_staff', 'admin', 'subadmin', 'customer', 'employee', 'vendor', 'ambassador'],
+    enum: ['owner', 'owner_staff', 'vendor_staff', 'admin', 'subadmin', 'customer', 'employee', 'vendor', 'ambassador', 'city_partner', 'cvp_executive'],
     default: 'customer'
+  },
+  assignedCityPartner: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'CityPartner',
+    default: null,
+    index: true
+  },
+  cvpPrincipalUser: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true
+  },
+  cvpTeamRole: {
+    type: String,
+    enum: ['principal', 'venue_executive', 'vendor_executive', 'coordinator', 'ambassador', ''],
+    default: ''
   },
   password: {
     type: String,
@@ -170,6 +187,7 @@ const userSchema = new mongoose.Schema({
     analytics:            { type: Boolean, default: false },
     authImages:           { type: Boolean, default: false },
     ambassadors:          { type: Boolean, default: false },
+    cityPartners:         { type: Boolean, default: false },
   },
   // Referral System
   referralCode: {

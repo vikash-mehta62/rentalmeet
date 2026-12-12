@@ -1,0 +1,1220 @@
+const express = require('express');
+const router = express.Router();
+const crypto = require('crypto');
+const mongoose = require('mongoose');
+const { protect, authorize, checkPermission } = require('../middleware/auth');
+const { upload } = require('../middleware/upload');
+const { uploadToStorage } = require('../config/storage');
+const { encrypt } = require('../utils/encryption');
+const { safeDecryptBankDetails } = require('../utils/encryption');
+const { CVP_TIERS, normalizeCvpCity, normalizeCvpState, getTierConfig } = require('../config/cvpTiers');
+const { getIstMonthKey, getIstMonthBounds } = require('../utils/cvpLedgerService');
+const CityPartner = require('../models/CityPartner');
+const CityPartnerApplication = require('../models/CityPartnerApplication');
+const CityPartnerLedger = require('../models/CityPartnerLedger');
+const User = require('../models/User');
+const Venue = require('../models/Venue');
+const VendorService = require('../models/VendorService');
+const Booking = require('../models/Booking');
+const ServiceBooking = require('../models/ServiceBooking');
+const Subscription = require('../models/Subscription');
+const Counter = require('../models/Counter');
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+async function generateApplicationId() {
+  const year = new Date(Date.now() + IST_OFFSET_MS).getUTCFullYear();
+  const seq = await Counter.getNextSequence(`cvp_app_${year}`);
+  return `RM-CVP-${year}-${String(seq).padStart(4, '0')}`;
+}
+
+async function generatePartnerId() {
+  const seq = await Counter.getNextSequence('cvp_partner_id');
+  return `RM-CVP-${String(seq).padStart(4, '0')}`;
+}
+
+// Upload helper for multipart docs on CVP application
+const cvpUploadMiddleware = (req, res, next) => {
+  const uploader = upload.fields([
+    { name: 'applicantPhoto', maxCount: 1 },
+    { name: 'panCard', maxCount: 1 },
+    { name: 'identityProof', maxCount: 1 },
+    { name: 'businessRegistration', maxCount: 1 },
+    { name: 'gstCertificate', maxCount: 1 },
+    { name: 'addressProof', maxCount: 1 },
+    { name: 'companyProfile', maxCount: 1 },
+    { name: 'officePhoto', maxCount: 1 }
+  ]);
+  uploader(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ success: false, message: err.message || 'Document upload error' });
+    }
+    next();
+  });
+};
+
+// Resolve logged-in CVP Principal or CVP Executive scope
+async function resolveCvpScope(req, res, next) {
+  try {
+    const role = String(req.user?.role || '').toLowerCase();
+    let partner = null;
+    let isPrincipal = false;
+
+    if (role === 'city_partner') {
+      partner = await CityPartner.findOne({ user: req.user._id });
+      isPrincipal = true;
+    } else if (role === 'cvp_executive' || role === 'ambassador') {
+      if (req.user.assignedCityPartner) {
+        partner = await CityPartner.findById(req.user.assignedCityPartner);
+      }
+      isPrincipal = false;
+    }
+
+    if (!partner) {
+      return res.status(403).json({
+        success: false,
+        message: 'City Venue Partner account not linked or not yet activated.'
+      });
+    }
+    if (partner.status !== 'active') {
+      return res.status(403).json({
+        success: false,
+        message: `Your City Venue Partner territory (${partner.city}) is currently ${partner.status}. Please contact RentalMeet Support.`
+      });
+    }
+
+    req.cvpPartner = partner;
+    req.isCvpPrincipal = isPrincipal;
+    // Team isolation: Executives only see listings they added; Principal sees ALL listings under their CityPartner ID
+    req.cvpListingScope = isPrincipal
+      ? { cityPartner: partner._id }
+      : { cityPartner: partner._id, cityPartnerExecutive: req.user._id };
+
+    next();
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+}
+
+// ============================================================================
+// 1. PUBLIC CVP ENDPOINTS (NO AUTH REQUIRED)
+// ============================================================================
+
+router.get('/tiers', (req, res) => {
+  res.json({
+    success: true,
+    tiers: Object.values(CVP_TIERS)
+  });
+});
+
+router.get('/check-territory', async (req, res) => {
+  try {
+    const { state = '', city = '' } = req.query;
+    const normCity = normalizeCvpCity(city);
+    const normState = normalizeCvpState(state);
+    if (!normCity) {
+      return res.json({ success: true, available: true, message: 'Select a city to check territory availability.' });
+    }
+
+    const query = {
+      normalizedCity: normCity,
+      status: { $in: ['active', 'pending_activation'] }
+    };
+    if (normState) query.normalizedState = normState;
+
+    const existingPartner = await CityPartner.findOne(query).select('partnerId tier city state isExclusive').lean();
+    const pendingAppsCount = await CityPartnerApplication.countDocuments({
+      normalizedPreferredCity: normCity,
+      ...(normState ? { normalizedPreferredState: normState } : {}),
+      status: { $in: ['submitted', 'under_review', 'docs_verified', 'interview_scheduled', 'loi_sent', 'payment_pending'] }
+    });
+
+    if (existingPartner && existingPartner.isExclusive) {
+      return res.json({
+        success: true,
+        available: false,
+        occupiedBy: existingPartner.partnerId,
+        pendingApplications: pendingAppsCount,
+        message: `${existingPartner.city} already has an exclusive City Venue Partner (${existingPartner.partnerId}).`
+      });
+    }
+
+    return res.json({
+      success: true,
+      available: true,
+      pendingApplications: pendingAppsCount,
+      message: `${String(city).trim()} is Available for City Venue Partnership!`
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/apply', cvpUploadMiddleware, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const required = ['tier', 'applicantType', 'fullName', 'mobile', 'email', 'address', 'state', 'city', 'pincode', 'preferredState', 'preferredCity', 'currentOccupation', 'experienceYears', 'motivation', 'investmentTimeline', 'investmentSource', 'proposedTeamSize'];
+    const missing = required.filter((k) => !b[k] || !String(b[k]).trim());
+    if (missing.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Please fill all required fields: ${missing.join(', ')}`
+      });
+    }
+    if (b.declarationAccepted === false || b.declarationAccepted === 'false') {
+      return res.status(400).json({
+        success: false,
+        message: 'You must accept the declaration before submitting your application.'
+      });
+    }
+
+    const tierKey = ['tier_1', 'tier_2', 'tier_3'].includes(b.tier) ? b.tier : 'tier_2';
+    const applicationId = await generateApplicationId();
+
+    // Parse sectors if passed as JSON string or comma-separated
+    let sectors = [];
+    if (Array.isArray(b.sectors)) {
+      sectors = b.sectors;
+    } else if (typeof b.sectors === 'string' && b.sectors.trim()) {
+      try {
+        const parsed = JSON.parse(b.sectors);
+        sectors = Array.isArray(parsed) ? parsed : [b.sectors];
+      } catch {
+        sectors = b.sectors.split(',').map((s) => s.trim()).filter(Boolean);
+      }
+    }
+
+    // Parse or upload documents (supports either multipart files OR JSON pre-uploaded URLs)
+    let docsPayload = {};
+    if (typeof b.documents === 'string') {
+      try { docsPayload = JSON.parse(b.documents); } catch { docsPayload = {}; }
+    } else if (b.documents && typeof b.documents === 'object') {
+      docsPayload = { ...b.documents };
+    }
+
+    if (req.files && typeof req.files === 'object') {
+      for (const fieldName of Object.keys(req.files)) {
+        const file = req.files[fieldName]?.[0];
+        if (!file) continue;
+        const result = await uploadToStorage(file.buffer, 'rentalmeet/cvp-applications');
+        docsPayload[fieldName] = {
+          url: result.secure_url || result.url || '',
+          publicId: result.public_id || '',
+          fileName: file.originalname || ''
+        };
+      }
+    }
+
+    const appDoc = await CityPartnerApplication.create({
+      applicationId,
+      tier: tierKey,
+      applicantType: b.applicantType,
+      fullName: String(b.fullName).trim(),
+      organizationName: String(b.organizationName || '').trim(),
+      mobile: String(b.mobile).trim(),
+      whatsapp: String(b.whatsapp || b.mobile).trim(),
+      email: String(b.email).trim().toLowerCase(),
+      address: String(b.address).trim(),
+      state: String(b.state).trim(),
+      city: String(b.city).trim(),
+      pincode: String(b.pincode).trim(),
+      currentOccupation: String(b.currentOccupation).trim(),
+      experienceYears: b.experienceYears,
+      sectors,
+      motivation: String(b.motivation).trim(),
+      preferredState: String(b.preferredState).trim(),
+      preferredCity: String(b.preferredCity).trim(),
+      normalizedPreferredState: normalizeCvpState(b.preferredState),
+      normalizedPreferredCity: normalizeCvpCity(b.preferredCity),
+      operatingAreas: String(b.operatingAreas || '').trim(),
+      estimatedVenues: b.estimatedVenues || '500-1,000',
+      hasLocalContacts: b.hasLocalContacts === true || b.hasLocalContacts === 'true',
+      investmentTimeline: b.investmentTimeline,
+      investmentSource: b.investmentSource,
+      officeSpace: b.officeSpace || 'Owned',
+      proposedTeamSize: b.proposedTeamSize,
+      startTimeline: b.startTimeline || 'Within 15 days',
+      documents: docsPayload,
+      declarationAccepted: true,
+      status: 'submitted'
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `Application submitted successfully! Your Application ID is ${applicationId}.`,
+      application: {
+        _id: appDoc._id,
+        applicationId: appDoc.applicationId,
+        tier: appDoc.tier,
+        preferredCity: appDoc.preferredCity,
+        preferredState: appDoc.preferredState,
+        status: appDoc.status,
+        createdAt: appDoc.createdAt
+      }
+    });
+  } catch (err) {
+    console.error('[CVP] Application submit error:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/application-status/:applicationId', async (req, res) => {
+  try {
+    const appId = String(req.params.applicationId || '').trim().toUpperCase();
+    const doc = await CityPartnerApplication.findOne({ applicationId: appId })
+      .select('applicationId tier fullName organizationName preferredCity preferredState status adminNotes loiSentAt createdAt updatedAt')
+      .lean();
+    if (!doc) {
+      return res.status(404).json({ success: false, message: 'Application not found' });
+    }
+    res.json({ success: true, application: doc });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ============================================================================
+// 2. CITY PARTNER & TEAM PORTAL ROUTES (/api/cvp/*)
+// ============================================================================
+
+router.get('/dashboard', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+  try {
+    const partner = req.cvpPartner;
+    const scope = req.cvpListingScope;
+    const tierConfig = getTierConfig(partner.tier);
+    const { monthStart, monthEnd, monthKey } = getIstMonthBounds();
+
+    const [partnerVenues, partnerServices] = await Promise.all([
+      Venue.find(scope).select('_id businessName venueType status isVerified location.city cityPartnerExecutive createdAt').lean(),
+      VendorService.find(scope).select('_id title category status isVerified city cityPartnerExecutive createdAt').lean()
+    ]);
+
+    const venueIds = partnerVenues.map((v) => v._id);
+    const serviceIds = partnerServices.map((s) => s._id);
+
+    const [
+      venueBookingsCount,
+      serviceBookingsCount,
+      monthlyVenueBookings,
+      monthlyServiceBookings,
+      activeVenueSubsCount,
+      activeVendorSubsCount,
+      monthlyVenueSubsCount,
+      monthlyVendorSubsCount,
+      ledgerEntries,
+      teamCount
+    ] = await Promise.all([
+      venueIds.length ? Booking.countDocuments({ venue: { $in: venueIds }, paymentStatus: 'paid' }) : 0,
+      serviceIds.length ? ServiceBooking.countDocuments({ service: { $in: serviceIds }, paymentStatus: 'paid' }) : 0,
+      venueIds.length ? Booking.countDocuments({ venue: { $in: venueIds }, paymentStatus: 'paid', createdAt: { $gte: monthStart, $lt: monthEnd } }) : 0,
+      serviceIds.length ? ServiceBooking.countDocuments({ service: { $in: serviceIds }, paymentStatus: 'paid', createdAt: { $gte: monthStart, $lt: monthEnd } }) : 0,
+      venueIds.length ? Subscription.countDocuments({ venue: { $in: venueIds }, status: 'active', plan: { $ne: 'free' } }) : 0,
+      serviceIds.length ? Subscription.countDocuments({ service: { $in: serviceIds }, status: 'active', plan: { $ne: 'free' } }) : 0,
+      venueIds.length ? Subscription.countDocuments({ venue: { $in: venueIds }, status: 'active', plan: { $ne: 'free' }, createdAt: { $gte: monthStart, $lt: monthEnd } }) : 0,
+      serviceIds.length ? Subscription.countDocuments({ service: { $in: serviceIds }, status: 'active', plan: { $ne: 'free' }, createdAt: { $gte: monthStart, $lt: monthEnd } }) : 0,
+      CityPartnerLedger.find({
+        cityPartner: partner._id,
+        ...(req.isCvpPrincipal ? {} : { executiveUser: req.user._id }),
+        status: { $ne: 'cancelled' }
+      }).sort({ createdAt: -1 }).lean(),
+      User.countDocuments({ assignedCityPartner: partner._id, role: { $in: ['cvp_executive', 'ambassador'] }, isActive: { $ne: false } })
+    ]);
+
+    let monthlyBookingShare = 0;
+    let monthlySubShare = 0;
+    let totalCredits = 0;
+    let totalDebits = 0;
+
+    for (const l of ledgerEntries) {
+      if (l.direction === 'debit') {
+        totalDebits += Number(l.amount || 0);
+      } else {
+        totalCredits += Number(l.amount || 0);
+        if (l.monthKey === monthKey) {
+          if (l.sourceType === 'subscription_share_20') monthlySubShare += Number(l.amount || 0);
+          else monthlyBookingShare += Number(l.amount || 0);
+        }
+      }
+    }
+
+    const verifiedVenues = partnerVenues.filter((v) => v.status === 'approved' || v.isVerified).length;
+    const pendingVenues = partnerVenues.filter((v) => v.status === 'pending' || v.status === 'resubmitted').length;
+    const verifiedVendors = partnerServices.filter((s) => s.status === 'approved' || s.isVerified).length;
+    const pendingVendors = partnerServices.filter((s) => s.status === 'pending' || s.status === 'resubmitted').length;
+
+    // Monthly Target Progress
+    const targets = partner.monthlyTargets || tierConfig.monthlyTargets;
+    const monthlyVerifiedVenues = partnerVenues.filter((v) => (v.status === 'approved' || v.isVerified) && new Date(v.createdAt) >= monthStart).length;
+    const monthlyVerifiedVendors = partnerServices.filter((s) => (s.status === 'approved' || s.isVerified) && new Date(s.createdAt) >= monthStart).length;
+
+    const pct = (val, target) => (!target || target <= 0 ? 0 : Math.min(100, Math.round((val / target) * 100)));
+
+    // 6-Month performance trend (IST)
+    const monthsSeries = [];
+    const istNow = new Date(Date.now() + IST_OFFSET_MS);
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth() - i, 1));
+      const mStart = new Date(d.getTime() - IST_OFFSET_MS);
+      const mEnd = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) - IST_OFFSET_MS);
+      const label = d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' });
+      const vCount = partnerVenues.filter((v) => new Date(v.createdAt) >= mStart && new Date(v.createdAt) < mEnd).length;
+      const sCount = partnerServices.filter((s) => new Date(s.createdAt) >= mStart && new Date(s.createdAt) < mEnd).length;
+      const bCount = (venueIds.length ? await Booking.countDocuments({ venue: { $in: venueIds }, paymentStatus: 'paid', createdAt: { $gte: mStart, $lt: mEnd } }) : 0) +
+        (serviceIds.length ? await ServiceBooking.countDocuments({ service: { $in: serviceIds }, paymentStatus: 'paid', createdAt: { $gte: mStart, $lt: mEnd } }) : 0);
+      monthsSeries.push({ month: label, venues: vCount, vendors: sCount, bookings: bCount });
+    }
+
+    // Top categories
+    const catCount = {};
+    partnerVenues.forEach((v) => {
+      const vt = Array.isArray(v.venueType) ? v.venueType[0] : v.venueType;
+      if (vt) catCount[vt] = (catCount[vt] || 0) + 1;
+    });
+    const topCategories = Object.entries(catCount)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+
+    // Recent activities
+    const recentActivities = [
+      ...partnerVenues.slice(-5).reverse().map((v) => ({
+        type: v.status === 'approved' ? 'venue_approved' : 'venue_submitted',
+        title: v.status === 'approved' ? 'New Venue Approved' : 'Venue Submitted',
+        subtitle: `${v.businessName}${v.location?.city ? `, ${v.location.city}` : ''}`,
+        timestamp: v.createdAt
+      })),
+      ...partnerServices.slice(-5).reverse().map((s) => ({
+        type: 'vendor_added',
+        title: s.status === 'approved' ? 'Vendor Approved' : 'New Vendor Added',
+        subtitle: `${s.title} (${s.category})`,
+        timestamp: s.createdAt
+      })),
+      ...ledgerEntries.slice(0, 5).map((l) => ({
+        type: l.sourceType === 'subscription_share_20' ? 'subscription_credit' : 'booking_credit',
+        title: l.sourceType === 'subscription_share_20' ? 'Subscription Share Credited' : 'Booking Share Credited',
+        subtitle: `${l.description} (+₹${l.amount})`,
+        timestamp: l.createdAt
+      }))
+    ]
+      .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+      .slice(0, 8);
+
+    res.json({
+      success: true,
+      isPrincipal: req.isCvpPrincipal,
+      partner: {
+        _id: partner._id,
+        partnerId: partner.partnerId,
+        tier: partner.tier,
+        tierName: tierConfig.shortName,
+        city: partner.city,
+        state: partner.state,
+        organizationName: partner.organizationName,
+        bookingSharePercent: partner.bookingSharePercent,
+        subscriptionSharePercent: partner.subscriptionSharePercent,
+        monthlyTargets: targets,
+        status: partner.status
+      },
+      kpis: {
+        totalVenues: partnerVenues.length,
+        verifiedVenues,
+        pendingVenues,
+        totalVendors: partnerServices.length,
+        verifiedVendors,
+        pendingVendors,
+        totalBookings: venueBookingsCount + serviceBookingsCount,
+        monthlyBookings: monthlyVenueBookings + monthlyServiceBookings,
+        activeVenueSubscriptions: activeVenueSubsCount,
+        activeVendorSubscriptions: activeVendorSubsCount,
+        teamCount,
+        monthlyEarnings: monthlyBookingShare + monthlySubShare,
+        totalEarnings: totalCredits,
+        availableBalance: Math.max(0, totalCredits - totalDebits)
+      },
+      earningsSummary: {
+        monthKey,
+        bookingShare: monthlyBookingShare,
+        subscriptionShare: monthlySubShare,
+        monthlyTotal: monthlyBookingShare + monthlySubShare,
+        bookingSharePercent: partner.bookingSharePercent,
+        subscriptionSharePercent: partner.subscriptionSharePercent
+      },
+      targetProgress: {
+        venues: { current: monthlyVerifiedVenues, target: targets.verifiedVenues, pct: pct(monthlyVerifiedVenues, targets.verifiedVenues) },
+        vendors: { current: monthlyVerifiedVendors, target: targets.verifiedVendors, pct: pct(monthlyVerifiedVendors, targets.verifiedVendors) },
+        venueSubs: { current: monthlyVenueSubsCount, target: targets.venueSubscriptions, pct: pct(monthlyVenueSubsCount, targets.venueSubscriptions) },
+        vendorSubs: { current: monthlyVendorSubsCount, target: targets.vendorSubscriptions, pct: pct(monthlyVendorSubsCount, targets.vendorSubscriptions) }
+      },
+      performanceSeries: monthsSeries,
+      topCategories,
+      recentActivities
+    });
+  } catch (err) {
+    console.error('[CVP] Dashboard error:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Venue Management for CVP (strictly attributed to this CVP / team executive)
+router.get('/venues', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+  try {
+    const { search = '', category = 'all', status = 'all', executiveId = 'all', page = 1, limit = 15 } = req.query;
+    const query = { ...req.cvpListingScope };
+
+    if (req.isCvpPrincipal && executiveId !== 'all' && mongoose.Types.ObjectId.isValid(executiveId)) {
+      query.cityPartnerExecutive = executiveId;
+    }
+    if (status && status !== 'all') query.status = status;
+    if (category && category !== 'all') query.venueType = category;
+    if (search.trim()) {
+      const q = search.trim();
+      query.$or = [
+        { businessName: { $regex: q, $options: 'i' } },
+        { 'location.city': { $regex: q, $options: 'i' } },
+        { 'location.area': { $regex: q, $options: 'i' } },
+        { sku: { $regex: q, $options: 'i' } }
+      ];
+    }
+
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const [venues, total, allScopedVenues] = await Promise.all([
+      Venue.find(query)
+        .populate('owner', 'name email phone')
+        .populate('cityPartnerExecutive', 'name email role cvpTeamRole')
+        .select('businessName venueType location owner cityPartnerExecutive status isVerified images sku createdAt')
+        .sort('-createdAt')
+        .skip(skip)
+        .limit(parseInt(limit))
+        .lean(),
+      Venue.countDocuments(query),
+      Venue.find(req.cvpListingScope).select('_id status isVerified').lean()
+    ]);
+
+    const venueIds = venues.map((v) => v._id);
+    const allIds = allScopedVenues.map((v) => v._id);
+    const [activeSubs, bookingAgg, totalActiveSubs] = await Promise.all([
+      venueIds.length ? Subscription.find({ venue: { $in: venueIds }, status: 'active', plan: { $ne: 'free' } }).select('venue plan').lean() : [],
+      venueIds.length ? Booking.aggregate([{ $match: { venue: { $in: venueIds }, paymentStatus: 'paid' } }, { $group: { _id: '$venue', count: { $sum: 1 } } }]) : [],
+      allIds.length ? Subscription.countDocuments({ venue: { $in: allIds }, status: 'active', plan: { $ne: 'free' } }) : 0
+    ]);
+
+    const subMap = new Map(activeSubs.map((s) => [String(s.venue), s.plan]));
+    const bkMap = new Map(bookingAgg.map((b) => [String(b._id), b.count]));
+
+    const enriched = venues.map((v) => ({
+      ...v,
+      subscriptionPlan: subMap.get(String(v._id)) || 'free',
+      hasActiveSubscription: subMap.has(String(v._id)),
+      bookingsCount: bkMap.get(String(v._id)) || 0
+    }));
+
+    res.json({
+      success: true,
+      venues: enriched,
+      total,
+      page: parseInt(page),
+      pages: Math.ceil(total / parseInt(limit)),
+      stats: {
+        total: allScopedVenues.length,
+        verified: allScopedVenues.filter((v) => v.status === 'approved' || v.isVerified).length,
+        activeSubscriptions: totalActiveSubs,
+        pending: allScopedVenues.filter((v) => v.status === 'pending' || v.status === 'resubmitted').length
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Vendor Service Management for CVP (strictly attributed to this CVP / team executive)
+router.get('/vendors', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+  try {
+    const { search = '', category = 'all', status = 'all', executiveId = 'all', page = 1, limit = 15 } = req.query;
+    const query = { ...req.cvpListingScope };
+
+    if (req.isCvpPrincipal && executiveId !== 'all' && mongoose.Types.ObjectId.isValid(executiveId)) {
+      query.cityPartnerExecutive = executiveId;
+    }
+    if (status && status !== 'all') query.status = status;
+    if (category && category !== 'all') query.category = category;
+    if (search.trim()) {
+      const q = search.trim();
+      query.$or = [
+        { title: { $regex: q, $options: 'i' } },
+        { companyName: { $regex: q, $options: 'i' } },
+        { category: { $regex: q, $options: 'i' } },
+        { city: { $regex: q, $options: 'i' } }
+      ];
+    }
+
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const [services, total, allScopedServices] = await Promise.all([
+      VendorService.find(query)
+        .populate('vendor', 'name email phone companyName')
+        .populate('cityPartnerExecutive', 'name email role cvpTeamRole')
+        .select('title category companyName city state vendor cityPartnerExecutive status isVerified featuredImage images startingPrice slug createdAt')
+        .sort('-createdAt')
+        .skip(skip)
+        .limit(parseInt(limit))
+        .lean(),
+      VendorService.countDocuments(query),
+      VendorService.find(req.cvpListingScope).select('_id status isVerified').lean()
+    ]);
+
+    const svcIds = services.map((s) => s._id);
+    const allIds = allScopedServices.map((s) => s._id);
+    const [activeSubs, bookingAgg, totalActiveSubs] = await Promise.all([
+      svcIds.length ? Subscription.find({ service: { $in: svcIds }, status: 'active', plan: { $ne: 'free' } }).select('service plan').lean() : [],
+      svcIds.length ? ServiceBooking.aggregate([{ $match: { service: { $in: svcIds }, paymentStatus: 'paid' } }, { $group: { _id: '$service', count: { $sum: 1 } } }]) : [],
+      allIds.length ? Subscription.countDocuments({ service: { $in: allIds }, status: 'active', plan: { $ne: 'free' } }) : 0
+    ]);
+
+    const subMap = new Map(activeSubs.map((s) => [String(s.service), s.plan]));
+    const bkMap = new Map(bookingAgg.map((b) => [String(b._id), b.count]));
+
+    const enriched = services.map((s) => ({
+      ...s,
+      subscriptionPlan: subMap.get(String(s._id)) || 'free',
+      hasActiveSubscription: subMap.has(String(s._id)),
+      bookingsCount: bkMap.get(String(s._id)) || 0
+    }));
+
+    res.json({
+      success: true,
+      vendors: enriched,
+      total,
+      page: parseInt(page),
+      pages: Math.ceil(total / parseInt(limit)),
+      stats: {
+        total: allScopedServices.length,
+        verified: allScopedServices.filter((s) => s.status === 'approved' || s.isVerified).length,
+        activeSubscriptions: totalActiveSubs,
+        pending: allScopedServices.filter((s) => s.status === 'pending' || s.status === 'resubmitted').length
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// CVP or CVP Executive onboards a new Vendor Service (attributes strictly to cityPartner + executive)
+router.post('/vendors', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const vendorName = String(b.vendorName || b.contactInfo?.fullName || '').trim();
+    const vendorPhone = String(b.vendorPhone || b.contactInfo?.mobile || '').trim();
+    const vendorEmail = String(b.vendorEmail || b.contactInfo?.email || '').trim().toLowerCase();
+
+    if (!b.title || !b.category || (!vendorPhone && !vendorEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Service title, category, and vendor mobile or email are required'
+      });
+    }
+
+    let vendorUser = null;
+    if (vendorPhone) vendorUser = await User.findOne({ phone: vendorPhone, role: 'vendor' });
+    if (!vendorUser && vendorEmail) vendorUser = await User.findOne({ email: vendorEmail, role: 'vendor' });
+
+    let isNewAccount = false;
+    let tempPassword = '';
+    if (!vendorUser) {
+      isNewAccount = true;
+      tempPassword = `RM@${(vendorPhone || '8899').slice(-4)}${Math.floor(100 + Math.random() * 900)}`;
+      vendorUser = await User.create({
+        name: vendorName || `${b.title} Vendor`,
+        phone: vendorPhone || undefined,
+        email: vendorEmail || `vendor.${vendorPhone || Date.now()}@rentalmeet.com`,
+        password: tempPassword,
+        role: 'vendor',
+        companyName: b.companyName || b.title,
+        vendorCategory: b.category,
+        city: b.city || req.cvpPartner.city,
+        state: b.state || req.cvpPartner.state,
+        isVerified: true,
+        isActive: true
+      });
+    }
+
+    const svc = await VendorService.create({
+      ...b,
+      vendor: vendorUser._id,
+      city: b.city || req.cvpPartner.city,
+      state: b.state || req.cvpPartner.state,
+      listingSource: 'city_partner',
+      cityPartner: req.cvpPartner._id,
+      cityPartnerExecutive: req.user._id,
+      listedBy: {
+        name: req.user.name,
+        role: req.user.role,
+        email: req.user.email,
+        phone: req.user.phone,
+        userId: req.user._id
+      },
+      status: 'pending',
+      isActive: true
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Vendor service onboarded and submitted for Admin approval!',
+      service: svc,
+      vendorCredentials: isNewAccount ? { email: vendorUser.email, phone: vendorUser.phone, temporaryPassword: tempPassword } : null
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Booking Analytics for CVP
+router.get('/bookings', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+  try {
+    const [venues, services] = await Promise.all([
+      Venue.find(req.cvpListingScope).select('_id businessName').lean(),
+      VendorService.find(req.cvpListingScope).select('_id title').lean()
+    ]);
+    const vIds = venues.map((v) => v._id);
+    const sIds = services.map((s) => s._id);
+
+    const [venueBookings, serviceBookings] = await Promise.all([
+      vIds.length ? Booking.find({ venue: { $in: vIds } }).populate('venue', 'businessName location.city').populate('customer', 'name phone email').sort('-createdAt').limit(50).lean() : [],
+      sIds.length ? ServiceBooking.find({ service: { $in: sIds } }).populate('service', 'title category city').populate('customer', 'name phone email').sort('-createdAt').limit(50).lean() : []
+    ]);
+
+    res.json({ success: true, venueBookings, serviceBookings });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// My Team Management (Principal only sees & manages their Executives & City Ambassadors)
+router.get('/team', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+  try {
+    const partner = req.cvpPartner;
+    const teamUsers = await User.find({
+      assignedCityPartner: partner._id,
+      role: { $in: ['cvp_executive', 'ambassador'] }
+    })
+      .select('name email phone role cvpTeamRole city state isActive createdAt userId')
+      .sort('-createdAt')
+      .lean();
+
+    const memberIds = teamUsers.map((u) => u._id);
+    const [venueCounts, vendorCounts, ledgerCounts] = await Promise.all([
+      Venue.aggregate([
+        { $match: { cityPartner: partner._id, cityPartnerExecutive: { $in: memberIds } } },
+        { $group: { _id: '$cityPartnerExecutive', total: { $sum: 1 }, verified: { $sum: { $cond: [{ $or: [{ $eq: ['$status', 'approved'] }, '$isVerified'] }, 1, 0] } } } }
+      ]),
+      VendorService.aggregate([
+        { $match: { cityPartner: partner._id, cityPartnerExecutive: { $in: memberIds } } },
+        { $group: { _id: '$cityPartnerExecutive', total: { $sum: 1 }, verified: { $sum: { $cond: [{ $or: [{ $eq: ['$status', 'approved'] }, '$isVerified'] }, 1, 0] } } } }
+      ]),
+      CityPartnerLedger.aggregate([
+        { $match: { cityPartner: partner._id, executiveUser: { $in: memberIds }, direction: 'credit' } },
+        { $group: { _id: '$executiveUser', totalGenerated: { $sum: '$amount' } } }
+      ])
+    ]);
+
+    const vMap = new Map(venueCounts.map((x) => [String(x._id), x]));
+    const sMap = new Map(vendorCounts.map((x) => [String(x._id), x]));
+    const lMap = new Map(ledgerCounts.map((x) => [String(x._id), x.totalGenerated]));
+
+    const members = teamUsers.map((m) => ({
+      ...m,
+      venuesAdded: vMap.get(String(m._id))?.total || 0,
+      venuesVerified: vMap.get(String(m._id))?.verified || 0,
+      vendorsAdded: sMap.get(String(m._id))?.total || 0,
+      vendorsVerified: sMap.get(String(m._id))?.verified || 0,
+      revenueGeneratedForCvp: lMap.get(String(m._id)) || 0
+    }));
+
+    res.json({ success: true, isPrincipal: req.isCvpPrincipal, members });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/team', protect, authorize('city_partner'), resolveCvpScope, async (req, res) => {
+  try {
+    const partner = req.cvpPartner;
+    const { name, email, phone, password, cvpTeamRole = 'venue_executive' } = req.body;
+    if (!name || !email || !phone || !password) {
+      return res.status(400).json({ success: false, message: 'Name, email, phone, and password are required' });
+    }
+    const cleanEmail = String(email).trim().toLowerCase();
+    const existing = await User.findOne({ $or: [{ email: cleanEmail }, { phone: String(phone).trim() }] });
+    if (existing) {
+      return res.status(400).json({ success: false, message: 'An account with this email or phone already exists' });
+    }
+
+    const allowedTeamRoles = ['venue_executive', 'vendor_executive', 'coordinator', 'ambassador'];
+    const validTeamRole = allowedTeamRoles.includes(cvpTeamRole) ? cvpTeamRole : 'venue_executive';
+
+    const member = await User.create({
+      name: String(name).trim(),
+      email: cleanEmail,
+      phone: String(phone).trim(),
+      password,
+      role: 'cvp_executive',
+      assignedCityPartner: partner._id,
+      cvpPrincipalUser: req.user._id,
+      cvpTeamRole: validTeamRole,
+      city: partner.city,
+      state: partner.state,
+      isVerified: true,
+      isActive: true
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `${member.name} added to your ${partner.city} team!`,
+      member: {
+        _id: member._id,
+        name: member.name,
+        email: member.email,
+        phone: member.phone,
+        role: member.role,
+        cvpTeamRole: member.cvpTeamRole
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/team/:memberId/status', protect, authorize('city_partner'), resolveCvpScope, async (req, res) => {
+  try {
+    const member = await User.findOne({ _id: req.params.memberId, assignedCityPartner: req.cvpPartner._id });
+    if (!member) return res.status(404).json({ success: false, message: 'Team member not found in your territory' });
+    member.isActive = Boolean(req.body.isActive);
+    await member.save();
+    res.json({ success: true, message: `Team member ${member.isActive ? 'activated' : 'deactivated'}` });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Earnings & Payout Ledger
+router.get('/earnings', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+  try {
+    const partner = req.cvpPartner;
+    const entries = await CityPartnerLedger.find({
+      cityPartner: partner._id,
+      ...(req.isCvpPrincipal ? {} : { executiveUser: req.user._id })
+    })
+      .populate('venue', 'businessName sku')
+      .populate('service', 'title slug')
+      .populate('executiveUser', 'name cvpTeamRole')
+      .sort({ createdAt: -1 })
+      .limit(150)
+      .lean();
+
+    let bookingShareTotal = 0;
+    let subscriptionShareTotal = 0;
+    let totalDebits = 0;
+    let requestedDebits = 0;
+
+    entries.forEach((e) => {
+      if (e.status === 'cancelled') return;
+      if (e.direction === 'debit') {
+        if (e.status === 'requested') requestedDebits += Number(e.amount || 0);
+        else totalDebits += Number(e.amount || 0);
+      } else {
+        if (e.sourceType === 'subscription_share_20') subscriptionShareTotal += Number(e.amount || 0);
+        else bookingShareTotal += Number(e.amount || 0);
+      }
+    });
+
+    const totalEarned = bookingShareTotal + subscriptionShareTotal;
+    const availableBalance = Math.max(0, totalEarned - totalDebits - requestedDebits);
+
+    const safePartner = partner.toObject();
+    if (safePartner.bankDetails) safePartner.bankDetails = safeDecryptBankDetails(safePartner.bankDetails);
+
+    res.json({
+      success: true,
+      isPrincipal: req.isCvpPrincipal,
+      summary: {
+        bookingShareTotal,
+        subscriptionShareTotal,
+        totalEarned,
+        totalPaidOut: totalDebits,
+        pendingPayouts: requestedDebits,
+        availableBalance
+      },
+      bankDetails: safePartner.bankDetails || {},
+      entries
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/bank-details', protect, authorize('city_partner'), resolveCvpScope, async (req, res) => {
+  try {
+    const { accountHolderName, bankName, accountNumber, ifscCode, accountType = 'Current', upiId = '' } = req.body;
+    if (!accountHolderName || !bankName || !accountNumber || !ifscCode) {
+      return res.status(400).json({ success: false, message: 'Account holder name, bank name, account number, and IFSC are required' });
+    }
+    req.cvpPartner.bankDetails = {
+      accountHolderName: String(accountHolderName).trim(),
+      bankName: String(bankName).trim(),
+      accountNumber: encrypt(String(accountNumber).trim()),
+      ifscCode: String(ifscCode).trim().toUpperCase(),
+      accountType,
+      upiId: String(upiId).trim()
+    };
+    await req.cvpPartner.save();
+    res.json({ success: true, message: 'Bank details updated cleanly' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/payout-request', protect, authorize('city_partner'), resolveCvpScope, async (req, res) => {
+  try {
+    const amount = Number(req.body.amount || 0);
+    if (!Number.isFinite(amount) || amount < 500) {
+      return res.status(400).json({ success: false, message: 'Minimum payout withdrawal is ₹500' });
+    }
+    if (!req.cvpPartner.bankDetails?.accountNumber) {
+      return res.status(400).json({ success: false, message: 'Please update your Bank Details first before requesting payout.' });
+    }
+
+    const allLedger = await CityPartnerLedger.find({ cityPartner: req.cvpPartner._id, status: { $ne: 'cancelled' } }).lean();
+    const credits = allLedger.filter((l) => l.direction === 'credit').reduce((s, l) => s + Number(l.amount || 0), 0);
+    const debits = allLedger.filter((l) => l.direction === 'debit').reduce((s, l) => s + Number(l.amount || 0), 0);
+    const available = Math.max(0, credits - debits);
+
+    if (amount > available) {
+      return res.status(400).json({ success: false, message: `Requested amount exceeds available balance (₹${available})` });
+    }
+
+    const reqEntry = await CityPartnerLedger.create({
+      cityPartner: req.cvpPartner._id,
+      partnerUser: req.user._id,
+      sourceType: 'payout_debit',
+      direction: 'debit',
+      city: req.cvpPartner.city,
+      monthKey: getIstMonthKey(),
+      grossBaseAmount: amount,
+      sharePercent: 100,
+      amount,
+      status: 'requested',
+      description: `Payout withdrawal request by ${req.cvpPartner.partnerId}`
+    });
+
+    res.status(201).json({ success: true, message: 'Payout withdrawal request submitted to Admin', payout: reqEntry });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ============================================================================
+// 3. ADMIN CVP MANAGEMENT ROUTES (/api/cvp/admin/*)
+// ============================================================================
+
+router.get('/admin/applications', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+  try {
+    const { status = 'all', tier = 'all', search = '', page = 1, limit = 20 } = req.query;
+    const query = {};
+    if (status !== 'all') query.status = status;
+    if (tier !== 'all') query.tier = tier;
+    if (search.trim()) {
+      const q = search.trim();
+      query.$or = [
+        { applicationId: { $regex: q, $options: 'i' } },
+        { fullName: { $regex: q, $options: 'i' } },
+        { organizationName: { $regex: q, $options: 'i' } },
+        { preferredCity: { $regex: q, $options: 'i' } },
+        { email: { $regex: q, $options: 'i' } },
+        { mobile: { $regex: q, $options: 'i' } }
+      ];
+    }
+
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const [applications, total, totalAll, submittedCount, approvedCount] = await Promise.all([
+      CityPartnerApplication.find(query)
+        .populate('activatedPartner', 'partnerId status city tier')
+        .sort('-createdAt')
+        .skip(skip)
+        .limit(parseInt(limit))
+        .lean(),
+      CityPartnerApplication.countDocuments(query),
+      CityPartnerApplication.countDocuments(),
+      CityPartnerApplication.countDocuments({ status: 'submitted' }),
+      CityPartnerApplication.countDocuments({ status: 'approved' })
+    ]);
+
+    res.json({
+      success: true,
+      applications,
+      total,
+      pages: Math.ceil(total / parseInt(limit)),
+      stats: { totalAll, submittedCount, approvedCount }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/admin/applications/:id/status', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+  try {
+    const { status, adminNotes = '', rejectionReason = '' } = req.body;
+    const appDoc = await CityPartnerApplication.findById(req.params.id);
+    if (!appDoc) return res.status(404).json({ success: false, message: 'Application not found' });
+
+    const validStatuses = ['submitted', 'under_review', 'docs_verified', 'interview_scheduled', 'loi_sent', 'payment_pending', 'rejected'];
+    if (!validStatuses.includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid status. Use /activate to approve & activate partner.' });
+    }
+
+    appDoc.status = status;
+    if (adminNotes) appDoc.adminNotes = adminNotes;
+    if (rejectionReason) appDoc.rejectionReason = rejectionReason;
+    if (status === 'loi_sent' && !appDoc.loiSentAt) appDoc.loiSentAt = new Date();
+    appDoc.reviewedBy = req.user._id;
+    appDoc.reviewedAt = new Date();
+    await appDoc.save();
+
+    res.json({ success: true, message: `Application updated to ${status}`, application: appDoc });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/admin/applications/:id/activate', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+  try {
+    const appDoc = await CityPartnerApplication.findById(req.params.id);
+    if (!appDoc) return res.status(404).json({ success: false, message: 'Application not found' });
+    if (appDoc.status === 'approved' && appDoc.activatedPartner) {
+      return res.status(400).json({ success: false, message: 'Application is already activated' });
+    }
+
+    const tierKey = req.body.tier || appDoc.tier || 'tier_2';
+    const tierCfg = getTierConfig(tierKey);
+    const targetState = req.body.state || appDoc.preferredState;
+    const targetCity = req.body.city || appDoc.preferredCity;
+    const normCity = normalizeCvpCity(targetCity);
+    const normState = normalizeCvpState(targetState);
+    const isExclusive = req.body.isExclusive !== false;
+
+    if (isExclusive) {
+      const conflict = await CityPartner.findOne({
+        normalizedCity: normCity,
+        normalizedState: normState,
+        status: { $in: ['active', 'pending_activation'] },
+        isExclusive: true
+      }).lean();
+      if (conflict) {
+        return res.status(409).json({
+          success: false,
+          message: `${targetCity}, ${targetState} already has an exclusive partner (${conflict.partnerId}).`
+        });
+      }
+    }
+
+    // Create or upgrade User account for City Partner Principal
+    let partnerUser = await User.findOne({ email: appDoc.email });
+    const tempPassword = req.body.password || `RM${crypto.randomBytes(4).toString('hex').toUpperCase()}@9`;
+    let accountCreated = false;
+
+    if (!partnerUser) {
+      partnerUser = await User.create({
+        name: appDoc.fullName,
+        email: appDoc.email,
+        phone: appDoc.mobile,
+        password: tempPassword,
+        role: 'city_partner',
+        city: targetCity,
+        state: targetState,
+        pincode: appDoc.pincode,
+        address: appDoc.address,
+        organizationName: appDoc.organizationName,
+        isVerified: true,
+        isActive: true
+      });
+      accountCreated = true;
+    } else {
+      partnerUser.role = 'city_partner';
+      partnerUser.cvpTeamRole = 'principal';
+      partnerUser.isActive = true;
+      partnerUser.isVerified = true;
+      await partnerUser.save();
+    }
+
+    const partnerId = await generatePartnerId();
+    const depositReceived = req.body.depositReceived !== false;
+    const partnerFeeReceived = req.body.partnerFeeReceived !== false;
+
+    const partner = await CityPartner.create({
+      partnerId,
+      user: partnerUser._id,
+      application: appDoc._id,
+      tier: tierKey,
+      state: targetState,
+      city: targetCity,
+      normalizedState: normState,
+      normalizedCity: normCity,
+      assignedPincodes: appDoc.operatingAreas ? appDoc.operatingAreas.split(',').map((s) => s.trim()).filter(Boolean) : [],
+      isExclusive,
+      organizationName: appDoc.organizationName,
+      applicantType: appDoc.applicantType,
+      bookingSharePercent: Number(req.body.bookingSharePercent ?? tierCfg.bookingSharePercent),
+      subscriptionSharePercent: Number(req.body.subscriptionSharePercent ?? tierCfg.subscriptionSharePercent),
+      depositAmount: Number(req.body.depositAmount ?? tierCfg.refundableDeposit),
+      partnerFeeAmount: Number(req.body.partnerFeeAmount ?? tierCfg.nonRefundableFee),
+      depositStatus: depositReceived ? 'received' : 'pending',
+      partnerFeeStatus: partnerFeeReceived ? 'received' : 'pending',
+      paymentReference: String(req.body.paymentReference || '').trim(),
+      paymentReceivedAt: (depositReceived || partnerFeeReceived) ? new Date() : null,
+      monthlyTargets: req.body.monthlyTargets || {
+        verifiedVenues: tierCfg.monthlyTargets.verifiedVenues,
+        verifiedVendors: tierCfg.monthlyTargets.verifiedVendors,
+        venueSubscriptions: tierCfg.monthlyTargets.venueSubscriptions,
+        vendorSubscriptions: tierCfg.monthlyTargets.vendorSubscriptions
+      },
+      checklist: {
+        applicationReceived: true,
+        kycVerified: true,
+        territoryApproved: true,
+        categoryApproved: true,
+        commercialTermsAccepted: true,
+        depositReceived,
+        partnerFeeReceived,
+        agreementExecuted: Boolean(req.body.agreementExecuted ?? true),
+        trainingCompleted: Boolean(req.body.trainingCompleted ?? false),
+        partnerIdGenerated: true,
+        dashboardActivated: true,
+        fieldTeamFormed: false,
+        operationsCommenced: true
+      },
+      status: 'active',
+      activatedAt: new Date(),
+      activatedBy: req.user._id,
+      notes: String(req.body.notes || '').trim()
+    });
+
+    partnerUser.assignedCityPartner = partner._id;
+    partnerUser.cvpPrincipalUser = partnerUser._id;
+    partnerUser.cvpTeamRole = 'principal';
+    await partnerUser.save();
+
+    appDoc.status = 'approved';
+    appDoc.reviewedBy = req.user._id;
+    appDoc.reviewedAt = new Date();
+    appDoc.activatedPartner = partner._id;
+    await appDoc.save();
+
+    res.status(201).json({
+      success: true,
+      message: `City Venue Partner ${partnerId} (${targetCity}) activated!`,
+      partner,
+      credentials: accountCreated ? { email: partnerUser.email, temporaryPassword: tempPassword } : { email: partnerUser.email, existingAccountUpgraded: true }
+    });
+  } catch (err) {
+    console.error('[CVP] Activate partner error:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/admin/partners', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+  try {
+    const { status = 'all', tier = 'all', search = '' } = req.query;
+    const query = {};
+    if (status !== 'all') query.status = status;
+    if (tier !== 'all') query.tier = tier;
+    if (search.trim()) {
+      const q = search.trim();
+      query.$or = [
+        { partnerId: { $regex: q, $options: 'i' } },
+        { city: { $regex: q, $options: 'i' } },
+        { state: { $regex: q, $options: 'i' } },
+        { organizationName: { $regex: q, $options: 'i' } }
+      ];
+    }
+
+    const partners = await CityPartner.find(query)
+      .populate('user', 'name email phone profilePicture')
+      .sort('-createdAt')
+      .lean();
+
+    const partnerIds = partners.map((p) => p._id);
+    const [venueCounts, vendorCounts, teamCounts, ledgerAgg] = await Promise.all([
+      Venue.aggregate([{ $match: { cityPartner: { $in: partnerIds } } }, { $group: { _id: '$cityPartner', total: { $sum: 1 } } }]),
+      VendorService.aggregate([{ $match: { cityPartner: { $in: partnerIds } } }, { $group: { _id: '$cityPartner', total: { $sum: 1 } } }]),
+      User.aggregate([{ $match: { assignedCityPartner: { $in: partnerIds }, role: { $in: ['cvp_executive', 'ambassador'] } } }, { $group: { _id: '$assignedCityPartner', total: { $sum: 1 } } }]),
+      CityPartnerLedger.aggregate([
+        { $match: { cityPartner: { $in: partnerIds }, status: { $ne: 'cancelled' } } },
+        {
+          $group: {
+            _id: '$cityPartner',
+            credits: { $sum: { $cond: [{ $eq: ['$direction', 'credit'] }, '$amount', 0] } },
+            debits: { $sum: { $cond: [{ $eq: ['$direction', 'debit'] }, '$amount', 0] } }
+          }
+        }
+      ])
+    ]);
+
+    const vMap = new Map(venueCounts.map((x) => [String(x._id), x.total]));
+    const sMap = new Map(vendorCounts.map((x) => [String(x._id), x.total]));
+    const tMap = new Map(teamCounts.map((x) => [String(x._id), x.total]));
+    const lMap = new Map(ledgerAgg.map((x) => [String(x._id), x]));
+
+    const enriched = partners.map((p) => {
+      const ledger = lMap.get(String(p._id)) || { credits: 0, debits: 0 };
+      return {
+        ...p,
+        stats: {
+          venuesCount: vMap.get(String(p._id)) || 0,
+          vendorsCount: sMap.get(String(p._id)) || 0,
+          teamCount: tMap.get(String(p._id)) || 0,
+          totalEarned: ledger.credits,
+          availableBalance: Math.max(0, ledger.credits - ledger.debits)
+        }
+      };
+    });
+
+    res.json({ success: true, partners: enriched });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/admin/partners/:id/status', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+  try {
+    const partner = await CityPartner.findById(req.params.id);
+    if (!partner) return res.status(404).json({ success: false, message: 'City Partner not found' });
+    if (req.body.status && ['pending_activation', 'active', 'suspended', 'terminated'].includes(req.body.status)) {
+      partner.status = req.body.status;
+    }
+    if (req.body.checklist && typeof req.body.checklist === 'object') {
+      partner.checklist = { ...partner.checklist.toObject(), ...req.body.checklist };
+    }
+    if (req.body.monthlyTargets && typeof req.body.monthlyTargets === 'object') {
+      partner.monthlyTargets = { ...partner.monthlyTargets.toObject(), ...req.body.monthlyTargets };
+    }
+    await partner.save();
+    res.json({ success: true, message: 'City Partner updated', partner });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/admin/payouts/:ledgerId/settle', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+  try {
+    const { transactionRef = '' } = req.body;
+    const entry = await CityPartnerLedger.findOne({ _id: req.params.ledgerId, direction: 'debit', status: 'requested' });
+    if (!entry) return res.status(404).json({ success: false, message: 'Requested payout entry not found' });
+
+    entry.status = 'paid';
+    entry.payoutTransactionRef = String(transactionRef || `UTR-${Date.now()}`).trim();
+    entry.payoutPaidAt = new Date();
+    await entry.save();
+    res.json({ success: true, message: 'CVP payout settled cleanly', entry });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+module.exports = router;

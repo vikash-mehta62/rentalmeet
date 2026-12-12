@@ -64,12 +64,13 @@ exports.createVenue = async (req, res) => {
       }
     }
 
-    // Check if this is an Admin onboarding a venue for an owner
+    // Check if this is an Admin or City Venue Partner / Executive onboarding a venue for an owner
     const isAdminOnboarding = (req.user.role === 'admin' || req.user.role === 'subadmin') && venueData.ownerInfo && (venueData.ownerInfo.mobile || venueData.ownerInfo.email);
+    const isCvpOnboarding = req.user.role === 'city_partner' || req.user.role === 'cvp_executive';
 
-    // Set Owner & Ambassador or Admin Onboarding
+    // Set Owner & Ambassador or Admin/CVP Onboarding
     let ambassadorProfileRef = null;
-    if (req.user.role === 'ambassador' || isAdminOnboarding) {
+    if (req.user.role === 'ambassador' || isAdminOnboarding || isCvpOnboarding) {
       if (req.user.role === 'ambassador') {
       const AmbassadorProfile = require('../models/AmbassadorProfile');
       const ambProfile = await AmbassadorProfile.findOne({ user: req.user.id });
@@ -239,6 +240,15 @@ exports.createVenue = async (req, res) => {
         venueData.listingSource = 'ambassador';
         venueData.onboardingPhase = 1;
         venueData.isProvisional = true;
+        // Also attribute to CityPartner if this Ambassador is linked to a CVP territory
+        try {
+          const { resolveListingCvpAttribution } = require('../utils/cvpLedgerService');
+          const cvpAttr = await resolveListingCvpAttribution(req.user);
+          if (cvpAttr) {
+            venueData.cityPartner = cvpAttr.cityPartner;
+            venueData.cityPartnerExecutive = cvpAttr.cityPartnerExecutive;
+          }
+        } catch {}
         const { syncAmbassadorMonthlyPlan, toISTMonthKey } = require('../utils/ambassadorRewardHelper');
         if (ambassadorProfileRef) {
           await syncAmbassadorMonthlyPlan(ambassadorProfileRef);
@@ -257,6 +267,19 @@ exports.createVenue = async (req, res) => {
             submittedAt: new Date()
           };
         }
+      } else if (isCvpOnboarding) {
+        venueData.listingSource = 'city_partner';
+        venueData.onboardingPhase = 1;
+        venueData.isProvisional = false;
+        venueData.status = 'pending';
+        try {
+          const { resolveListingCvpAttribution } = require('../utils/cvpLedgerService');
+          const cvpAttr = await resolveListingCvpAttribution(req.user);
+          if (cvpAttr) {
+            venueData.cityPartner = cvpAttr.cityPartner;
+            venueData.cityPartnerExecutive = cvpAttr.cityPartnerExecutive;
+          }
+        } catch {}
       } else {
         venueData.listingSource = 'admin';
         venueData.addedByAdmin = req.user._id || req.user.id;

@@ -717,8 +717,18 @@ export default function AdminVenues() {
                               </span>
                               {(() => {
                                 const isAmb = venue.listingSource === 'ambassador' || venue.ambassador;
+                                const isCvp = venue.listingSource === 'city_partner' || !!venue.cityPartner;
                                 const adminCreator = getAdminCreatorName(venue);
                                 const isAdmin = venue.listingSource === 'admin' || !!venue.addedByAdmin || !!adminCreator;
+
+                                if (isCvp && !isAmb) {
+                                  return (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold text-[10px] border border-indigo-200" title={`City Partner: ${venue.cityPartner?.partnerId || ''} | Exec: ${venue.cityPartnerExecutive?.name || 'Principal'}`}>
+                                      CVP: {venue.cityPartner?.partnerId || venue.cityPartner?.city || 'Partner'}
+                                      {venue.cityPartnerExecutive?.name ? ` • ${venue.cityPartnerExecutive.name}` : ''}
+                                    </span>
+                                  );
+                                }
 
                                 if (isAmb) {
                                   const prog = venue.ambassadorProgram === 'program_2' ? 'Listing + Reel + Royalty' : 'Listing + Royalty';
@@ -728,6 +738,11 @@ export default function AdminVenues() {
                                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px] border border-amber-200" title={venue.ambassador?.email || ''}>
                                         <Award className="w-3 h-3 text-amber-600" /> Amb: {venue.ambassador?.name || 'Ambassador Partner'}
                                       </span>
+                                      {venue.cityPartner && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold text-[10px] border border-indigo-200">
+                                          CVP: {venue.cityPartner.partnerId || venue.cityPartner.city}
+                                        </span>
+                                      )}
                                       <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold border ${venue.ambassadorProgram === 'program_2' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-purple-50 text-purple-700 border-purple-200'}`}>
                                         {prog}
                                       </span>

@@ -796,6 +796,11 @@ exports.verifySubscriptionPayment = async (req, res) => {
       cache.del('services:categories');
     } catch (_) {}
 
+    try {
+      const { creditCvpSubscriptionShare } = require('../utils/cvpLedgerService');
+      await creditCvpSubscriptionShare({ subscription: newSub });
+    } catch (_) {}
+
     const recipientUser = await User.findById(ctx.userId).select('email name').lean().catch(() => null);
     sendSubscriptionActivationEmail({
       ownerEmail: recipientUser?.email || req.user.email,
@@ -1088,6 +1093,11 @@ exports.verifyAutopaySubscription = async (req, res) => {
       cache.delByPrefix('services:');
       cache.delByPrefix('public:vendor-services:');
       cache.del('services:categories');
+    } catch (_) {}
+
+    try {
+      const { creditCvpSubscriptionShare } = require('../utils/cvpLedgerService');
+      await creditCvpSubscriptionShare({ subscription: newSub });
     } catch (_) {}
 
     const recipientUser = await User.findById(ctx.userId).select('email name').lean().catch(() => null);

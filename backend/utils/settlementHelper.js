@@ -177,6 +177,14 @@ exports.settleBooking = async (bookingId, bookingType, manualOptions = null) => 
         }
       }
 
+      // Credit 30% platform fee share to attributed City Venue Partner (Venue or Service)
+      try {
+        const { creditCvpBookingShare } = require('./cvpLedgerService');
+        await creditCvpBookingShare({ booking, bookingType });
+      } catch (cvpErr) {
+        console.error('[CVP] Error crediting booking share (sandbox):', cvpErr.message);
+      }
+
       await triggerPush(booking);
       return booking;
     }
@@ -273,6 +281,14 @@ exports.settleBooking = async (bookingId, bookingType, manualOptions = null) => 
         }
       }
 
+      // Credit 30% platform fee share to attributed City Venue Partner (Venue or Service)
+      try {
+        const { creditCvpBookingShare } = require('./cvpLedgerService');
+        await creditCvpBookingShare({ booking, bookingType });
+      } catch (cvpErr) {
+        console.error('[CVP] Error crediting booking share (sandbox):', cvpErr.message);
+      }
+
       await triggerPush(booking);
       return booking;
     }
@@ -338,6 +354,14 @@ exports.settleBooking = async (bookingId, bookingType, manualOptions = null) => 
         } catch (ambErr) {
           console.error('[AMBASSADOR] Error processing booking profit share:', ambErr.message);
         }
+      }
+
+      // Credit 30% platform fee share to attributed City Venue Partner (Venue or Service)
+      try {
+        const { creditCvpBookingShare } = require('./cvpLedgerService');
+        await creditCvpBookingShare({ booking, bookingType });
+      } catch (cvpErr) {
+        console.error('[CVP] Error crediting booking share (sandbox):', cvpErr.message);
       }
 
       await triggerPush(booking);

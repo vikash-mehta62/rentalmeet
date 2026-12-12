@@ -22,7 +22,7 @@ const router = express.Router();
 
 router.route('/')
   .get(getVenues)
-  .post(protect, authorize('owner', 'ambassador', 'admin', 'subadmin'), resolveOwnerScope, createVenue);
+  .post(protect, authorize('owner', 'ambassador', 'admin', 'subadmin', 'city_partner', 'cvp_executive'), resolveOwnerScope, createVenue);
 
 router.get('/my-venues', protect, authorize('owner', 'ambassador'), resolveOwnerScope, getMyVenues);
 

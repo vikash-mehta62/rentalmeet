@@ -65,10 +65,12 @@ function LoginInner() {
     const role = (searchParams.get('role') || '').toLowerCase();
     const redirectParam = searchParams.get('redirect') || '';
     const normalized =
-      role === 'owner' || role === 'vendor' || role === 'ambassador' || role === 'admin' || role === 'customer'
+      role === 'owner' || role === 'vendor' || role === 'ambassador' || role === 'admin' || role === 'customer' || role === 'city_partner'
         ? role
         : redirectParam.startsWith('/admin')
         ? 'admin'
+        : redirectParam.startsWith('/cvp')
+        ? 'city_partner'
         : 'customer';
     setSelectedRole(normalized);
   }, [hydrated, searchParams]);
@@ -89,6 +91,7 @@ function LoginInner() {
     else if (user.role === 'employee') router.push('/employee/dashboard');
     else if (user.role === 'vendor') router.push('/vendor/dashboard');
     else if (user.role === 'ambassador') router.push('/ambassador/dashboard');
+    else if (user.role === 'city_partner' || user.role === 'cvp_executive') router.push('/cvp/dashboard');
     else router.push('/');
   }, [hydrated, token, user, router, searchParams]);
 
@@ -137,6 +140,7 @@ function LoginInner() {
       else if (data.user.role === 'employee') router.push('/employee/dashboard');
       else if (data.user.role === 'vendor') router.push('/vendor/dashboard');
       else if (data.user.role === 'ambassador') router.push('/ambassador/dashboard');
+      else if (data.user.role === 'city_partner' || data.user.role === 'cvp_executive') router.push('/cvp/dashboard');
       else router.push('/');
     } catch {
       setError('Something went wrong. Please try again.');
@@ -193,6 +197,16 @@ function LoginInner() {
         subtitle: 'Sign in with your administrator credentials to manage the platform.',
         image: '/login/venues.jpg',
         bg: 'bg-slate-50',
+        theme: 'light',
+        overlay: '',
+        imgFit: 'object-contain opacity-100 p-4'
+      },
+      city_partner: {
+        badge: 'City Venue Partner',
+        title: 'City Partner Portal',
+        subtitle: 'Manage your city venues, service vendors, field team, monthly targets & 30% + 20% revenue shares.',
+        image: '/login/venues.jpg',
+        bg: 'bg-blue-50/70',
         theme: 'light',
         overlay: '',
         imgFit: 'object-contain opacity-100 p-4'
@@ -295,7 +309,7 @@ function LoginInner() {
                 <p className="text-gray-500">
                   Login as{' '}
                   <span className="text-primary-600 font-semibold uppercase text-sm tracking-wider">
-                    {selectedRole === 'customer' ? 'Client (User)' : selectedRole === 'owner' ? 'Venue Owner' : selectedRole === 'ambassador' ? 'Venue Ambassador' : selectedRole === 'admin' ? 'Admin / SubAdmin' : selectedRole === 'employee' ? 'Field Executive' : 'Vendor'}
+                    {selectedRole === 'customer' ? 'Client (User)' : selectedRole === 'owner' ? 'Venue Owner' : selectedRole === 'ambassador' ? 'Venue Ambassador' : selectedRole === 'admin' ? 'Admin / SubAdmin' : selectedRole === 'employee' ? 'Field Executive' : selectedRole === 'city_partner' ? 'City Venue Partner' : 'Vendor'}
                   </span>
                 </p>
               </div>
@@ -364,6 +378,8 @@ function LoginInner() {
                       ? '/register-customer'
                       : selectedRole === 'ambassador'
                       ? '/register-ambassador'
+                      : selectedRole === 'city_partner'
+                      ? '/city-partner/apply'
                       : `/register?role=${selectedRole}`
                   }
                   className="text-primary-500 font-semibold hover:text-primary-600"

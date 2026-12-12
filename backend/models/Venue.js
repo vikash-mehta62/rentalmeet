@@ -59,8 +59,20 @@ const venueSchema = new mongoose.Schema({
   },
   listingSource: {
     type: String,
-    enum: ['owner', 'ambassador', 'admin'],
+    enum: ['owner', 'ambassador', 'admin', 'city_partner'],
     default: 'owner'
+  },
+  cityPartner: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'CityPartner',
+    default: null,
+    index: true
+  },
+  cityPartnerExecutive: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true
   },
   ambassadorListingApprovedAt: {
     type: Date
