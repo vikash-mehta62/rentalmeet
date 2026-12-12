@@ -396,12 +396,22 @@ router.get('/dashboard', protect, authorize('city_partner', 'cvp_executive'), re
         subtitle: `${s.title} (${s.category})`,
         timestamp: s.createdAt
       })),
-      ...ledgerEntries.slice(0, 5).map((l) => ({
-        type: l.sourceType === 'subscription_share_20' ? 'subscription_credit' : 'booking_credit',
-        title: l.sourceType === 'subscription_share_20' ? 'Subscription Share Credited' : 'Booking Share Credited',
-        subtitle: `${l.description} (+₹${l.amount})`,
-        timestamp: l.createdAt
-      }))
+      ...ledgerEntries.slice(0, 5).map((l) => {
+        if (l.sourceType === 'payout_debit' || l.direction === 'debit') {
+          return {
+            type: 'payout_debit',
+            title: l.status === 'paid' ? 'Payout Settled' : 'Payout Requested',
+            subtitle: `${l.description} (-₹${l.amount})`,
+            timestamp: l.createdAt
+          };
+        }
+        return {
+          type: l.sourceType === 'subscription_share_20' ? 'subscription_credit' : 'booking_credit',
+          title: l.sourceType === 'subscription_share_20' ? 'Subscription Share Credited' : 'Booking Share Credited',
+          subtitle: `${l.description} (+₹${l.amount})`,
+          timestamp: l.createdAt
+        };
+      })
     ]
       .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
       .slice(0, 8);
