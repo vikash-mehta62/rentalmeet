@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { State, City } from 'country-state-city';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { getStatesForTier, getCitiesForTierAndState } from '@/lib/cvpTierCities';
 import { CheckCircle2, AlertCircle, MapPin, Upload, ArrowLeft, Sparkles, ShieldCheck } from 'lucide-react';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
@@ -22,8 +23,15 @@ function CvpApplyFormInner() {
 
   const indiaStates = useMemo(() => State.getStatesOfCountry('IN') || [], []);
 
+  const initialResolvedTier = ['tier_1', 'tier_2', 'tier_3'].includes(initialTier) ? initialTier : 'tier_2';
+  const defaultTerritoryForTier = (tKey) => {
+    if (tKey === 'tier_1') return { preferredState: 'Delhi', preferredCity: 'Delhi' };
+    if (tKey === 'tier_2') return { preferredState: 'Madhya Pradesh', preferredCity: 'Bhopal' };
+    return { preferredState: 'Madhya Pradesh', preferredCity: '' };
+  };
+
   const [form, setForm] = useState({
-    tier: ['tier_1', 'tier_2', 'tier_3'].includes(initialTier) ? initialTier : 'tier_2',
+    tier: initialResolvedTier,
     applicantType: 'Individual',
     fullName: '',
     organizationName: '',
@@ -38,8 +46,7 @@ function CvpApplyFormInner() {
     experienceYears: '1-2 years',
     sectors: ['Sales & Marketing'],
     motivation: '',
-    preferredState: 'Madhya Pradesh',
-    preferredCity: 'Bhopal',
+    ...defaultTerritoryForTier(initialResolvedTier),
     operatingAreas: '',
     estimatedVenues: '500-1,000',
     hasLocalContacts: true,
@@ -51,6 +58,8 @@ function CvpApplyFormInner() {
     declarationAccepted: false
   });
 
+  const [customCityMode, setCustomCityMode] = useState(false);
+  const [customCityText, setCustomCityText] = useState('');
   const [files, setFiles] = useState({});
   const [territoryStatus, setTerritoryStatus] = useState(null);
   const [checkingTerritory, setCheckingTerritory] = useState(false);
@@ -63,10 +72,36 @@ function CvpApplyFormInner() {
     return st ? City.getCitiesOfState('IN', st.isoCode) : [];
   }, [indiaStates, form.state]);
 
+  const proposedStates = useMemo(
+    () => getStatesForTier(form.tier, indiaStates),
+    [form.tier, indiaStates]
+  );
+
   const preferredCities = useMemo(() => {
     const st = indiaStates.find((s) => s.name === form.preferredState);
-    return st ? City.getCitiesOfState('IN', st.isoCode) : [];
-  }, [indiaStates, form.preferredState]);
+    const rawCities = st ? City.getCitiesOfState('IN', st.isoCode) : [];
+    return getCitiesForTierAndState(form.tier, form.preferredState, rawCities);
+  }, [form.tier, form.preferredState, indiaStates]);
+
+  const handleTierChange = (nextTier) => {
+    setCustomCityMode(false);
+    setCustomCityText('');
+    const validStates = getStatesForTier(nextTier, indiaStates);
+    const def = defaultTerritoryForTier(nextTier);
+    const nextState = validStates.some((s) => s.name === def.preferredState)
+      ? def.preferredState
+      : (validStates[0]?.name || '');
+    const stObj = indiaStates.find((s) => s.name === nextState);
+    const rawC = stObj ? City.getCitiesOfState('IN', stObj.isoCode) : [];
+    const nextCities = getCitiesForTierAndState(nextTier, nextState, rawC);
+    const nextCity = nextCities.includes(def.preferredCity) ? def.preferredCity : (nextCities[0] || '');
+    setForm((p) => ({
+      ...p,
+      tier: nextTier,
+      preferredState: nextState,
+      preferredCity: nextCity
+    }));
+  };
 
   useEffect(() => {
     if (!form.preferredCity) return;
@@ -204,7 +239,7 @@ function CvpApplyFormInner() {
                   }`}
                 >
                   <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
-                    <input type="radio" name="tier" checked={form.tier === k} onChange={() => setForm((p) => ({ ...p, tier: k }))} />
+                    <input type="radio" name="tier" checked={form.tier === k} onChange={() => handleTierChange(k)} />
                     {info.label}
                   </div>
                   <p className="text-xs text-slate-500 mt-1">Initial Amount: <strong className="text-slate-900">{info.total}</strong></p>
@@ -300,23 +335,63 @@ function CvpApplyFormInner() {
 
           {/* Section 4 */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2">Section 4 – Proposed Territory</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+              <h2 className="text-base font-black text-slate-900">Section 4 – Proposed Territory</h2>
+              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                {form.tier === 'tier_1'
+                  ? 'Showing Tier-1 Metro Cities Only (8 Hubs)'
+                  : form.tier === 'tier_2'
+                    ? 'Showing Tier-2 Major Urban Cities Only'
+                    : 'Showing Tier-3 Small Cities & Rural Towns Only'}
+              </span>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">Preferred State *</label>
-                <select required className={inputCls} value={form.preferredState} onChange={(e) => setForm({ ...form, preferredState: e.target.value, preferredCity: '' })}>
+                <select
+                  required
+                  className={inputCls}
+                  value={form.preferredState}
+                  onChange={(e) => {
+                    const nextState = e.target.value;
+                    setCustomCityMode(false);
+                    setCustomCityText('');
+                    const stObj = indiaStates.find((s) => s.name === nextState);
+                    const rawC = stObj ? City.getCitiesOfState('IN', stObj.isoCode) : [];
+                    const list = getCitiesForTierAndState(form.tier, nextState, rawC);
+                    setForm({ ...form, preferredState: nextState, preferredCity: list[0] || '' });
+                  }}
+                >
                   <option value="">Select State</option>
-                  {indiaStates.map((s) => <option key={s.isoCode} value={s.name}>{s.name}</option>)}
+                  {proposedStates.map((s) => <option key={s.isoCode} value={s.name}>{s.name}</option>)}
                 </select>
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Preferred City / District *</label>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  Preferred City / District * ({form.tier === 'tier_1' ? 'Tier-1' : form.tier === 'tier_2' ? 'Tier-2' : 'Tier-3'})
+                </label>
                 <div className="flex gap-2 items-center">
-                  <select required className={inputCls} value={form.preferredCity} onChange={(e) => setForm({ ...form, preferredCity: e.target.value })}>
-                    <option value="">Select City</option>
-                    {preferredCities.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                  <select
+                    required={!customCityMode}
+                    className={inputCls}
+                    value={customCityMode ? '__OTHER__' : form.preferredCity}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__OTHER__') {
+                        setCustomCityMode(true);
+                        setForm({ ...form, preferredCity: customCityText });
+                      } else {
+                        setCustomCityMode(false);
+                        setCustomCityText('');
+                        setForm({ ...form, preferredCity: val });
+                      }
+                    }}
+                  >
+                    <option value="">Select {form.tier === 'tier_1' ? 'Tier-1 Metro' : form.tier === 'tier_2' ? 'Tier-2 City' : 'Tier-3 Town'}</option>
+                    {preferredCities.map((cName) => <option key={cName} value={cName}>{cName}</option>)}
+                    {form.tier === 'tier_3' && <option value="__OTHER__">+ Other Town / Rural Market</option>}
                   </select>
-                  {territoryStatus && !checkingTerritory && (
+                  {territoryStatus && !checkingTerritory && form.preferredCity && (
                     <span className={`px-3 py-2 rounded-xl text-xs font-black whitespace-nowrap ${
                       territoryStatus.available ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
                     }`}>
@@ -324,6 +399,18 @@ function CvpApplyFormInner() {
                     </span>
                   )}
                 </div>
+                {customCityMode && form.tier === 'tier_3' && (
+                  <input
+                    required
+                    className={`${inputCls} mt-2`}
+                    value={customCityText}
+                    onChange={(e) => {
+                      setCustomCityText(e.target.value);
+                      setForm({ ...form, preferredCity: e.target.value });
+                    }}
+                    placeholder="Enter Tier-3 Town / Tehsil / Rural District name *"
+                  />
+                )}
               </div>
             </div>
             {territoryStatus && !territoryStatus.available && (

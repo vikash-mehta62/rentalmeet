@@ -78,12 +78,66 @@ const CVP_TIERS = {
 const normalizeCvpCity = (city = '') => String(city || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const normalizeCvpState = (state = '') => String(state || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
+const TIER_1_CITY_NAMES = new Set([
+  'delhi', 'new delhi', 'central delhi', 'south delhi', 'north delhi', 'east delhi', 'west delhi',
+  'mumbai', 'mumbai suburban', 'kolkata', 'chennai', 'bengaluru', 'bangalore', 'bangalore urban',
+  'hyderabad', 'pune', 'ahmedabad'
+]);
+
+const TIER_2_CITY_NAMES = new Set([
+  'visakhapatnam', 'vizag', 'vijayawada', 'guntur', 'tirupati', 'nellore', 'rajahmundry', 'kakinada', 'kurnool',
+  'itanagar', 'guwahati', 'dibrugarh', 'silchar', 'jorhat', 'patna', 'gaya', 'bhagalpur', 'muzaffarpur',
+  'darbhanga', 'purnia', 'chandigarh', 'raipur', 'bhilai', 'bilaspur', 'korba', 'durg',
+  'panaji', 'margao', 'vasco da gama', 'surat', 'vadodara', 'baroda', 'rajkot', 'bhavnagar', 'jamnagar', 'gandhinagar', 'anand',
+  'gurugram', 'gurgaon', 'faridabad', 'panipat', 'karnal', 'hisar', 'rohtak', 'ambala', 'panchkula',
+  'shimla', 'dharamshala', 'solan', 'mandi', 'srinagar', 'jammu', 'ranchi', 'jamshedpur', 'dhanbad', 'bokaro steel city',
+  'mysuru', 'mysore', 'mangaluru', 'mangalore', 'hubballi', 'hubli', 'belagavi', 'kalaburagi', 'davanagere', 'shivamogga',
+  'kochi', 'cochin', 'thiruvananthapuram', 'trivandrum', 'kozhikode', 'calicut', 'thrissur', 'kollam', 'kannur', 'leh',
+  'bhopal', 'indore', 'gwalior', 'jabalpur', 'ujjain', 'sagar', 'rewa', 'satna', 'ratlam', 'dewas',
+  'nagpur', 'nashik', 'thane', 'navi mumbai', 'aurangabad', 'chhatrapati sambhajinagar', 'solapur', 'kolhapur', 'amravati', 'jalgaon', 'sangli',
+  'imphal', 'shillong', 'aizawl', 'kohima', 'dimapur', 'bhubaneswar', 'cuttack', 'rourkela', 'sambalpur', 'brahmapur',
+  'puducherry', 'ludhiana', 'amritsar', 'jalandhar', 'patiala', 'bathinda', 'mohali',
+  'jaipur', 'jodhpur', 'udaipur', 'kota', 'ajmer', 'bikaner', 'alwar', 'bhilwara', 'gangtok',
+  'coimbatore', 'madurai', 'tiruchirappalli', 'trichy', 'salem', 'erode', 'vellore', 'tiruppur', 'thoothukudi',
+  'warangal', 'nizamabad', 'khammam', 'karimnagar', 'agartala',
+  'lucknow', 'kanpur', 'noida', 'ghaziabad', 'agra', 'varanasi', 'prayagraj', 'allahabad', 'meerut', 'bareilly', 'aligarh', 'moradabad', 'gorakhpur', 'jhansi', 'mathura', 'ayodhya',
+  'dehradun', 'haridwar', 'haldwani', 'rishikesh', 'roorkee', 'siliguri', 'durgapur', 'asansol', 'howrah', 'port blair'
+]);
+
+const validateCityForTier = (tierKey, cityName) => {
+  const normCity = normalizeCvpCity(cityName);
+  if (!normCity) return { valid: false, message: 'Preferred city is required.' };
+  if (tierKey === 'tier_1') {
+    if (!TIER_1_CITY_NAMES.has(normCity)) {
+      return { valid: false, message: `${cityName} is not a Tier-1 Metro Hub. Please select a Tier-1 city (Delhi, Mumbai, Kolkata, Chennai, Bengaluru, Hyderabad, Pune, Ahmedabad) or choose Tier-2 / Tier-3.` };
+    }
+    return { valid: true };
+  }
+  if (tierKey === 'tier_2') {
+    if (TIER_1_CITY_NAMES.has(normCity)) {
+      return { valid: false, message: `${cityName} is a Tier-1 Metro Hub. Please select Tier-1 partnership level.` };
+    }
+    return { valid: true };
+  }
+  // tier_3
+  if (TIER_1_CITY_NAMES.has(normCity)) {
+    return { valid: false, message: `${cityName} is a Tier-1 Metro Hub. Please select Tier-1 partnership level.` };
+  }
+  if (TIER_2_CITY_NAMES.has(normCity)) {
+    return { valid: false, message: `${cityName} is a Tier-2 Urban City. Please select Tier-2 partnership level.` };
+  }
+  return { valid: true };
+};
+
 const getTierConfig = (tierKey = 'tier_2') => {
   return CVP_TIERS[tierKey] || CVP_TIERS.tier_2;
 };
 
 module.exports = {
   CVP_TIERS,
+  TIER_1_CITY_NAMES,
+  TIER_2_CITY_NAMES,
+  validateCityForTier,
   normalizeCvpCity,
   normalizeCvpState,
   getTierConfig
