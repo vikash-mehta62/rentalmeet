@@ -1189,3 +1189,5 @@ exports.getEffectiveEntitySubscription = getEffectiveEntitySubscription;
 exports.hasAnyPaidSubscription = hasAnyPaidSubscription;
 exports.getMonthlyUsageForEntity = getMonthlyUsageForEntity;
 exports.getIstMonthBounds = getIstMonthBounds;
+exports.loadDbPlansMap = loadDbPlansMap;
+exports.buildMergedPlanDetails = buildMergedPlanDetails;

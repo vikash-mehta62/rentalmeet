@@ -1103,9 +1103,10 @@ exports.getVenues = async (req, res) => {
         const ownerIds = Array.from(new Set(rawVenues.map(v => v.owner).filter(Boolean).map(String)));
         const now = new Date();
 
-        const { normalizePlanKey, SUBSCRIPTION_PLANS } = require('../config/subscriptionPlans');
+        const { normalizePlanKey } = require('../config/subscriptionPlans');
+        const { loadDbPlansMap, buildMergedPlanDetails } = require('./subscriptionController');
 
-        const [activeSubs, activeCoupons, preBookingStats] = candidateIds.length > 0
+        const [activeSubs, activeCoupons, preBookingStats, ownerPlansMap] = candidateIds.length > 0
           ? await Promise.all([
               (candidateIds.length > 0 || ownerIds.length > 0)
                 ? Subscription.find({
@@ -1130,9 +1131,10 @@ exports.getVenues = async (req, res) => {
                     { $match: { venue: { $in: candidateIds } } },
                     { $group: { _id: '$venue', totalBookings: { $sum: 1 }, totalRevenue: { $sum: '$amount' } } }
                   ])
-                : []
+                : [],
+              loadDbPlansMap('owner')
             ])
-          : [[], [], []];
+          : [[], [], [], {}];
 
         const venuePlanMap = {};
         const unassignedOwnerPlanMap = {};
@@ -1176,7 +1178,7 @@ exports.getVenues = async (req, res) => {
           const venuePlanObj = venuePlanMap[idStr]
             || (v.owner ? unassignedOwnerPlanMap[String(v.owner)] : null)
             || { plan: 'free', score: 0 };
-          const planLimits = SUBSCRIPTION_PLANS[venuePlanObj.plan]?.limits || SUBSCRIPTION_PLANS.free.limits;
+          const planLimits = buildMergedPlanDetails(venuePlanObj.plan, ownerPlansMap, 'owner').limits || {};
           const geoCoords = v.location?.geoLocation?.coordinates;
           const coords = Array.isArray(geoCoords) && geoCoords.length === 2
             ? { lng: geoCoords[0], lat: geoCoords[1] }
@@ -1786,7 +1788,8 @@ exports.getVenueBySKU = async (req, res) => {
 
     try {
       const Subscription = require('../models/Subscription');
-      const { normalizePlanKey, SUBSCRIPTION_PLANS } = require('../config/subscriptionPlans');
+      const { normalizePlanKey } = require('../config/subscriptionPlans');
+      const { loadDbPlansMap, buildMergedPlanDetails } = require('./subscriptionController');
       const now = new Date();
       let activeSub = await Subscription.findOne({
         venue: venueObj._id,
@@ -1809,8 +1812,9 @@ exports.getVenueBySKU = async (req, res) => {
           .sort('-createdAt')
           .lean();
       }
+      const ownerPlansMap = await loadDbPlansMap('owner');
       const normPlan = normalizePlanKey(activeSub?.plan || 'free');
-      const limits = SUBSCRIPTION_PLANS[normPlan]?.limits || SUBSCRIPTION_PLANS.free.limits;
+      const limits = buildMergedPlanDetails(normPlan, ownerPlansMap, 'owner').limits || {};
       venueObj.ownerPlan = normPlan;
       venueObj.venuePlan = normPlan;
       venueObj.hasActiveSubscription = isPaidSubscriptionPlan(normPlan);
@@ -1873,7 +1877,8 @@ exports.getVenue = async (req, res) => {
     const venueObj = venue.toObject ? venue.toObject() : venue;
     try {
       const Subscription = require('../models/Subscription');
-      const { normalizePlanKey, SUBSCRIPTION_PLANS } = require('../config/subscriptionPlans');
+      const { normalizePlanKey } = require('../config/subscriptionPlans');
+      const { loadDbPlansMap, buildMergedPlanDetails } = require('./subscriptionController');
       const now = new Date();
       let activeSub = await Subscription.findOne({
         venue: venueObj._id,
@@ -1896,8 +1901,9 @@ exports.getVenue = async (req, res) => {
           .sort('-createdAt')
           .lean();
       }
+      const ownerPlansMap = await loadDbPlansMap('owner');
       const normPlan = normalizePlanKey(activeSub?.plan || 'free');
-      const limits = SUBSCRIPTION_PLANS[normPlan]?.limits || SUBSCRIPTION_PLANS.free.limits;
+      const limits = buildMergedPlanDetails(normPlan, ownerPlansMap, 'owner').limits || {};
       venueObj.ownerPlan = normPlan;
       venueObj.venuePlan = normPlan;
       venueObj.hasActiveSubscription = isPaidSubscriptionPlan(normPlan);

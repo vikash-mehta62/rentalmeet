@@ -320,7 +320,8 @@ app.get('/api/vendor-services', async (req, res) => {
         };
 
         const Subscription = require('./models/Subscription');
-        const { normalizePlanKey, SUBSCRIPTION_PLANS } = require('./config/subscriptionPlans');
+        const { normalizePlanKey } = require('./config/subscriptionPlans');
+        const { loadDbPlansMap, buildMergedPlanDetails } = require('./controllers/subscriptionController');
         const SERVICE_PLAN_BOOST = { yearly: 600, half_yearly: 400, quarterly: 250, monthly: 150, free: 0 };
 
         const enrichServicesWithSubs = async (list) => {
@@ -328,13 +329,16 @@ app.get('/api/vendor-services', async (req, res) => {
           const svcIds = list.map((s) => s._id).filter(Boolean);
           const vIds = Array.from(new Set(list.map((s) => s.vendor?._id || s.vendor).filter(Boolean).map(String)));
           const now = new Date();
-          const subs = await Subscription.find({
-            $or: [
-              { service: { $in: svcIds } },
-              { owner: { $in: vIds }, subscriberRole: 'vendor', service: null }
-            ],
-            status: 'active'
-          }).select('owner service plan expiryDate').lean();
+          const [subs, vendorPlansMap] = await Promise.all([
+            Subscription.find({
+              $or: [
+                { service: { $in: svcIds } },
+                { owner: { $in: vIds }, subscriberRole: 'vendor', service: null }
+              ],
+              status: 'active'
+            }).select('owner service plan expiryDate').lean(),
+            loadDbPlansMap('vendor')
+          ]);
 
           const svcPlanMap = {};
           const unassignedVendorMap = {};
@@ -356,7 +360,7 @@ app.get('/api/vendor-services', async (req, res) => {
             const sKey = String(svc._id);
             const vKey = String(svc.vendor?._id || svc.vendor || '');
             const planInfo = svcPlanMap[sKey] || (vKey ? unassignedVendorMap[vKey] : null) || { plan: 'free', score: 0 };
-            const limits = SUBSCRIPTION_PLANS[planInfo.plan]?.limits || SUBSCRIPTION_PLANS.free.limits;
+            const limits = buildMergedPlanDetails(planInfo.plan, vendorPlansMap, 'vendor').limits || {};
             return {
               ...clean,
               servicePlan: planInfo.plan,
@@ -469,7 +473,8 @@ app.get('/api/vendor-services', async (req, res) => {
 const attachSingleServiceSub = async (safeSvc) => {
   try {
     const Subscription = require('./models/Subscription');
-    const { normalizePlanKey, SUBSCRIPTION_PLANS } = require('./config/subscriptionPlans');
+    const { normalizePlanKey } = require('./config/subscriptionPlans');
+    const { loadDbPlansMap, buildMergedPlanDetails } = require('./controllers/subscriptionController');
     const now = new Date();
     const vendorId = safeSvc.vendor?._id || safeSvc.vendor;
     let sub = await Subscription.findOne({
@@ -486,8 +491,9 @@ const attachSingleServiceSub = async (safeSvc) => {
         $or: [{ expiryDate: null }, { expiryDate: { $gt: now } }]
       }).select('plan').sort('-createdAt').lean();
     }
+    const vendorPlansMap = await loadDbPlansMap('vendor');
     const planKey = normalizePlanKey(sub?.plan || 'free');
-    const limits = SUBSCRIPTION_PLANS[planKey]?.limits || SUBSCRIPTION_PLANS.free.limits;
+    const limits = buildMergedPlanDetails(planKey, vendorPlansMap, 'vendor').limits || {};
     return {
       ...safeSvc,
       servicePlan: planKey,

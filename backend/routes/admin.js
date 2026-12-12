@@ -4020,6 +4020,12 @@ router.put('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), c
     };
 
     const updatedPlan = await SubscriptionPlan.findByIdAndUpdate(req.params.id, updatePayload, {}, plan.subscriberRole || role);
+    if ((plan.subscriberRole || role) === 'vendor') {
+      memoryCache.delByPrefix('services:');
+      memoryCache.delByPrefix('public:vendor-services:');
+    } else {
+      memoryCache.delByPrefix('venues:');
+    }
 
     res.json({
       success: true,
@@ -4060,6 +4066,12 @@ router.post('/subscription-plans/reset-defaults', protect, authorize('admin', 's
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     const role = resolveAdminPlanRole(req);
     await SubscriptionPlan.seedDefaultsIfEmpty(true, role);
+    if (role === 'vendor') {
+      memoryCache.delByPrefix('services:');
+      memoryCache.delByPrefix('public:vendor-services:');
+    } else {
+      memoryCache.delByPrefix('venues:');
+    }
     const plans = await SubscriptionPlan.find({ subscriberRole: role }).sort({ displayOrder: 1 });
     res.json({
       success: true,
