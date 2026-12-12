@@ -173,7 +173,7 @@ function CvpApplyFormInner() {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col">
         <Navbar />
-        <main className="flex-1 max-w-2xl mx-auto w-full px-4 py-14">
+        <main className="flex-1 max-w-2xl mx-auto w-full px-4 pt-28 pb-14 lg:pt-32">
           <div className="bg-white rounded-3xl border border-emerald-200 shadow-lg p-8 text-center space-y-5">
             <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-9 h-9" />
@@ -209,7 +209,7 @@ function CvpApplyFormInner() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
       <Navbar />
-      <main className="flex-1 max-w-5xl mx-auto w-full px-4 py-8 space-y-6">
+      <main className="flex-1 max-w-5xl mx-auto w-full px-4 pt-28 pb-12 lg:pt-32 space-y-6">
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
             <Link href="/city-partner" className="text-xs font-bold text-rose-600 inline-flex items-center gap-1 hover:underline mb-2">
@@ -345,7 +345,7 @@ function CvpApplyFormInner() {
                     : 'Showing Tier-3 Small Cities & Rural Towns Only'}
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">Preferred State *</label>
                 <select

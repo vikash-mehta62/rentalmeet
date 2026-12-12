@@ -342,6 +342,13 @@ export default function AmbassadorProgramPage() {
                   <span>Register Now</span>
                   <ArrowRight className="h-4 w-4" />
                 </Link>
+                <Link
+                  href="/login?role=ambassador"
+                  className="inline-flex items-center justify-center gap-2 h-12 px-7 rounded-xl border border-amber-300/50 bg-amber-400/15 text-amber-200 font-bold backdrop-blur-sm hover:bg-amber-400/25 transition-all text-sm sm:text-base"
+                >
+                  <LogIn className="h-4 w-4" />
+                  <span>Ambassador Login</span>
+                </Link>
                 <a
                   href="#how-it-works"
                   className="inline-flex items-center justify-center gap-2 h-12 px-7 rounded-xl border border-white/30 bg-white/10 text-white font-semibold backdrop-blur-sm hover:bg-white/20 transition-all text-sm sm:text-base"

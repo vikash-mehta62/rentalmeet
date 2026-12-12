@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Menu, X, LogOut, Heart, LayoutDashboard, ChevronDown, User, Settings, Moon, Sun, Award } from 'lucide-react';
+import { Menu, X, LogOut, Heart, LayoutDashboard, ChevronDown, User, Settings, Moon, Sun, Award, Building2 } from 'lucide-react';
 import { useAuthStore, useThemeStore } from '@/lib/store';
 import { useFavorites } from '@/lib/favorites';
 
@@ -55,7 +55,9 @@ export default function Navbar() {
       customer: '/customer/dashboard',
       vendor: '/vendor/dashboard',
       employee: '/employee/dashboard',
-      ambassador: '/ambassador/dashboard'
+      ambassador: '/ambassador/dashboard',
+      city_partner: '/cvp/dashboard',
+      cvp_executive: '/cvp/dashboard'
     };
     return roles[user.role] || '/';
   };
@@ -173,7 +175,7 @@ export default function Navbar() {
                         <LayoutDashboard className="w-4 h-4" /> Dashboard
                       </Link>
                       <Link
-                        href={user?.role === 'vendor' ? '/vendor/onboarding' : user?.role === 'owner' ? '/owner/profile' : user?.role === 'ambassador' ? '/ambassador/profile' : user?.role === 'employee' ? '/employee/profile' : '/customer/profile'}
+                        href={user?.role === 'vendor' ? '/vendor/onboarding' : user?.role === 'owner' ? '/owner/profile' : user?.role === 'ambassador' ? '/ambassador/profile' : user?.role === 'employee' ? '/employee/profile' : (user?.role === 'city_partner' || user?.role === 'cvp_executive') ? '/cvp/dashboard' : '/customer/profile'}
                         onClick={() => setDropdownOpen(false)}
                         className="flex items-center gap-3 px-4 py-3 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-primary-50 dark:hover:bg-slate-700 hover:text-primary-600 transition-colors">
                         <User className="w-4 h-4" /> My Profile
@@ -224,6 +226,9 @@ export default function Navbar() {
                         <Link href="/login?role=ambassador" onClick={() => setLoginDropdownOpen(false)} className="flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-slate-700 transition-colors">
                           <Award className="w-4 h-4 text-amber-500" /> Ambassador Login
                         </Link>
+                        <Link href="/login?role=city_partner" onClick={() => setLoginDropdownOpen(false)} className="flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-slate-700 transition-colors">
+                          <Building2 className="w-4 h-4 text-amber-500" /> City Partner Login
+                        </Link>
                       </div>
                     )}
                   </div>
@@ -253,6 +258,9 @@ export default function Navbar() {
                         </Link>
                         <Link href="/ambassador-program" onClick={() => setRegisterDropdownOpen(false)} className="flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-slate-700 transition-colors">
                           <Award className="w-4 h-4 text-amber-500" /> Venue Ambassador
+                        </Link>
+                        <Link href="/city-partner" onClick={() => setRegisterDropdownOpen(false)} className="flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-slate-700 transition-colors">
+                          <Building2 className="w-4 h-4 text-amber-500" /> City Partner
                         </Link>
                       </div>
                     )}
