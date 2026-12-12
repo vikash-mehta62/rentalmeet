@@ -205,7 +205,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
       planId: `custom-tier-${Date.now().toString().slice(-4)}`,
       name: 'New Custom Tier',
       badge: 'Special',
-      subtitle: 'Custom plan for venue partners',
+      subtitle: isVendor ? 'Custom plan for service vendors' : 'Custom plan for venue partners',
       description: 'Exclusive benefits and customized limits',
       regularMonthlyPrice: 599,
       price: 399,
@@ -228,9 +228,9 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
         searchVisibility: 'Priority'
       },
       features: [
-        'Up to 3 Venue listings',
-        '20 Photographs per venue',
-        '10 Venue videos per venue',
+        `Up to 3 ${entityLabel} listings`,
+        `20 Photographs per ${entityLabel.toLowerCase()}`,
+        `10 ${entityLabel} videos per ${entityLabel.toLowerCase()}`,
         'Unlimited Online bookings',
         'Priority customer support'
       ],
@@ -666,7 +666,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                         {/* Compact 2x2 Limits Grid */}
                         <div className="grid grid-cols-2 gap-2 text-xs">
                           <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2 border border-slate-100 dark:border-slate-800">
-                            <p className="text-[10px] font-semibold text-slate-400 uppercase">Venues</p>
+                            <p className="text-[10px] font-semibold text-slate-400 uppercase">{entityLabel}s</p>
                             <p className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
                               {p.limits?.maxVenues >= 99999 ? 'Unlimited' : `Up to ${p.limits?.maxVenues || 1}`}
                             </p>
@@ -678,7 +678,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                             </p>
                           </div>
                           <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2 border border-slate-100 dark:border-slate-800">
-                            <p className="text-[10px] font-semibold text-slate-400 uppercase">Media / Venue</p>
+                            <p className="text-[10px] font-semibold text-slate-400 uppercase">Media / {entityLabel}</p>
                             <p className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">{p.limits?.photosPerVenue}P • {p.limits?.videosPerVenue}V</p>
                           </div>
                           <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3 py-2 border border-slate-100 dark:border-slate-800">
@@ -1069,7 +1069,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                       type="text"
                       value={selectedPlan.subtitle || ''}
                       onChange={(e) => setSelectedPlan({ ...selectedPlan, subtitle: e.target.value })}
-                      placeholder="e.g. For growing venue businesses seeking max bookings"
+                      placeholder={`e.g. For growing ${entityLabel.toLowerCase()} businesses seeking max bookings`}
                       className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold outline-none focus:ring-2 focus:ring-primary-500"
                     />
                   </div>
@@ -1082,7 +1082,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                       rows={2}
                       value={selectedPlan.description || ''}
                       onChange={(e) => setSelectedPlan({ ...selectedPlan, description: e.target.value })}
-                      placeholder="Detailed description shown to venue owners"
+                      placeholder={`Detailed description shown to ${partnerLabel.toLowerCase()}s`}
                       className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500"
                     />
                   </div>
@@ -1124,7 +1124,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-amber-50/60 dark:bg-amber-950/30 rounded-2xl border border-amber-200 dark:border-amber-900">
                       <div>
                         <label className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 block">
-                          Per Venue Monthly Price (₹)
+                          Per {entityLabel} Monthly Price (₹)
                         </label>
                         <input
                           type="number"
@@ -1132,12 +1132,12 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                           onChange={(e) => setSelectedPlan({ ...selectedPlan, perVenueMonthlyPrice: Number(e.target.value) })}
                           className="w-full px-3.5 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-black text-slate-900 dark:text-white"
                         />
-                        <p className="text-[10px] text-slate-400 mt-1">Multiplied by venues count selected in slider</p>
+                        <p className="text-[10px] text-slate-400 mt-1">Multiplied by {entityLabel.toLowerCase()}s count selected in slider</p>
                       </div>
 
                       <div>
                         <label className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 block">
-                          Minimum Venues Count Required
+                          Minimum {entityLabel}s Count Required
                         </label>
                         <input
                           type="number"
@@ -1145,7 +1145,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                           onChange={(e) => setSelectedPlan({ ...selectedPlan, minVenues: Number(e.target.value) })}
                           className="w-full px-3.5 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-black text-slate-900 dark:text-white"
                         />
-                        <p className="text-[10px] text-slate-400 mt-1">Default minimum is 8 venues</p>
+                        <p className="text-[10px] text-slate-400 mt-1">Default minimum is 8 {entityLabel.toLowerCase()}s</p>
                       </div>
                     </div>
                   ) : (
@@ -1216,7 +1216,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                     <div>
-                      <label className="text-[11px] font-bold text-slate-500 mb-1 block">Max Venues</label>
+                      <label className="text-[11px] font-bold text-slate-500 mb-1 block">Max {entityLabel}s</label>
                       <input
                         type="number"
                         value={selectedPlan.limits?.maxVenues ?? 1}
@@ -1229,7 +1229,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-bold text-slate-500 mb-1 block">Photos / Venue</label>
+                      <label className="text-[11px] font-bold text-slate-500 mb-1 block">Photos / {entityLabel}</label>
                       <input
                         type="number"
                         value={selectedPlan.limits?.photosPerVenue ?? 5}
@@ -1242,7 +1242,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                     </div>
 
                     <div>
-                      <label className="text-[11px] font-bold text-slate-500 mb-1 block">Videos / Venue</label>
+                      <label className="text-[11px] font-bold text-slate-500 mb-1 block">Videos / {entityLabel}</label>
                       <input
                         type="number"
                         value={selectedPlan.limits?.videosPerVenue ?? 3}
