@@ -3990,10 +3990,23 @@ router.put('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), c
       numFields.forEach((f) => {
         if (limits[f] !== undefined) updatedLimits[f] = Number(limits[f]);
       });
+      // Keep videosPerVenue and monthlyMediaVideos synchronized when only one is edited via Admin modal
+      if (limits.videosPerVenue !== undefined && (limits.monthlyMediaVideos === undefined || Number(limits.monthlyMediaVideos) === Number(plan.limits?.monthlyMediaVideos))) {
+        if (Number(limits.videosPerVenue) !== Number(plan.limits?.videosPerVenue)) {
+          updatedLimits.monthlyMediaVideos = Number(limits.videosPerVenue);
+        }
+      } else if (limits.monthlyMediaVideos !== undefined && (limits.videosPerVenue === undefined || Number(limits.videosPerVenue) === Number(plan.limits?.videosPerVenue))) {
+        if (Number(limits.monthlyMediaVideos) !== Number(plan.limits?.monthlyMediaVideos)) {
+          updatedLimits.videosPerVenue = Number(limits.monthlyMediaVideos);
+        }
+      }
       const boolFields = ['allowNewListing', 'mediaIsMonthly', 'pushNotifications', 'allowEnquiries', 'allowCoupons', 'allowMultiStaff', 'allowRoleAccess', 'verifiedBadge', 'trustedBadge', 'socialMediaPromotion', 'profileAssistance', 'onboardingAssistance'];
       boolFields.forEach((f) => {
         if (limits[f] !== undefined) updatedLimits[f] = Boolean(limits[f]);
       });
+      if (limits.monthlyPushNotifications !== undefined && limits.pushNotifications === undefined) {
+        updatedLimits.pushNotifications = Number(limits.monthlyPushNotifications) > 0;
+      }
       ['crm', 'dashboard', 'searchVisibility', 'promoTier', 'adsTier'].forEach((f) => {
         if (limits[f] !== undefined) updatedLimits[f] = limits[f];
       });

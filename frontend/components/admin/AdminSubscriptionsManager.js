@@ -1148,6 +1148,62 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                         <p className="text-[10px] text-slate-400 mt-1">Default minimum is 8 {entityLabel.toLowerCase()}s</p>
                       </div>
                     </div>
+                  ) : ['free', 'monthly', 'quarterly', 'half_yearly', 'yearly'].includes(selectedPlan.planId) ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-500 mb-1 block">
+                          Regular / Strike Price (₹)
+                        </label>
+                        <input
+                          type="number"
+                          value={selectedPlan.regularMonthlyPrice ?? 0}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setSelectedPlan({
+                              ...selectedPlan,
+                              regularMonthlyPrice: val,
+                              regularAnnualPrice: val
+                            });
+                          }}
+                          placeholder="e.g. 1000"
+                          className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[11px] font-bold text-emerald-600 mb-1 block">
+                          Offer / Pack Price (₹) *
+                        </label>
+                        <input
+                          type="number"
+                          value={selectedPlan.price ?? 0}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setSelectedPlan({
+                              ...selectedPlan,
+                              price: val,
+                              offerPrice: val,
+                              annualPrice: val
+                            });
+                          }}
+                          placeholder="e.g. 499"
+                          className="w-full px-3.5 py-2 bg-emerald-50/50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 rounded-xl text-xs font-black text-emerald-700 dark:text-emerald-300"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-500 mb-1 block">
+                          Duration (Days)
+                        </label>
+                        <input
+                          type="number"
+                          value={selectedPlan.durationDays ?? 30}
+                          onChange={(e) => setSelectedPlan({ ...selectedPlan, durationDays: Number(e.target.value) })}
+                          placeholder="e.g. 30"
+                          className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
+                        />
+                      </div>
+                    </div>
                   ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                       <div>
@@ -1245,11 +1301,18 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                       <label className="text-[11px] font-bold text-slate-500 mb-1 block">Videos / {entityLabel}</label>
                       <input
                         type="number"
-                        value={selectedPlan.limits?.videosPerVenue ?? 3}
-                        onChange={(e) => setSelectedPlan({
-                          ...selectedPlan,
-                          limits: { ...selectedPlan.limits, videosPerVenue: Number(e.target.value) }
-                        })}
+                        value={selectedPlan.limits?.monthlyMediaVideos ?? selectedPlan.limits?.videosPerVenue ?? 3}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setSelectedPlan({
+                            ...selectedPlan,
+                            limits: {
+                              ...selectedPlan.limits,
+                              videosPerVenue: val,
+                              monthlyMediaVideos: val
+                            }
+                          });
+                        }}
                         className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
                       />
                     </div>
@@ -1269,6 +1332,67 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                     </div>
                   </div>
 
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-500 mb-1 block">Offline Bookings/Mo</label>
+                      <input
+                        type="number"
+                        value={selectedPlan.limits?.monthlyOfflineBookings ?? 0}
+                        onChange={(e) => setSelectedPlan({
+                          ...selectedPlan,
+                          limits: { ...selectedPlan.limits, monthlyOfflineBookings: Number(e.target.value) }
+                        })}
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-500 mb-1 block">Social Photos / Mo</label>
+                      <input
+                        type="number"
+                        value={selectedPlan.limits?.monthlyMediaPhotos ?? 0}
+                        onChange={(e) => setSelectedPlan({
+                          ...selectedPlan,
+                          limits: { ...selectedPlan.limits, monthlyMediaPhotos: Number(e.target.value) }
+                        })}
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-500 mb-1 block">Push Notifications/Mo</label>
+                      <input
+                        type="number"
+                        value={selectedPlan.limits?.monthlyPushNotifications ?? 0}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setSelectedPlan({
+                            ...selectedPlan,
+                            limits: {
+                              ...selectedPlan.limits,
+                              monthlyPushNotifications: val,
+                              pushNotifications: val > 0
+                            }
+                          });
+                        }}
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-500 mb-1 block">Search Boost Score</label>
+                      <input
+                        type="number"
+                        value={selectedPlan.limits?.searchBoost ?? 1}
+                        onChange={(e) => setSelectedPlan({
+                          ...selectedPlan,
+                          limits: { ...selectedPlan.limits, searchBoost: Number(e.target.value) }
+                        })}
+                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
+                      />
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
                     <div>
                       <label className="text-[11px] font-bold text-slate-500 mb-1 block">CRM Level</label>
@@ -1280,6 +1404,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                         })}
                         className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold"
                       >
+                        <option value="Limited">Limited CRM</option>
                         <option value="Basic">Basic CRM</option>
                         <option value="Advanced">Advanced CRM</option>
                         <option value="Enterprise">Enterprise CRM</option>
@@ -1313,10 +1438,44 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                         className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold"
                       >
                         <option value="Standard">Standard Visibility</option>
+                        <option value="Ranked + Limited Promo">Ranked + Limited Promo</option>
+                        <option value="High Search Ranking">High Search Ranking</option>
+                        <option value="Priority Placement">Priority Placement</option>
+                        <option value="Top Priority Placement">Top Priority Placement</option>
                         <option value="Priority">Priority Ranking</option>
                         <option value="Top Tier">Top Tier / Featured</option>
+                        {selectedPlan.limits?.searchVisibility &&
+                          !['Standard', 'Ranked + Limited Promo', 'High Search Ranking', 'Priority Placement', 'Top Priority Placement', 'Priority', 'Top Tier'].includes(selectedPlan.limits.searchVisibility) && (
+                            <option value={selectedPlan.limits.searchVisibility}>{selectedPlan.limits.searchVisibility}</option>
+                          )}
                       </select>
                     </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 bg-slate-50/70 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-100 dark:border-slate-800">
+                    {[
+                      { key: 'allowNewListing', label: `Allow New ${entityLabel}s` },
+                      { key: 'mediaIsMonthly', label: 'Monthly Media Quota' },
+                      { key: 'verifiedBadge', label: 'Verified Badge' },
+                      { key: 'trustedBadge', label: 'Trusted Badge' },
+                      { key: 'allowEnquiries', label: 'Enquiries & Leads' },
+                      { key: 'allowCoupons', label: 'Coupons & Offers' },
+                      { key: 'allowMultiStaff', label: 'Multi-Staff Access' },
+                      { key: 'allowRoleAccess', label: 'Role-Based Access' }
+                    ].map(({ key, label }) => (
+                      <label key={key} className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedPlan.limits?.[key])}
+                          onChange={(e) => setSelectedPlan({
+                            ...selectedPlan,
+                            limits: { ...selectedPlan.limits, [key]: e.target.checked }
+                          })}
+                          className="w-3.5 h-3.5 accent-primary-600 rounded"
+                        />
+                        {label}
+                      </label>
+                    ))}
                   </div>
                 </div>
 
@@ -1327,9 +1486,9 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                   <div className="flex items-center justify-between">
                     <h4 className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-primary-500" />
-                      4. Plan Services &amp; Benefits List ({selectedPlan.features?.length || 0})
+                      4. Plan {entityLabel} Benefits &amp; Features List ({selectedPlan.features?.length || 0})
                     </h4>
-                    <span className="text-[11px] text-slate-400">Owners will see these bullet points</span>
+                    <span className="text-[11px] text-slate-400">{isVendor ? 'Vendors' : 'Owners'} will see these bullet points</span>
                   </div>
 
                   {/* Add New Feature Row */}
