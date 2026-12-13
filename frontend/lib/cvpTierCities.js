@@ -1,66 +1,71 @@
 // Shared Tier-1, Tier-2, Tier-3 State & City Directory for RentalMeet CVP
+// Aligned strictly with RentalMeet City Venue Partner (CVP) Official City Allocation Sheet
 
 export const TIER_1_CITIES_BY_STATE = {
-  'Delhi': ['Delhi'],
-  'Gujarat': ['Ahmedabad'],
-  'Karnataka': ['Bengaluru'],
+  'Delhi': ['Delhi (NCT)'],
   'Maharashtra': ['Mumbai', 'Pune'],
-  'Tamil Nadu': ['Chennai'],
-  'Telangana': ['Hyderabad'],
   'West Bengal': ['Kolkata'],
+  'Tamil Nadu': ['Chennai'],
+  'Karnataka': ['Bengaluru'],
+  'Telangana': ['Hyderabad'],
+  'Gujarat': ['Ahmedabad'],
 };
 
+// Exact 100 Tier-2 Cities grouped by country-state-city State/UT names
 export const TIER_2_CITIES_BY_STATE = {
-  'Andhra Pradesh': ['Visakhapatnam', 'Vijayawada', 'Guntur', 'Tirupati', 'Nellore', 'Rajahmundry', 'Kakinada', 'Kurnool'],
+  'Andaman and Nicobar Islands': ['Port Blair'],
+  'Andhra Pradesh': ['Visakhapatnam', 'Vijayawada', 'Guntur', 'Tirupati', 'Nellore', 'Kurnool'],
   'Arunachal Pradesh': ['Itanagar'],
-  'Assam': ['Guwahati', 'Dibrugarh', 'Silchar', 'Jorhat'],
-  'Bihar': ['Patna', 'Gaya', 'Bhagalpur', 'Muzaffarpur', 'Darbhanga', 'Purnia'],
+  'Assam': ['Guwahati', 'Dibrugarh', 'Silchar'],
+  'Bihar': ['Patna', 'Gaya', 'Muzaffarpur', 'Bhagalpur'],
   'Chandigarh': ['Chandigarh'],
-  'Chhattisgarh': ['Raipur', 'Bhilai', 'Bilaspur', 'Korba', 'Durg'],
-  'Goa': ['Panaji', 'Margao', 'Vasco da Gama'],
-  'Gujarat': ['Surat', 'Vadodara', 'Rajkot', 'Bhavnagar', 'Jamnagar', 'Gandhinagar', 'Anand'],
-  'Haryana': ['Gurugram', 'Faridabad', 'Panipat', 'Karnal', 'Hisar', 'Rohtak', 'Ambala', 'Panchkula'],
-  'Himachal Pradesh': ['Shimla', 'Dharamshala', 'Solan', 'Mandi'],
-  'Jammu and Kashmir': ['Srinagar', 'Jammu'],
-  'Jharkhand': ['Ranchi', 'Jamshedpur', 'Dhanbad', 'Bokaro Steel City'],
-  'Karnataka': ['Mysuru', 'Mangaluru', 'Hubballi', 'Belagavi', 'Kalaburagi', 'Davanagere', 'Shivamogga'],
-  'Kerala': ['Kochi', 'Thiruvananthapuram', 'Kozhikode', 'Thrissur', 'Kollam', 'Kannur'],
-  'Ladakh': ['Leh'],
-  'Madhya Pradesh': ['Bhopal', 'Indore', 'Gwalior', 'Jabalpur', 'Ujjain', 'Sagar', 'Rewa', 'Satna', 'Ratlam', 'Dewas'],
-  'Maharashtra': ['Nagpur', 'Nashik', 'Thane', 'Navi Mumbai', 'Aurangabad', 'Solapur', 'Kolhapur', 'Amravati', 'Jalgaon', 'Sangli'],
+  'Chhattisgarh': ['Raipur', 'Bilaspur', 'Durg-Bhilai'],
+  'Dadra and Nagar Haveli and Daman and Diu': ['Silvassa'],
+  'Goa': ['Panaji', 'Margao'],
+  'Gujarat': ['Vadodara', 'Surat', 'Rajkot', 'Jamnagar', 'Bhavnagar'],
+  'Haryana': ['Gurugram', 'Faridabad', 'Panipat', 'Karnal'],
+  'Himachal Pradesh': ['Shimla', 'Dharamshala'],
+  'Jammu and Kashmir': ['Jammu', 'Srinagar'],
+  'Jharkhand': ['Ranchi', 'Jamshedpur', 'Dhanbad'],
+  'Karnataka': ['Mangaluru', 'Mysuru', 'Hubballi-Dharwad', 'Belagavi', 'Davanagere', 'Kalaburagi'],
+  'Kerala': ['Kochi', 'Kozhikode', 'Thrissur', 'Thiruvananthapuram', 'Kannur'],
+  'Madhya Pradesh': ['Bhopal', 'Indore', 'Jabalpur', 'Gwalior', 'Ujjain'],
+  'Maharashtra': ['Nashik', 'Nagpur', 'Chhatrapati Sambhajinagar', 'Kolhapur', 'Solapur', 'Amravati', 'Thane', 'Navi Mumbai'],
   'Manipur': ['Imphal'],
   'Meghalaya': ['Shillong'],
   'Mizoram': ['Aizawl'],
-  'Nagaland': ['Kohima', 'Dimapur'],
-  'Odisha': ['Bhubaneswar', 'Cuttack', 'Rourkela', 'Sambalpur', 'Brahmapur'],
-  'Puducherry': ['Puducherry'],
-  'Punjab': ['Ludhiana', 'Amritsar', 'Jalandhar', 'Patiala', 'Bathinda', 'Mohali'],
-  'Rajasthan': ['Jaipur', 'Jodhpur', 'Udaipur', 'Kota', 'Ajmer', 'Bikaner', 'Alwar', 'Bhilwara'],
+  'Nagaland': ['Kohima'],
+  'Odisha': ['Bhubaneswar', 'Cuttack', 'Rourkela', 'Sambalpur'],
+  'Punjab': ['Ludhiana', 'Amritsar', 'Jalandhar', 'Patiala'],
+  'Rajasthan': ['Jaipur', 'Jodhpur', 'Udaipur', 'Kota', 'Ajmer'],
   'Sikkim': ['Gangtok'],
-  'Tamil Nadu': ['Coimbatore', 'Madurai', 'Tiruchirappalli', 'Salem', 'Erode', 'Vellore', 'Tiruppur', 'Thoothukudi'],
-  'Telangana': ['Warangal', 'Nizamabad', 'Khammam', 'Karimnagar'],
+  'Tamil Nadu': ['Coimbatore', 'Madurai', 'Tiruchirappalli', 'Salem', 'Tiruppur', 'Erode'],
+  'Telangana': ['Warangal', 'Karimnagar', 'Nizamabad'],
   'Tripura': ['Agartala'],
-  'Uttar Pradesh': ['Lucknow', 'Kanpur', 'Noida', 'Ghaziabad', 'Agra', 'Varanasi', 'Prayagraj', 'Meerut', 'Bareilly', 'Aligarh', 'Moradabad', 'Gorakhpur', 'Jhansi', 'Mathura', 'Ayodhya'],
-  'Uttarakhand': ['Dehradun', 'Haridwar', 'Haldwani', 'Rishikesh', 'Roorkee'],
-  'West Bengal': ['Siliguri', 'Durgapur', 'Asansol', 'Howrah'],
-  'Andaman and Nicobar Islands': ['Port Blair'],
+  'Uttar Pradesh': ['Lucknow', 'Kanpur', 'Varanasi', 'Agra', 'Prayagraj', 'Meerut', 'Bareilly', 'Gorakhpur'],
+  'Uttarakhand': ['Dehradun', 'Haridwar'],
 };
 
-const norm = (s = '') => String(s || '').trim().toLowerCase();
+// States/UTs NOT eligible for Tier-3 allocation per official sheet:
+// Delhi (exclusively Tier-1) and Chandigarh ("As per existing Tier-2 allocation")
+const TIER_3_EXCLUDED_STATES = new Set(['Delhi', 'Chandigarh']);
+
+const norm = (s = '') => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 const TIER_1_ALL_NORM = new Set(
   [
     ...Object.values(TIER_1_CITIES_BY_STATE).flat(),
-    'new delhi', 'central delhi', 'south delhi', 'north delhi', 'east delhi', 'west delhi',
-    'bangalore', 'bangalore urban', 'mumbai suburban', 'calcutta', 'madras'
+    'delhi', 'new delhi', 'central delhi', 'south delhi', 'north delhi', 'east delhi', 'west delhi',
+    'bangalore', 'bangalore urban', 'mumbai suburban', 'calcutta', 'madras',
   ].map(norm)
 );
 
 const TIER_2_ALL_NORM = new Set(
   [
     ...Object.values(TIER_2_CITIES_BY_STATE).flat(),
-    'gurgaon', 'allahabad', 'trivandrum', 'mysore', 'mangalore', 'hubli', 'trichy',
-    'chhatrapati sambhajinagar', 'cochin', 'calicut', 'baroda', 'vizag', 'banaras'
+    'gurgaon', 'allahabad', 'trivandrum', 'mysore', 'mangalore',
+    'hubli', 'hubballi', 'dharwad', 'trichy', 'aurangabad',
+    'cochin', 'calicut', 'baroda', 'vizag', 'banaras', 'durg', 'bhilai',
   ].map(norm)
 );
 
@@ -73,7 +78,8 @@ export function getStatesForTier(tier, indiaStates = []) {
     const allowed = new Set(Object.keys(TIER_2_CITIES_BY_STATE));
     return indiaStates.filter((s) => allowed.has(s.name));
   }
-  return indiaStates;
+  // Tier-3: 34 active States & UTs (excludes Delhi & Chandigarh)
+  return indiaStates.filter((s) => !TIER_3_EXCLUDED_STATES.has(s.name));
 }
 
 export function getCitiesForTierAndState(tier, stateName, allStateCities = []) {
@@ -84,7 +90,13 @@ export function getCitiesForTierAndState(tier, stateName, allStateCities = []) {
   if (tier === 'tier_2') {
     return (TIER_2_CITIES_BY_STATE[stateName] || []).slice();
   }
-  // Tier-3: all other smaller towns & districts in that state excluding Tier-1 and Tier-2
+  if (TIER_3_EXCLUDED_STATES.has(stateName)) {
+    return [];
+  }
+  if (stateName === 'Lakshadweep') {
+    return ['Kavaratti'];
+  }
+  // Tier-3: all remaining district headquarters & smaller towns in that state excluding Tier-1 and Tier-2
   const seen = new Set();
   const list = [];
   for (const c of allStateCities) {

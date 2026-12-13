@@ -7,7 +7,7 @@ const { upload } = require('../middleware/upload');
 const { uploadToStorage } = require('../config/storage');
 const { encrypt } = require('../utils/encryption');
 const { safeDecryptBankDetails } = require('../utils/encryption');
-const { CVP_TIERS, normalizeCvpCity, normalizeCvpState, getTierConfig, validateCityForTier } = require('../config/cvpTiers');
+const { CVP_TIERS, normalizeCvpCity, normalizeCvpState, getTierConfig, validateCityForTier, validateApplicantForTier } = require('../config/cvpTiers');
 const { getIstMonthKey, getIstMonthBounds } = require('../utils/cvpLedgerService');
 const CityPartner = require('../models/CityPartner');
 const CityPartnerApplication = require('../models/CityPartnerApplication');
@@ -169,7 +169,14 @@ router.post('/apply', cvpUploadMiddleware, async (req, res) => {
     }
 
     const tierKey = ['tier_1', 'tier_2', 'tier_3'].includes(b.tier) ? b.tier : 'tier_2';
-    const tierCityCheck = validateCityForTier(tierKey, b.preferredCity);
+    const applicantCheck = validateApplicantForTier(tierKey, b.applicantType);
+    if (!applicantCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        message: applicantCheck.message
+      });
+    }
+    const tierCityCheck = validateCityForTier(tierKey, b.preferredCity, b.preferredState);
     if (!tierCityCheck.valid) {
       return res.status(400).json({
         success: false,

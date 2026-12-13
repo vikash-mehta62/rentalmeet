@@ -25,7 +25,7 @@ function CvpApplyFormInner() {
 
   const initialResolvedTier = ['tier_1', 'tier_2', 'tier_3'].includes(initialTier) ? initialTier : 'tier_2';
   const defaultTerritoryForTier = (tKey) => {
-    if (tKey === 'tier_1') return { preferredState: 'Delhi', preferredCity: 'Delhi' };
+    if (tKey === 'tier_1') return { preferredState: 'Delhi', preferredCity: 'Delhi (NCT)' };
     if (tKey === 'tier_2') return { preferredState: 'Madhya Pradesh', preferredCity: 'Bhopal' };
     return { preferredState: 'Madhya Pradesh', preferredCity: '' };
   };
@@ -98,6 +98,7 @@ function CvpApplyFormInner() {
     setForm((p) => ({
       ...p,
       tier: nextTier,
+      applicantType: nextTier === 'tier_1' && p.applicantType === 'Individual' ? 'Private Limited Company' : p.applicantType,
       preferredState: nextState,
       preferredCity: nextCity
     }));
@@ -230,6 +231,7 @@ function CvpApplyFormInner() {
           {/* Section 1 */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
             <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2">Section 1 – Partnership Selection</h2>
+            <p className="text-xs text-slate-500">Select the partnership level for which you wish to apply.</p>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {Object.entries(TIER_INFO).map(([k, info]) => (
                 <label
@@ -250,29 +252,49 @@ function CvpApplyFormInner() {
               <div><span className="text-slate-500 block">Refundable Deposit</span><strong className="text-slate-900">{tierDetails.deposit}</strong></div>
               <div><span className="text-slate-500 block">Non-Refundable Fee</span><strong className="text-slate-900">{tierDetails.fee}</strong></div>
               <div><span className="text-slate-500 block">Minimum Field Team</span><strong className="text-slate-900">{tierDetails.team}</strong></div>
-              <div><span className="text-slate-500 block">Monthly Targets</span><strong className="text-slate-900">{tierDetails.v}V / {tierDetails.s}S • {tierDetails.vs}+{tierDetails.ss} Subs</strong></div>
+              <div><span className="text-slate-500 block">Monthly Business Targets</span><strong className="text-slate-900">{tierDetails.v} Venues / {tierDetails.s} Vendors • {tierDetails.vs}+{tierDetails.ss} Subs</strong></div>
             </div>
           </div>
 
           {/* Section 2 */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-            <h2 className="text-base font-black text-slate-900 border-b border-slate-100 pb-2">Section 2 – Applicant Details</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+              <h2 className="text-base font-black text-slate-900">Section 2 – Applicant Details</h2>
+              <span className="text-[11px] font-semibold text-slate-500">Minimum 21 years of age for individual applicants</span>
+            </div>
             <div>
               <label className="text-xs font-bold text-slate-700 block mb-2">Applicant Type *</label>
               <div className="flex flex-wrap gap-2">
-                {['Company / Firm / Organization', 'Individual', 'Proprietorship', 'Partnership Firm', 'Private Limited Company', 'LLP', 'Society / NGO / Trust'].map((tp) => (
-                  <button
-                    type="button"
-                    key={tp}
-                    onClick={() => setForm((p) => ({ ...p, applicantType: tp }))}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
-                      form.applicantType === tp ? 'bg-rose-600 text-white border-rose-600' : 'bg-slate-50 text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    {tp}
-                  </button>
-                ))}
+                {['Company / Firm / Organization', 'Individual', 'Proprietorship', 'Partnership Firm', 'Private Limited Company', 'LLP', 'Society / NGO / Trust'].map((tp) => {
+                  const isIneligible = form.tier === 'tier_1' && tp === 'Individual';
+                  const isSubjectToApproval = form.tier === 'tier_1' && (tp === 'Proprietorship' || tp === 'Society / NGO / Trust');
+                  return (
+                    <button
+                      type="button"
+                      key={tp}
+                      disabled={isIneligible}
+                      onClick={() => !isIneligible && setForm((p) => ({ ...p, applicantType: tp }))}
+                      title={isIneligible ? 'Individual applicants are not eligible for Tier-1 Metro Partnership' : undefined}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                        isIneligible
+                          ? 'bg-slate-100 text-slate-400 border-slate-200 line-through cursor-not-allowed opacity-70'
+                          : form.applicantType === tp
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      {tp}
+                      {isIneligible && <span className="ml-1.5 text-[10px] font-semibold no-underline inline-block">(Tier-1 Ineligible)</span>}
+                      {isSubjectToApproval && <span className="ml-1.5 text-[10px] font-semibold opacity-80">(Subject to approval)</span>}
+                    </button>
+                  );
+                })}
               </div>
+              {form.tier === 'tier_1' && (
+                <p className="text-[11px] text-amber-700 mt-2 font-medium">
+                  Note: For Level 1 (A-Category Tier-1), Company / LLP / Partnership Firm are directly eligible; Individuals are not eligible (select Tier-2 or Tier-3 for individual applications).
+                </p>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div><label className="text-xs font-bold text-slate-700 block mb-1">Applicant / Authorized Person Name *</label><input required className={inputCls} value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} placeholder="Enter full name" /></div>
@@ -339,10 +361,10 @@ function CvpApplyFormInner() {
               <h2 className="text-base font-black text-slate-900">Section 4 – Proposed Territory</h2>
               <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
                 {form.tier === 'tier_1'
-                  ? 'Showing Tier-1 Metro Cities Only (8 Hubs)'
+                  ? 'Showing Tier-1 Metro Cities Only (8 Priority Hubs)'
                   : form.tier === 'tier_2'
-                    ? 'Showing Tier-2 Major Urban Cities Only'
-                    : 'Showing Tier-3 Small Cities & Rural Towns Only'}
+                    ? 'Showing Tier-2 Cities Only (100 Markets)'
+                    : 'Showing Tier-3 Remaining District Headquarters & Towns (34 States/UTs)'}
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
