@@ -1227,6 +1227,7 @@ router.get('/admin/partners/:id/details', protect, authorize('admin', 'subadmin'
   try {
     const partner = await CityPartner.findById(req.params.id)
       .populate('user', 'name email phone role cvpTeamRole profilePicture createdAt')
+      .populate('application')
       .lean();
     if (!partner) return res.status(404).json({ success: false, message: 'City Partner not found' });
 

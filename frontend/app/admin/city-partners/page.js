@@ -12,6 +12,105 @@ import {
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 
+const CVP_DOC_SLOTS = [
+  ['applicantPhoto', 'Applicant Photograph'],
+  ['panCard', 'PAN Card (Applicant / Org)'],
+  ['identityProof', 'Aadhaar / Identity Proof'],
+  ['businessRegistration', 'Business Registration Certificate'],
+  ['gstCertificate', 'GST Registration Certificate'],
+  ['addressProof', 'Address Proof (Applicant / Office)'],
+  ['companyProfile', 'Company Profile / Resume'],
+  ['officePhoto', 'Office Photograph']
+];
+
+function ApplicationDetailsGrid({ app }) {
+  if (!app) return null;
+  const docs = app.documents || {};
+  return (
+    <div className="space-y-4 text-xs">
+      {/* Section 2 & 4: Applicant + Proposed Territory */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+          <h4 className="font-black text-slate-900 uppercase text-[11px] tracking-wider">Applicant &amp; Contact Details</h4>
+          <div className="grid grid-cols-2 gap-2">
+            <div><span className="text-slate-500 block">Applicant Type</span><strong>{app.applicantType || '—'}</strong></div>
+            <div><span className="text-slate-500 block">Organization / Firm</span><strong>{app.organizationName || 'Individual'}</strong></div>
+            <div><span className="text-slate-500 block">Mobile</span><strong>{app.mobile || '—'}</strong></div>
+            <div><span className="text-slate-500 block">WhatsApp</span><strong>{app.whatsapp || app.mobile || '—'}</strong></div>
+            <div className="col-span-2"><span className="text-slate-500 block">Email</span><strong>{app.email || '—'}</strong></div>
+            <div className="col-span-2"><span className="text-slate-500 block">Communication Address</span><strong>{app.address || '—'}</strong></div>
+            <div><span className="text-slate-500 block">City / State</span><strong>{[app.city, app.state].filter(Boolean).join(', ') || '—'}</strong></div>
+            <div><span className="text-slate-500 block">PIN Code</span><strong>{app.pincode || '—'}</strong></div>
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+          <h4 className="font-black text-slate-900 uppercase text-[11px] tracking-wider">Territory, Investment &amp; Operations</h4>
+          <div className="grid grid-cols-2 gap-2">
+            <div><span className="text-slate-500 block">Partnership Tier</span><strong className="uppercase">{app.tier?.replace('_', '-')}</strong></div>
+            <div><span className="text-slate-500 block">Proposed Territory</span><strong>{[app.preferredCity, app.preferredState].filter(Boolean).join(', ')}</strong></div>
+            <div><span className="text-slate-500 block">Operating Areas / PINs</span><strong>{app.operatingAreas || 'Full City'}</strong></div>
+            <div><span className="text-slate-500 block">Estimated Venues</span><strong>{app.estimatedVenues || '—'}</strong></div>
+            <div><span className="text-slate-500 block">Local Owner Contacts</span><strong>{app.hasLocalContacts ? 'Yes' : 'No'}</strong></div>
+            <div><span className="text-slate-500 block">Office / Commercial Space</span><strong>{app.officeSpace || '—'}</strong></div>
+            <div><span className="text-slate-500 block">Investment Readiness</span><strong>{app.investmentTimeline || '—'}</strong></div>
+            <div><span className="text-slate-500 block">Source of Investment</span><strong>{app.investmentSource || '—'}</strong></div>
+            <div><span className="text-slate-500 block">Proposed Field Team</span><strong>{app.proposedTeamSize || '—'}</strong></div>
+            <div><span className="text-slate-500 block">Start Operations</span><strong>{app.startTimeline || '—'}</strong></div>
+          </div>
+        </div>
+      </div>
+
+      {/* Section 3: Background & Motivation */}
+      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+        <h4 className="font-black text-slate-900 uppercase text-[11px] tracking-wider">Business &amp; Professional Background</h4>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div><span className="text-slate-500 block">Current Occupation</span><strong>{app.currentOccupation || '—'}</strong></div>
+          <div><span className="text-slate-500 block">Experience</span><strong>{app.experienceYears || '—'}</strong></div>
+          <div><span className="text-slate-500 block">Sectors</span><strong>{Array.isArray(app.sectors) && app.sectors.length ? app.sectors.join(', ') : '—'}</strong></div>
+        </div>
+        <div>
+          <span className="text-slate-500 block">Business Plan &amp; Motivation</span>
+          <p className="font-semibold text-slate-800 mt-0.5">{app.motivation || '—'}</p>
+        </div>
+        <div className="flex flex-wrap gap-3 pt-1 text-[11px] text-slate-500">
+          <span>Declaration: <strong className="text-emerald-700">{app.declarationAccepted !== false ? 'Accepted ✓' : 'Pending'}</strong></span>
+          {app.createdAt && <span>Submitted: <strong>{new Date(app.createdAt).toLocaleString('en-IN')}</strong></span>}
+          {app.loiSentAt && <span>LOI Sent: <strong>{new Date(app.loiSentAt).toLocaleDateString('en-IN')}</strong></span>}
+        </div>
+      </div>
+
+      {/* Section 7: Submitted KYC & Business Documents */}
+      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+        <h4 className="font-black text-slate-900 uppercase text-[11px] tracking-wider">Submitted KYC &amp; Business Documents (8 Slots)</h4>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {CVP_DOC_SLOTS.map(([key, label]) => {
+            const doc = docs[key];
+            const hasUrl = Boolean(doc?.url);
+            return (
+              <div key={key} className={`p-2.5 rounded-xl border text-[11px] ${hasUrl ? 'bg-white border-emerald-200' : 'bg-white/60 border-slate-200'}`}>
+                <p className="font-bold text-slate-800 leading-tight">{label}</p>
+                {hasUrl ? (
+                  <a
+                    href={doc.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 mt-1.5 text-sky-700 hover:underline font-bold"
+                  >
+                    <Eye className="w-3 h-3" /> {doc.fileName ? doc.fileName.slice(0, 18) : 'View Document'}
+                  </a>
+                ) : (
+                  <p className="mt-1 text-slate-400">Not uploaded</p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function AdminCityPartnersPage() {
   const { token } = useAuthStore();
   const [tab, setTab] = useState('partners'); // 'partners' | 'applications' | 'payouts'
@@ -585,7 +684,8 @@ export default function AdminCityPartnersPage() {
                         ['team', `Team Work (${detailData.teamMembers?.length || 0})`],
                         ['venues', `Venues Listed (${detailData.venues?.length || 0})`],
                         ['vendors', `Vendors Listed (${detailData.vendors?.length || 0})`],
-                        ['ledger', `Earnings & Payout History (${detailData.ledgerEntries?.length || 0})`]
+                        ['ledger', `Earnings & Payout History (${detailData.ledgerEntries?.length || 0})`],
+                        ['profile', 'Profile, KYC & Agreement']
                       ].map(([key, label]) => (
                         <button
                           key={key}
@@ -732,6 +832,43 @@ export default function AdminCityPartnersPage() {
                         </table>
                       </div>
                     )}
+
+                    {detailSubTab === 'profile' && (
+                      <div className="space-y-4 text-xs">
+                        {/* Commercials & Targets */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                          <div><span className="text-slate-500 block">Organization / Type</span><strong>{detailData.partner.organizationName || detailData.partner.applicantType || '—'}</strong></div>
+                          <div><span className="text-slate-500 block">Franchise Deposit</span><strong>₹{(detailData.partner.depositAmount || 0).toLocaleString('en-IN')} ({detailData.partner.depositStatus})</strong></div>
+                          <div><span className="text-slate-500 block">Partner Activation Fee</span><strong>₹{(detailData.partner.partnerFeeAmount || 0).toLocaleString('en-IN')} ({detailData.partner.partnerFeeStatus})</strong></div>
+                          <div><span className="text-slate-500 block">Fee / Payment Ref</span><strong className="font-mono">{detailData.partner.paymentReference || '—'}</strong></div>
+                          <div><span className="text-slate-500 block">Revenue Share</span><strong>{detailData.partner.bookingSharePercent || 30}% Booking • {detailData.partner.subscriptionSharePercent || 20}% Sub</strong></div>
+                          <div><span className="text-slate-500 block">Exclusive Territory</span><strong>{detailData.partner.isExclusive !== false ? 'Yes (Exclusive)' : 'Non-Exclusive'}</strong></div>
+                          <div><span className="text-slate-500 block">Assigned PIN Codes</span><strong>{detailData.partner.assignedPincodes?.length ? detailData.partner.assignedPincodes.join(', ') : 'All City PINs'}</strong></div>
+                          <div><span className="text-slate-500 block">Monthly Targets</span><strong>{detailData.partner.monthlyTargets?.verifiedVenues || 0}V / {detailData.partner.monthlyTargets?.verifiedVendors || 0}S • {detailData.partner.monthlyTargets?.venueSubscriptions || 0}+{detailData.partner.monthlyTargets?.vendorSubscriptions || 0} Subs</strong></div>
+                        </div>
+
+                        {/* Checklist Badges */}
+                        {detailData.partner.checklist && (
+                          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                            <h4 className="font-black text-slate-900 uppercase text-[11px] tracking-wider">Activation &amp; Onboarding Checklist</h4>
+                            <div className="flex flex-wrap gap-2">
+                              {Object.entries(detailData.partner.checklist).map(([k, val]) => (
+                                <span key={k} className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${val ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
+                                  {val ? '✓ ' : '○ '}
+                                  {k.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase())}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {detailData.partner.application ? (
+                          <ApplicationDetailsGrid app={detailData.partner.application} />
+                        ) : (
+                          <p className="text-slate-500 p-4 rounded-2xl bg-slate-50 border border-slate-200">No linked application record found for this partner.</p>
+                        )}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
@@ -797,28 +934,46 @@ export default function AdminCityPartnersPage() {
 
           {/* View Application Modal */}
           {selectedApp && (
-            <div className="fixed inset-0 z-[120] bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white rounded-3xl max-w-2xl w-full p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
-                <div className="flex justify-between items-start">
+            <div className="fixed inset-0 z-[120] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl max-w-4xl w-full p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+                <div className="flex justify-between items-start border-b border-slate-100 pb-3">
                   <div>
-                    <h3 className="text-lg font-black text-slate-900">{selectedApp.applicationId} — {selectedApp.fullName}</h3>
-                    <p className="text-xs text-slate-500">{selectedApp.preferredCity}, {selectedApp.preferredState} ({selectedApp.tier})</p>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-lg font-black text-slate-900">{selectedApp.applicationId} — {selectedApp.fullName}</h3>
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800">
+                        {selectedApp.status?.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {selectedApp.preferredCity}, {selectedApp.preferredState} • {selectedApp.tier?.replace('_', '-').toUpperCase()} • {selectedApp.applicantType}
+                    </p>
                   </div>
-                  <button onClick={() => setSelectedApp(null)} className="p-1.5 rounded-lg bg-slate-100"><X className="w-4 h-4" /></button>
+                  <button onClick={() => setSelectedApp(null)} className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200"><X className="w-4 h-4" /></button>
                 </div>
-                <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-2xl border border-slate-200">
-                  <div><span className="text-slate-500">Organization:</span> <strong>{selectedApp.organizationName || 'Individual'}</strong></div>
-                  <div><span className="text-slate-500">Occupation:</span> <strong>{selectedApp.currentOccupation}</strong></div>
-                  <div><span className="text-slate-500">Experience:</span> <strong>{selectedApp.experienceYears}</strong></div>
-                  <div><span className="text-slate-500">Investment:</span> <strong>{selectedApp.investmentTimeline} ({selectedApp.investmentSource})</strong></div>
-                  <div className="col-span-2"><span className="text-slate-500">Motivation:</span> <p className="font-semibold text-slate-800 mt-0.5">{selectedApp.motivation}</p></div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {['under_review', 'docs_verified', 'loi_sent', 'rejected'].map((st) => (
-                    <button key={st} disabled={acting} onClick={() => handleStatusChange(selectedApp._id, st)} className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold capitalize">
-                      Mark {st.replace('_', ' ')}
+
+                <ApplicationDetailsGrid app={selectedApp} />
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
+                  <div className="flex flex-wrap gap-2">
+                    {['under_review', 'docs_verified', 'interview_scheduled', 'loi_sent', 'payment_pending', 'rejected'].map((st) => (
+                      <button key={st} disabled={acting} onClick={() => handleStatusChange(selectedApp._id, st)} className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold capitalize">
+                        Mark {st.replace(/_/g, ' ')}
+                      </button>
+                    ))}
+                  </div>
+                  {selectedApp.status !== 'approved' && (
+                    <button
+                      onClick={() => {
+                        const target = selectedApp;
+                        setSelectedApp(null);
+                        setActivateModal(target);
+                        setActivateForm({ paymentReference: '', notes: '', depositReceived: true, partnerFeeReceived: true });
+                      }}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                    >
+                      Approve &amp; Activate Territory
                     </button>
-                  ))}
+                  )}
                 </div>
               </div>
             </div>
