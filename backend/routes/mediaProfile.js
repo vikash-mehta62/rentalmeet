@@ -14,6 +14,7 @@ const {
   getVenuePosts,
   getServiceMediaProfile,
   getServicePosts,
+  updateServiceBio,
   createMediaPost,
   toggleLikePost,
   addComment,
@@ -65,10 +66,11 @@ router.post('/posts/:postId/save', protect, toggleSavePost);
 router.post('/venue/:venueId/follow', protect, toggleFollowVenue);
 
 // Owner & Vendor endpoints
-router.post('/posts', protect, authorize('owner', 'vendor'), checkMediaPerm, resolveMediaScope, createMediaPost);
-router.get('/owner/analytics', protect, authorize('owner', 'vendor'), checkMediaPerm, resolveMediaScope, getOwnerMediaAnalytics);
-router.get('/owner/followers', protect, authorize('owner', 'vendor'), checkMediaPerm, resolveMediaScope, getFollowersList);
-router.get('/owner/following', protect, authorize('owner', 'vendor'), checkMediaPerm, resolveMediaScope, getFollowingList);
-router.get('/vendor/analytics', protect, authorize('vendor'), checkMediaPerm, resolveMediaScope, getOwnerMediaAnalytics);
+router.post('/posts', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkMediaPerm, resolveMediaScope, createMediaPost);
+router.put('/service/:idOrSlug/bio', protect, authorize('vendor', 'vendor_staff'), checkMediaPerm, resolveMediaScope, updateServiceBio);
+router.get('/owner/analytics', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkMediaPerm, resolveMediaScope, getOwnerMediaAnalytics);
+router.get('/owner/followers', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkMediaPerm, resolveMediaScope, getFollowersList);
+router.get('/owner/following', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkMediaPerm, resolveMediaScope, getFollowingList);
+router.get('/vendor/analytics', protect, authorize('vendor', 'vendor_staff'), checkMediaPerm, resolveMediaScope, getOwnerMediaAnalytics);
 
 module.exports = router;

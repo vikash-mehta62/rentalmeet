@@ -341,7 +341,7 @@ exports.createMediaPost = async (req, res) => {
     const entityCity = isVendor ? (service.city || service.location?.city || '') : (venue.location?.city || '');
     const entityState = isVendor ? (service.state || service.location?.state || '') : (venue.location?.state || '');
     const defaultBookingUrl = isVendor
-      ? `/services/${service.slug || service._id}`
+      ? `/other-services/${service.slug || service._id}`
       : `/venues/${venue.sku || venue._id}`;
 
     const post = await MediaPost.create({
@@ -899,8 +899,10 @@ exports.getServiceMediaProfile = async (req, res) => {
     if (!service) return res.status(404).json({ success: false, message: 'Service not found' });
     const vendorId = service.vendor?._id || service.vendor;
     const subInfo = await getEffectiveEntitySubscription({ userId: vendorId, role: 'vendor', serviceId: service._id });
-    const [postsCount, aggregateLikesViews, bookingsCount] = await Promise.all([
+    const [postsCount, followersCount, followingCount, aggregateLikesViews, bookingsCount] = await Promise.all([
       MediaPost.countDocuments({ service: service._id, status: 'published' }),
+      MediaEngagement.countDocuments({ service: service._id, type: 'follow' }),
+      vendorId ? MediaEngagement.countDocuments({ user: vendorId, type: 'follow' }) : 0,
       MediaPost.aggregate([
         { $match: { service: service._id, status: 'published' } },
         { $group: { _id: null, totalLikes: { $sum: '$likesCount' }, totalViews: { $sum: '$viewsCount' } } }
@@ -910,31 +912,54 @@ exports.getServiceMediaProfile = async (req, res) => {
     const canViewStats = Boolean(
       req.user && (['admin', 'subadmin'].includes(req.user.role) || (vendorId && String(req.user._id) === String(vendorId)))
     );
+    const fallbackBio = `Welcome to ${service.title}! Providing top-tier ${service.category || 'event'} services across ${service.city || 'India'}.`;
+    const photo = service.featuredImage || service.images?.[0] || null;
     res.json({
       success: true,
       profile: {
         serviceId: service._id,
         slug: service.slug,
         title: service.title,
+        businessName: service.title,
         companyName: service.companyName,
         category: service.category,
-        location: { city: service.city, state: service.state, address: service.address },
-        coverImage: service.featuredImage || service.images?.[0] || null,
+        location: { city: service.city, state: service.state, address: service.officeAddress || service.address },
+        coverImage: photo,
+        profilePhoto: photo,
+        bio: service.description || fallbackBio,
         isVerified: Boolean(service.isVerified),
         isTrusted: Boolean(subInfo.details?.limits?.trustedBadge),
-        subscriptionPlan: subInfo.details?.badge || 'Free Plan',
+        subscriptionPlan: subInfo.details?.badge || 'Starter Free',
         subscriptionPlanId: subInfo.plan || 'free',
         canViewStats,
         stats: canViewStats
           ? {
               posts: postsCount,
+              followers: followersCount,
+              following: followingCount,
               views: aggregateLikesViews[0]?.totalViews || 0,
               likes: aggregateLikesViews[0]?.totalLikes || 0,
               enquiries: bookingsCount
             }
-          : { posts: postsCount }
+          : { posts: postsCount, followers: followersCount, following: followingCount }
       }
     });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.updateServiceBio = async (req, res) => {
+  try {
+    const service = await resolveService(req.params.idOrSlug);
+    if (!service) return res.status(404).json({ success: false, message: 'Service not found' });
+    const actorId = req.vendorId || req.user.staffOwner || req.user._id;
+    if (String(service.vendor?._id || service.vendor) !== String(actorId)) {
+      return res.status(403).json({ success: false, message: 'Unauthorized to update this service bio' });
+    }
+    service.description = String(req.body.description || '').trim();
+    await service.save();
+    res.json({ success: true, bio: service.description, message: 'Service bio updated!' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -953,9 +978,47 @@ exports.getServicePosts = async (req, res) => {
       MediaPost.find(filter).sort({ createdAt: -1 }).skip(skip).limit(parseInt(limit)).lean(),
       MediaPost.countDocuments(filter)
     ]);
+
+    let likedPostIds = new Set();
+    let savedPostIds = new Set();
+    if (req.user && posts.length > 0) {
+      const engagements = await MediaEngagement.find({
+        user: req.user._id,
+        post: { $in: posts.map((p) => p._id) },
+        type: { $in: ['like', 'save'] }
+      });
+      engagements.forEach((e) => {
+        if (e.type === 'like') likedPostIds.add(e.post.toString());
+        if (e.type === 'save') savedPostIds.add(e.post.toString());
+      });
+    }
+
+    const vendorId = service.vendor?._id || service.vendor;
+    const canViewStats = Boolean(
+      req.user && (['admin', 'subadmin'].includes(req.user.role) || (vendorId && String(req.user._id) === String(vendorId)))
+    );
+    const currentUserId = req.user?._id ? req.user._id.toString() : null;
+    const enhancedPosts = posts.map((p) => ({
+      ...p,
+      isLiked: likedPostIds.has(p._id.toString()),
+      isSaved: savedPostIds.has(p._id.toString()),
+      bookingUrl: p.bookingUrl || `/other-services/${service.slug || service._id}`,
+      comments: (p.comments || []).map((c) => ({
+        ...c,
+        likesCount: canViewStats ? (c.likes || []).length : undefined,
+        isLiked: currentUserId ? (c.likes || []).some((id) => id.toString() === currentUserId) : false,
+        replies: (c.replies || []).map((r) => ({
+          ...r,
+          likesCount: canViewStats ? (r.likes || []).length : undefined,
+          isLiked: currentUserId ? (r.likes || []).some((id) => id.toString() === currentUserId) : false
+        }))
+      }))
+    }));
+
     res.json({
       success: true,
-      posts,
+      canViewStats,
+      posts: enhancedPosts,
       total,
       page: parseInt(page),
       pages: Math.ceil(total / parseInt(limit))

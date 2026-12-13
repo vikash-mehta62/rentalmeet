@@ -100,15 +100,15 @@ export default function VendorEnquiriesPage() {
               <h2 className="text-2xl font-black text-slate-900">Unlock Direct Service Enquiries</h2>
               <p className="text-sm text-slate-600">
                 {lockedCount > 0
-                  ? `You currently have ${lockedCount} waiting service enquiry(s). Upgrade to Monthly (₹499) or any Paid Plan to view customer phone numbers & respond.`
-                  : 'Upgrade to Monthly (₹499) or any Paid Plan to unlock customer contact details and respond to direct enquiries.'}
+                  ? `You currently have ${lockedCount} waiting service enquiry(s). Upgrade to any Paid Plan to view customer phone numbers & respond.`
+                  : 'Upgrade to any Paid Plan to unlock customer contact details and respond to direct enquiries.'}
               </p>
             </div>
             <Link
               href="/vendor/subscription"
               className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm"
             >
-              <Sparkles className="w-4 h-4" /> Upgrade Service Plan (From ₹499)
+              <Sparkles className="w-4 h-4" /> Upgrade Service Plan
             </Link>
           </div>
         ) : (

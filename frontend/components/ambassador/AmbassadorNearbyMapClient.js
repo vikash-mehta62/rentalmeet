@@ -50,6 +50,7 @@ export default function AmbassadorNearbyMapClient() {
   const [gpsStatus, setGpsStatus] = useState('detecting'); // 'detecting' | 'ready' | 'denied' | 'manual'
   const [radiusKm, setRadiusKm] = useState(5);
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'rentalmeet' | 'mine' | 'unlisted'
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [areaSearch, setAreaSearch] = useState('');
   const [searchingArea, setSearchingArea] = useState(false);
 
@@ -198,11 +199,26 @@ export default function AmbassadorNearbyMapClient() {
     }
   };
 
+  const availableCategories = useMemo(() => {
+    const counts = new Map();
+    const baseList = filterMode === 'unlisted'
+      ? (unlistedVenues || []).map((u) => u.suggestedVenueType || 'Venue')
+      : filterMode === 'rentalmeet' || filterMode === 'mine'
+        ? (rentalMeetVenues || []).filter((v) => filterMode !== 'mine' || v.isListedByMe).map((v) => v.venueType?.[0] || 'Venue')
+        : [
+            ...(rentalMeetVenues || []).map((v) => v.venueType?.[0] || 'Venue'),
+            ...(unlistedVenues || []).map((u) => u.suggestedVenueType || 'Venue')
+          ];
+    baseList.forEach((cat) => counts.set(cat, (counts.get(cat) || 0) + 1));
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [rentalMeetVenues, unlistedVenues, filterMode]);
+
   const visibleItems = useMemo(() => {
     const rmList = (rentalMeetVenues || []).map((v) => ({
       kind: 'rentalmeet',
       id: `rm-${v._id}`,
       name: v.businessName,
+      category: v.venueType?.[0] || 'Venue',
       subtitle: [v.venueType?.[0], v.location?.area || v.location?.city].filter(Boolean).join(' • '),
       distanceKm: v.distanceKm,
       coords: v.coordinates,
@@ -213,6 +229,7 @@ export default function AmbassadorNearbyMapClient() {
       kind: 'unlisted',
       id: u.id,
       name: u.name,
+      category: u.suggestedVenueType || 'Venue',
       subtitle: [u.suggestedVenueType, u.address || u.city].filter(Boolean).join(' • '),
       distanceKm: u.distanceKm,
       coords: u.coordinates,
@@ -220,11 +237,19 @@ export default function AmbassadorNearbyMapClient() {
       data: u
     }));
 
-    if (filterMode === 'rentalmeet') return rmList;
-    if (filterMode === 'mine') return rmList.filter((i) => i.isMine);
-    if (filterMode === 'unlisted') return unList;
-    return [...rmList, ...unList].sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
-  }, [rentalMeetVenues, unlistedVenues, filterMode]);
+    let merged = filterMode === 'rentalmeet'
+      ? rmList
+      : filterMode === 'mine'
+        ? rmList.filter((i) => i.isMine)
+        : filterMode === 'unlisted'
+          ? unList
+          : [...rmList, ...unList].sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
+
+    if (categoryFilter !== 'all') {
+      merged = merged.filter((i) => i.category === categoryFilter);
+    }
+    return merged;
+  }, [rentalMeetVenues, unlistedVenues, filterMode, categoryFilter]);
 
   // Center map & draw blue user marker + radius ring
   useEffect(() => {
@@ -467,6 +492,38 @@ export default function AmbassadorNearbyMapClient() {
         <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 flex-shrink-0" />
           <span>Browser location access was denied or unavailable. Search a locality above or allow GPS permission and click <strong>Use My Live GPS</strong>.</span>
+        </div>
+      )}
+
+      {/* Category Filter Strip (when multiple categories present) */}
+      {availableCategories.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5 px-1">
+          <span className="text-[11px] font-bold text-slate-500 mr-1">Category:</span>
+          <button
+            type="button"
+            onClick={() => setCategoryFilter('all')}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+              categoryFilter === 'all'
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            All Categories
+          </button>
+          {availableCategories.map(([cat, cnt]) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategoryFilter(cat)}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                categoryFilter === cat
+                  ? 'bg-amber-500 text-slate-950 border-amber-500'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              {cat} ({cnt})
+            </button>
+          ))}
         </div>
       )}
 

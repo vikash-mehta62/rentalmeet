@@ -355,7 +355,7 @@ export default function StaffManagementPortal({ portalRole = 'owner' }) {
             <div>
               <h2 className="text-sm font-black text-slate-900">Multi Staff &amp; Role Access Locked on Free Plan</h2>
               <p className="text-xs text-slate-600 mt-0.5">
-                Upgrade any {isVendor ? 'service' : 'venue'} to a Paid Plan (starting at <strong>₹499/month</strong>) to add team members with granular permissions and HR/KYC profiles.
+                Upgrade any {isVendor ? 'service' : 'venue'} to a Paid Plan to add team members with granular permissions and HR/KYC profiles.
               </p>
             </div>
           </div>

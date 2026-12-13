@@ -49,8 +49,9 @@ export default function VenueLimitUpgradeModal({
     (async () => {
       setLoading(true);
       try {
+        const roleParam = isVendor ? 'vendor' : 'owner';
         const [plansRes, statusRes] = await Promise.all([
-          fetch(`${API_BASE}/subscription/plans`),
+          fetch(`${API_BASE}/subscription/plans?role=${roleParam}`),
           fetch(`${API_BASE}/subscription/my-status`, {
             headers: { Authorization: `Bearer ${token}` },
           }),
@@ -180,7 +181,7 @@ export default function VenueLimitUpgradeModal({
                 Unlock Paid Features &amp; New {entityNoun} Listings
               </h2>
               <p className="text-xs text-slate-600 mt-1">
-                Current Plan: <strong className="text-slate-900">{currentPlanName}</strong> ({entitiesUsed} {entityNoun}(s) listed). Subscribe to any Paid Plan{minPaidPrice ? ` starting at ₹${minPaidPrice.toLocaleString('en-IN')}/-` : ''} to unlock Trusted Badge, Unlimited Bookings, Coupons, Multi-Staff &amp; new listings.
+                Current Plan: <strong className="text-slate-900">{currentPlanName}</strong> ({entitiesUsed} {entityNoun}(s) listed). Subscribe to any Paid Plan to unlock Trusted Badge, Unlimited Bookings, Coupons, Multi-Staff &amp; new listings.
               </p>
             </div>
           </div>

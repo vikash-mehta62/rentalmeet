@@ -105,14 +105,14 @@ export default function VendorPushNotificationsPage() {
               </span>
               <h2 className="text-2xl font-black text-slate-900">Unlock Service Push Notifications</h2>
               <p className="text-sm text-slate-600">
-                Upgrade any service to Monthly (100/mo), Quarterly (200/mo), Half Yearly (300/mo), or Yearly (500/mo) to broadcast offers directly to customers.
+                Upgrade any service to a Paid Plan to broadcast offers directly to customers.
               </p>
             </div>
             <Link
               href="/vendor/subscription"
               className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm"
             >
-              <Sparkles className="w-4 h-4" /> View 5-Tier Plans (From ₹499)
+              <Sparkles className="w-4 h-4" /> View 5-Tier Plans
             </Link>
           </div>
         ) : (

@@ -1182,45 +1182,165 @@ function normalizePlaceName(name = '') {
   return String(name).toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function mapOsmTagsToCategory(tags = {}) {
+function mapOsmTagsToCategory(tags = {}, rawName = '') {
   const tourism = tags.tourism || (tags.osm_key === 'tourism' ? tags.osm_value : '');
   const amenity = tags.amenity || (tags.osm_key === 'amenity' ? tags.osm_value : '');
   const leisure = tags.leisure || (tags.osm_key === 'leisure' ? tags.osm_value : '');
-  if (tourism === 'hotel') return 'Hotel';
-  if (tourism === 'guest_house' || tourism === 'hostel') return 'Guest House';
-  if (tourism === 'resort') return 'Farm House';
-  if (amenity === 'banquet_hall' || amenity === 'events_venue') return 'Banquet Hall';
-  if (amenity === 'conference_centre') return 'Conference Hall';
-  if (amenity === 'community_centre') return 'Meeting Hall';
-  if (amenity === 'coworking_space') return 'Co-Work Space';
-  if (amenity === 'restaurant' || amenity === 'cafe') return 'Restaurant';
-  if (leisure) return 'Turf & Club';
+  const office = tags.office || (tags.osm_key === 'office' ? tags.osm_value : '');
+  const lname = String(rawName || tags.name || '').toLowerCase();
+
+  if (/\b(marriage|wedding|vatika|mandap|vivah|lawn|shadi)\b/.test(lname)) return 'Wedding Venue';
+  if (/\b(banquet|palace|sabha)\b/.test(lname) || amenity === 'banquet_hall' || amenity === 'events_venue') return 'Banquet Hall';
+  if (/\b(conference|convention|seminar|summit)\b/.test(lname) || amenity === 'conference_centre' || amenity === 'convention_centre') return 'Conference Hall';
+  if (/\b(auditorium|theatre|theater)\b/.test(lname) || amenity === 'theatre' || amenity === 'arts_centre') return 'Auditorium';
+  if (/\b(cowork|co-work|workspace|business centre|business center)\b/.test(lname) || office === 'coworking' || amenity === 'coworking_space') return 'Co-Work Space';
+  if (/\b(farmhouse|farm house|resort)\b/.test(lname) || tourism === 'resort' || leisure === 'resort') return 'Farm House';
+  if (/\b(turf|stadium|sports|arena|club)\b/.test(lname) || leisure === 'sports_centre' || leisure === 'stadium' || leisure === 'pitch' || amenity === 'nightclub') return 'Turf & Club';
+  if (amenity === 'community_centre' || amenity === 'social_centre' || /\b(community hall|bhavan|sabha)\b/.test(lname)) return 'Meeting Hall';
+  if (amenity === 'restaurant' || amenity === 'cafe' || /\b(restaurant|cafe|bhojnalaya|dhaba)\b/.test(lname)) return 'Restaurant';
+  if (tourism === 'guest_house' || tourism === 'hostel' || /\b(guest house|guesthouse|dharamshala)\b/.test(lname)) return 'Guest House';
+  if (tourism === 'hotel' || tourism === 'motel' || /\b(hotel|inn)\b/.test(lname)) return 'Hotel';
+  if (leisure === 'garden' || leisure === 'park') return 'Wedding Venue';
   return 'Venue';
+}
+
+function isAllowedCommercialOsmPoi(p = {}, rawName = '') {
+  const key = String(p.osm_key || '').toLowerCase();
+  const val = String(p.osm_value || '').toLowerCase();
+  const lname = String(rawName || '').toLowerCase();
+
+  if (key === 'tourism') return ['hotel', 'resort', 'guest_house', 'hostel', 'motel'].includes(val);
+  if (key === 'amenity') return ['events_venue', 'conference_centre', 'convention_centre', 'community_centre', 'banquet_hall', 'theatre', 'restaurant', 'cafe', 'social_centre', 'arts_centre', 'nightclub', 'coworking_space'].includes(val);
+  if (key === 'office') return val === 'coworking' || /\b(cowork|workspace|business)\b/.test(lname);
+  if (key === 'leisure') {
+    if (['sports_centre', 'stadium', 'resort', 'fitness_centre'].includes(val)) return true;
+    if (['garden', 'park', 'pitch'].includes(val)) {
+      return /\b(marriage|wedding|garden|lawn|banquet|palace|vatika|farm|turf|club|arena|resort|mandap|bhavan|hall)\b/.test(lname);
+    }
+    return false;
+  }
+  if (key === 'building') {
+    return /\b(hotel|resort|banquet|marriage|garden|lawn|hall|auditorium|convention|conference|guest house|guesthouse|club|palace|farm|cowork)\b/.test(lname);
+  }
+  return false;
+}
+
+async function fetchGooglePlacesVenuesIfEnabled(lat, lng, radiusMeters) {
+  const apiKey = process.env.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
+  if (!apiKey) return [];
+  const types = ['banquet_hall', 'event_venue', 'convention_center', 'lodging', 'restaurant'];
+  const radius = Math.min(25000, Math.max(1000, radiusMeters || 5000));
+  const collected = [];
+  try {
+    const resps = await Promise.all(
+      types.map((ptype) =>
+        fetch(
+          `https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${lat},${lng}&radius=${radius}&type=${ptype}&key=${encodeURIComponent(apiKey)}`,
+          { signal: AbortSignal.timeout(3500) }
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null)
+      )
+    );
+    const seen = new Set();
+    for (let idx = 0; idx < resps.length; idx++) {
+      const json = resps[idx];
+      if (!json || json.status !== 'OK' || !Array.isArray(json.results)) continue;
+      const ptype = types[idx];
+      for (const r of json.results) {
+        const pLat = Number(r.geometry?.location?.lat);
+        const pLng = Number(r.geometry?.location?.lng);
+        const name = String(r.name || '').trim();
+        if (!name || !Number.isFinite(pLat) || !Number.isFinite(pLng)) continue;
+        const dk = `${normalizePlaceName(name)}:${pLat.toFixed(3)}:${pLng.toFixed(3)}`;
+        if (seen.has(dk)) continue;
+        seen.add(dk);
+        const cat = mapOsmTagsToCategory({
+          amenity: ptype === 'banquet_hall' ? 'banquet_hall' : ptype === 'event_venue' ? 'events_venue' : ptype === 'convention_center' ? 'conference_centre' : ptype === 'restaurant' ? 'restaurant' : '',
+          tourism: ptype === 'lodging' ? 'hotel' : ''
+        }, name);
+        collected.push({
+          id: `gplace-${r.place_id}`,
+          name,
+          suggestedVenueType: cat,
+          rawTag: ptype,
+          address: r.vicinity || '',
+          city: '',
+          state: '',
+          pincode: '',
+          coordinates: { lat: pLat, lng: pLng },
+          distanceKm: Number(haversineDistanceKm(lat, lng, pLat, pLng).toFixed(2))
+        });
+      }
+    }
+  } catch {
+    return [];
+  }
+  return collected;
 }
 
 async function fetchNearbyOsmVenues(lat, lng, radiusMeters) {
   const maxRadiusKm = Math.min(25, Math.max(1, (radiusMeters || 5000) / 1000));
-  const cacheKey = `amb:photon:${lat.toFixed(3)}:${lng.toFixed(3)}:${Math.round(maxRadiusKm)}`;
+  const cacheKey = `amb:poi_v2:${lat.toFixed(3)}:${lng.toFixed(3)}:${Math.round(maxRadiusKm)}`;
   const cached = memoryCache.get(cacheKey);
   if (cached) return { places: cached, status: 'cached' };
 
   const headers = { 'User-Agent': 'RentalMeetPortal/1.0 (+https://rentalmeet.com)' };
-  const terms = ['hotel', 'banquet', 'resort', 'guest house', 'hall', 'conference'];
+  const degLat = maxRadiusKm / 111.0;
+  const degLng = maxRadiusKm / Math.max(30, 111.32 * Math.cos((lat * Math.PI) / 180));
+  const bbox = `${(lng - degLng).toFixed(4)},${(lat - degLat).toFixed(4)},${(lng + degLng).toFixed(4)},${(lat + degLat).toFixed(4)}`;
+
+  const terms = [
+    'marriage garden',
+    'banquet hall',
+    'farmhouse',
+    'lawn',
+    'resort',
+    'conference',
+    'auditorium',
+    'coworking',
+    'turf',
+    'club',
+    'restaurant',
+    'hall',
+    'palace',
+    'hotel',
+    'guest house'
+  ];
+  const tagQueries = ['amenity:restaurant', 'leisure:stadium', 'amenity:community_centre', 'leisure:sports_centre'];
 
   try {
-    const resps = await Promise.all(
-      terms.map((term) =>
+    const [googlePlaces, ...resps] = await Promise.all([
+      fetchGooglePlacesVenuesIfEnabled(lat, lng, maxRadiusKm * 1000),
+      ...terms.map((term) =>
         fetch(
-          `https://photon.komoot.io/api/?q=${encodeURIComponent(term)}&lat=${lat}&lon=${lng}&limit=20&location_bias_scale=0.5`,
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(term)}&lat=${lat}&lon=${lng}&bbox=${bbox}&limit=15`,
+          { headers, signal: AbortSignal.timeout(4500) }
+        )
+          .then((r) => (r.ok ? r.json() : { features: [] }))
+          .catch(() => ({ features: [] }))
+      ),
+      ...tagQueries.map((tag) =>
+        fetch(
+          `https://photon.komoot.io/api/?q=a&lat=${lat}&lon=${lng}&bbox=${bbox}&osm_tag=${encodeURIComponent(tag)}&limit=15`,
           { headers, signal: AbortSignal.timeout(4500) }
         )
           .then((r) => (r.ok ? r.json() : { features: [] }))
           .catch(() => ({ features: [] }))
       )
-    );
+    ]);
 
     const seen = new Set();
-    const places = [];
+    const rawPlaces = [];
+
+    for (const gp of googlePlaces) {
+      const dk = `${normalizePlaceName(gp.name)}:${gp.coordinates.lat.toFixed(3)}:${gp.coordinates.lng.toFixed(3)}`;
+      if (gp.distanceKm <= maxRadiusKm && !seen.has(dk)) {
+        seen.add(dk);
+        rawPlaces.push(gp);
+      }
+    }
+
     for (const json of resps) {
       const features = Array.isArray(json?.features) ? json.features : [];
       for (const f of features) {
@@ -1231,7 +1351,7 @@ async function fetchNearbyOsmVenues(lat, lng, radiusMeters) {
         const p = f.properties || {};
         const rawName = String(p.name || '').trim();
         if (!rawName || !Number.isFinite(pLat) || !Number.isFinite(pLng)) continue;
-        if (!['tourism', 'amenity', 'leisure', 'building'].includes(p.osm_key)) continue;
+        if (!isAllowedCommercialOsmPoi(p, rawName)) continue;
 
         const dist = haversineDistanceKm(lat, lng, pLat, pLng);
         if (dist > maxRadiusKm) continue;
@@ -1241,10 +1361,10 @@ async function fetchNearbyOsmVenues(lat, lng, radiusMeters) {
         seen.add(dedupeKey);
 
         const addrParts = [p.housenumber, p.street, p.district || p.locality, p.city || p.town].filter(Boolean);
-        places.push({
-          id: `osm-${p.osm_type || 'N'}-${p.osm_id || places.length}`,
+        rawPlaces.push({
+          id: `osm-${p.osm_type || 'N'}-${p.osm_id || rawPlaces.length}`,
           name: rawName,
-          suggestedVenueType: mapOsmTagsToCategory(p),
+          suggestedVenueType: mapOsmTagsToCategory(p, rawName),
           rawTag: p.osm_value || p.osm_key || 'venue',
           address: addrParts.join(', '),
           city: p.city || p.town || p.county || '',
@@ -1256,7 +1376,23 @@ async function fetchNearbyOsmVenues(lat, lng, radiusMeters) {
       }
     }
 
-    places.sort((a, b) => a.distanceKm - b.distanceKm);
+    rawPlaces.sort((a, b) => a.distanceKm - b.distanceKm);
+
+    // Balance category diversity so Hotels never crowd out Marriage Gardens, Banquet Halls, Clubs, Restaurants, etc.
+    const perCatCount = new Map();
+    const primaryBalanced = [];
+    const overflow = [];
+    for (const pl of rawPlaces) {
+      const count = perCatCount.get(pl.suggestedVenueType) || 0;
+      if (count < 12) {
+        perCatCount.set(pl.suggestedVenueType, count + 1);
+        primaryBalanced.push(pl);
+      } else {
+        overflow.push(pl);
+      }
+    }
+    const places = [...primaryBalanced, ...overflow].slice(0, 120).sort((a, b) => a.distanceKm - b.distanceKm);
+
     memoryCache.set(cacheKey, places, 120);
     return { places, status: places.length > 0 ? 'ok' : 'empty' };
   } catch {
