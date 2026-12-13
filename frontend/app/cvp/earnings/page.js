@@ -75,7 +75,11 @@ export default function CvpEarningsPage() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-2xl p-4 bg-sky-50 border border-sky-200"><p className="text-xs font-bold text-sky-800">Booking Share (30%)</p><p className="text-2xl font-black text-slate-900 mt-1">₹{(s.bookingShareTotal || 0).toLocaleString('en-IN')}</p></div>
           <div className="rounded-2xl p-4 bg-purple-50 border border-purple-200"><p className="text-xs font-bold text-purple-800">Subscription Share (20%)</p><p className="text-2xl font-black text-slate-900 mt-1">₹{(s.subscriptionShareTotal || 0).toLocaleString('en-IN')}</p></div>
-          <div className="rounded-2xl p-4 bg-emerald-50 border border-emerald-200"><p className="text-xs font-bold text-emerald-800">Available Balance</p><p className="text-2xl font-black text-emerald-700 mt-1">₹{(s.availableBalance || 0).toLocaleString('en-IN')}</p></div>
+          <div className="rounded-2xl p-4 bg-emerald-50 border border-emerald-200">
+            <p className="text-xs font-bold text-emerald-800">Available Balance</p>
+            <p className="text-2xl font-black text-emerald-700 mt-1">₹{(s.availableBalance || 0).toLocaleString('en-IN')}</p>
+            {(s.pendingPayouts || 0) > 0 && <p className="text-[11px] font-bold text-amber-700 mt-0.5">Pending Req: ₹{s.pendingPayouts.toLocaleString('en-IN')}</p>}
+          </div>
           <div className="rounded-2xl p-4 bg-amber-50 border border-amber-200"><p className="text-xs font-bold text-amber-800">Total Paid Out</p><p className="text-2xl font-black text-slate-900 mt-1">₹{(s.totalPaidOut || 0).toLocaleString('en-IN')}</p></div>
         </div>
 
@@ -112,6 +116,7 @@ export default function CvpEarningsPage() {
                   <th className="px-4 py-3">Date</th>
                   <th className="px-4 py-3">Type</th>
                   <th className="px-4 py-3">Details / Executive</th>
+                  <th className="px-4 py-3">Status / UTR</th>
                   <th className="px-4 py-3">Base Fee</th>
                   <th className="px-4 py-3">Share</th>
                   <th className="px-4 py-3 text-right">Amount</th>
@@ -119,14 +124,22 @@ export default function CvpEarningsPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
-                  <tr><td colSpan={6} className="text-center py-8 text-slate-400">Loading ledger...</td></tr>
+                  <tr><td colSpan={7} className="text-center py-8 text-slate-400">Loading ledger...</td></tr>
                 ) : (data?.entries || []).length === 0 ? (
-                  <tr><td colSpan={6} className="text-center py-8 text-slate-400">No ledger transactions yet.</td></tr>
+                  <tr><td colSpan={7} className="text-center py-8 text-slate-400">No ledger transactions yet.</td></tr>
                 ) : data.entries.map((l) => (
                   <tr key={l._id}>
                     <td className="px-4 py-3 text-slate-500">{new Date(l.createdAt).toLocaleDateString('en-IN')}</td>
                     <td className="px-4 py-3 font-bold uppercase text-[10px]">{l.sourceType?.replace(/_/g, ' ')}</td>
                     <td className="px-4 py-3 text-slate-800">{l.description}{l.executiveUser ? ` • Exec: ${l.executiveUser.name}` : ''}</td>
+                    <td className="px-4 py-3">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        l.status === 'paid' || l.status === 'settled' ? 'bg-emerald-100 text-emerald-700'
+                          : l.status === 'requested' ? 'bg-amber-100 text-amber-800'
+                          : 'bg-rose-100 text-rose-700'
+                      }`}>{l.status}</span>
+                      {l.payoutTransactionRef && <span className="block text-[10px] font-mono text-slate-500 mt-0.5">UTR: {l.payoutTransactionRef}</span>}
+                    </td>
                     <td className="px-4 py-3 text-slate-600">₹{(l.grossBaseAmount || 0).toLocaleString('en-IN')}</td>
                     <td className="px-4 py-3 font-bold">{l.sharePercent}%</td>
                     <td className={`px-4 py-3 text-right font-black ${l.direction === 'debit' ? 'text-rose-600' : 'text-emerald-700'}`}>

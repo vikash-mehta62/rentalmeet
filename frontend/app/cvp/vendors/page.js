@@ -16,7 +16,7 @@ export default function CvpVendorsPage() {
   const [status, setStatus] = useState('all');
   const [showAdd, setShowAdd] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState({ error: '', success: '' });
+  const [feedback, setFeedback] = useState({ error: '', success: '', creds: null });
 
   const [form, setForm] = useState({
     title: '',
@@ -69,12 +69,12 @@ export default function CvpVendorsPage() {
       });
       const data = await res.json();
       if (data.success) {
-        setFeedback({ success: data.message, error: '' });
+        setFeedback({ success: data.message, error: '', creds: data.vendorCredentials || null });
         setShowAdd(false);
         setForm({ title: '', category: 'Catering', city: '', state: '', startingPrice: '', vendorName: '', vendorPhone: '', vendorEmail: '' });
         loadVendors();
       } else {
-        setFeedback({ error: data.message || 'Failed to add vendor service', success: '' });
+        setFeedback({ error: data.message || 'Failed to add vendor service', success: '', creds: null });
       }
     } catch {
       setFeedback({ error: 'Network error adding vendor', success: '' });
@@ -98,6 +98,11 @@ export default function CvpVendorsPage() {
 
         {feedback.error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">{feedback.error}</div>}
         {feedback.success && <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">{feedback.success}</div>}
+        {feedback.creds && (
+          <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900">
+            <strong>New Vendor Portal Credentials Generated:</strong> Email: <span className="font-mono">{feedback.creds.email}</span> • Password: <span className="font-mono bg-white px-2 py-0.5 rounded font-bold">{feedback.creds.temporaryPassword}</span>
+          </div>
+        )}
 
         {/* 4 KPIs matching Screenshot 3 */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -167,7 +172,7 @@ export default function CvpVendorsPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <input required placeholder="Service Business / Title *" className="px-3 py-2 border rounded-xl sm:col-span-2" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
                 <select className="px-3 py-2 border rounded-xl" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                  {['Catering', 'Makeup & Beauty', 'Photography', 'Entertainment', 'Security', 'Decor & Floral', 'Celebrity', 'Logistic & Support'].map((c) => <option key={c} value={c}>{c}</option>)}
+                  {['Catering', 'Makeup & Beauty', 'Photography', 'Entertainment', 'Security & Bouncer', 'Decor & Floral', 'Celebrity', 'Logistic & Support'].map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
                 <input placeholder="Starting Price (₹)" type="number" className="px-3 py-2 border rounded-xl" value={form.startingPrice} onChange={(e) => setForm({ ...form, startingPrice: e.target.value })} />
                 <input placeholder="City" className="px-3 py-2 border rounded-xl" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />

@@ -1173,8 +1173,19 @@ router.get('/admin/partners', protect, authorize('admin', 'subadmin'), checkPerm
         {
           $group: {
             _id: '$cityPartner',
+            bookingCredits: {
+              $sum: { $cond: [{ $and: [{ $eq: ['$direction', 'credit'] }, { $ne: ['$sourceType', 'subscription_share_20'] }] }, '$amount', 0] }
+            },
+            subscriptionCredits: {
+              $sum: { $cond: [{ $and: [{ $eq: ['$direction', 'credit'] }, { $eq: ['$sourceType', 'subscription_share_20'] }] }, '$amount', 0] }
+            },
             credits: { $sum: { $cond: [{ $eq: ['$direction', 'credit'] }, '$amount', 0] } },
-            debits: { $sum: { $cond: [{ $eq: ['$direction', 'debit'] }, '$amount', 0] } }
+            paidDebits: {
+              $sum: { $cond: [{ $and: [{ $eq: ['$direction', 'debit'] }, { $eq: ['$status', 'paid'] }] }, '$amount', 0] }
+            },
+            requestedDebits: {
+              $sum: { $cond: [{ $and: [{ $eq: ['$direction', 'debit'] }, { $eq: ['$status', 'requested'] }] }, '$amount', 0] }
+            }
           }
         }
       ])
@@ -1186,20 +1197,216 @@ router.get('/admin/partners', protect, authorize('admin', 'subadmin'), checkPerm
     const lMap = new Map(ledgerAgg.map((x) => [String(x._id), x]));
 
     const enriched = partners.map((p) => {
-      const ledger = lMap.get(String(p._id)) || { credits: 0, debits: 0 };
+      const ledger = lMap.get(String(p._id)) || { bookingCredits: 0, subscriptionCredits: 0, credits: 0, paidDebits: 0, requestedDebits: 0 };
+      const safeBank = p.bankDetails ? safeDecryptBankDetails(p.bankDetails) : {};
       return {
         ...p,
+        bankDetails: safeBank,
         stats: {
           venuesCount: vMap.get(String(p._id)) || 0,
           vendorsCount: sMap.get(String(p._id)) || 0,
           teamCount: tMap.get(String(p._id)) || 0,
+          bookingEarned: ledger.bookingCredits,
+          subscriptionEarned: ledger.subscriptionCredits,
           totalEarned: ledger.credits,
-          availableBalance: Math.max(0, ledger.credits - ledger.debits)
+          totalPaidOut: ledger.paidDebits,
+          pendingPayouts: ledger.requestedDebits,
+          availableBalance: Math.max(0, ledger.credits - ledger.paidDebits - ledger.requestedDebits)
         }
       };
     });
 
     res.json({ success: true, partners: enriched });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Full Partner Audit Details for Admin (Team work, Listed Venues/Vendors, Earnings, Paid Out & Bank Details)
+router.get('/admin/partners/:id/details', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+  try {
+    const partner = await CityPartner.findById(req.params.id)
+      .populate('user', 'name email phone role cvpTeamRole profilePicture createdAt')
+      .lean();
+    if (!partner) return res.status(404).json({ success: false, message: 'City Partner not found' });
+
+    const [teamMembers, venues, vendors, ledgerEntries] = await Promise.all([
+      User.find({
+        assignedCityPartner: partner._id,
+        role: { $in: ['city_partner', 'cvp_executive', 'ambassador'] }
+      })
+        .select('name email phone role cvpTeamRole isActive createdAt')
+        .sort('createdAt')
+        .lean(),
+      Venue.find({ cityPartner: partner._id })
+        .populate('owner', 'name email phone')
+        .populate('cityPartnerExecutive', 'name email role cvpTeamRole')
+        .select('businessName sku venueType location status isVerified owner cityPartnerExecutive createdAt')
+        .sort('-createdAt')
+        .lean(),
+      VendorService.find({ cityPartner: partner._id })
+        .populate('vendor', 'name email phone companyName')
+        .populate('cityPartnerExecutive', 'name email role cvpTeamRole')
+        .select('title slug category city state status isVerified startingPrice vendor cityPartnerExecutive createdAt')
+        .sort('-createdAt')
+        .lean(),
+      CityPartnerLedger.find({ cityPartner: partner._id })
+        .populate('executiveUser', 'name email role cvpTeamRole')
+        .populate('venue', 'businessName sku')
+        .populate('service', 'title slug')
+        .sort('-createdAt')
+        .limit(200)
+        .lean()
+    ]);
+
+    const venueIds = venues.map((v) => v._id);
+    const vendorIds = vendors.map((s) => s._id);
+
+    const [venueSubs, vendorSubs, venueBkAgg, vendorBkAgg] = await Promise.all([
+      venueIds.length ? Subscription.find({ venue: { $in: venueIds }, status: 'active', plan: { $ne: 'free' } }).select('venue plan').lean() : [],
+      vendorIds.length ? Subscription.find({ service: { $in: vendorIds }, status: 'active', plan: { $ne: 'free' } }).select('service plan').lean() : [],
+      venueIds.length ? Booking.aggregate([{ $match: { venue: { $in: venueIds }, paymentStatus: 'paid' } }, { $group: { _id: '$venue', count: { $sum: 1 } } }]) : [],
+      vendorIds.length ? ServiceBooking.aggregate([{ $match: { service: { $in: vendorIds }, paymentStatus: 'paid' } }, { $group: { _id: '$service', count: { $sum: 1 } } }]) : []
+    ]);
+
+    const vSubMap = new Map(venueSubs.map((s) => [String(s.venue), s.plan]));
+    const sSubMap = new Map(vendorSubs.map((s) => [String(s.service), s.plan]));
+    const vBkMap = new Map(venueBkAgg.map((b) => [String(b._id), b.count]));
+    const sBkMap = new Map(vendorBkAgg.map((b) => [String(b._id), b.count]));
+
+    const enrichedVenues = venues.map((v) => ({
+      ...v,
+      subscriptionPlan: vSubMap.get(String(v._id)) || 'free',
+      bookingsCount: vBkMap.get(String(v._id)) || 0
+    }));
+
+    const enrichedVendors = vendors.map((s) => ({
+      ...s,
+      subscriptionPlan: sSubMap.get(String(s._id)) || 'free',
+      bookingsCount: sBkMap.get(String(s._id)) || 0
+    }));
+
+    // Build per-member productivity stats (Principal + Executives)
+    const memberStats = teamMembers.map((m) => {
+      const mId = String(m._id);
+      const isPrincipalRow = m.role === 'city_partner';
+      const myVenues = enrichedVenues.filter((v) => {
+        const execId = v.cityPartnerExecutive?._id ? String(v.cityPartnerExecutive._id) : null;
+        return execId ? execId === mId : isPrincipalRow;
+      });
+      const myVendors = enrichedVendors.filter((s) => {
+        const execId = s.cityPartnerExecutive?._id ? String(s.cityPartnerExecutive._id) : null;
+        return execId ? execId === mId : isPrincipalRow;
+      });
+      const myRevenue = ledgerEntries
+        .filter((l) => l.direction === 'credit' && l.status !== 'cancelled' && (l.executiveUser?._id ? String(l.executiveUser._id) === mId : isPrincipalRow))
+        .reduce((sum, l) => sum + Number(l.amount || 0), 0);
+      const myBookings = myVenues.reduce((sum, v) => sum + v.bookingsCount, 0) + myVendors.reduce((sum, s) => sum + s.bookingsCount, 0);
+
+      return {
+        ...m,
+        venuesCount: myVenues.length,
+        venuesVerified: myVenues.filter((v) => v.status === 'approved' || v.isVerified).length,
+        vendorsCount: myVendors.length,
+        vendorsVerified: myVendors.filter((s) => s.status === 'approved' || s.isVerified).length,
+        bookingsCount: myBookings,
+        revenueGenerated: myRevenue
+      };
+    });
+
+    let bookingShareTotal = 0;
+    let subscriptionShareTotal = 0;
+    let totalPaidOut = 0;
+    let pendingPayouts = 0;
+    ledgerEntries.forEach((e) => {
+      if (e.status === 'cancelled') return;
+      if (e.direction === 'debit') {
+        if (e.status === 'paid') totalPaidOut += Number(e.amount || 0);
+        else if (e.status === 'requested') pendingPayouts += Number(e.amount || 0);
+      } else {
+        if (e.sourceType === 'subscription_share_20') subscriptionShareTotal += Number(e.amount || 0);
+        else bookingShareTotal += Number(e.amount || 0);
+      }
+    });
+    const totalEarned = bookingShareTotal + subscriptionShareTotal;
+    const availableBalance = Math.max(0, totalEarned - totalPaidOut - pendingPayouts);
+
+    res.json({
+      success: true,
+      partner: {
+        ...partner,
+        bankDetails: partner.bankDetails ? safeDecryptBankDetails(partner.bankDetails) : {}
+      },
+      summary: {
+        bookingShareTotal,
+        subscriptionShareTotal,
+        totalEarned,
+        totalPaidOut,
+        pendingPayouts,
+        availableBalance
+      },
+      teamMembers: memberStats,
+      venues: enrichedVenues,
+      vendors: enrichedVendors,
+      ledgerEntries
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// List all CVP Payout Requests for Admin
+router.get('/admin/payouts', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+  try {
+    const { status = 'all', partnerId = '' } = req.query;
+    const query = { direction: 'debit', sourceType: 'payout_debit' };
+    if (status !== 'all') query.status = status;
+    if (partnerId && mongoose.Types.ObjectId.isValid(partnerId)) query.cityPartner = partnerId;
+
+    const [payouts, agg] = await Promise.all([
+      CityPartnerLedger.find(query)
+        .populate('cityPartner', 'partnerId city state tier bankDetails')
+        .populate('partnerUser', 'name email phone')
+        .sort({ createdAt: -1 })
+        .limit(200)
+        .lean(),
+      CityPartnerLedger.aggregate([
+        { $match: { direction: 'debit', sourceType: 'payout_debit' } },
+        {
+          $group: {
+            _id: '$status',
+            count: { $sum: 1 },
+            totalAmount: { $sum: '$amount' }
+          }
+        }
+      ])
+    ]);
+
+    const statusOrder = { requested: 0, paid: 1, cancelled: 2 };
+    payouts.sort((a, b) => {
+      const sa = statusOrder[a.status] ?? 9;
+      const sb = statusOrder[b.status] ?? 9;
+      if (sa !== sb) return sa - sb;
+      return new Date(b.createdAt) - new Date(a.createdAt);
+    });
+
+    const enriched = payouts.map((entry) => ({
+      ...entry,
+      bankDetails: entry.cityPartner?.bankDetails ? safeDecryptBankDetails(entry.cityPartner.bankDetails) : {}
+    }));
+
+    const statMap = new Map(agg.map((x) => [x._id, x]));
+    res.json({
+      success: true,
+      payouts: enriched,
+      summary: {
+        requestedCount: statMap.get('requested')?.count || 0,
+        requestedAmount: statMap.get('requested')?.totalAmount || 0,
+        paidCount: statMap.get('paid')?.count || 0,
+        paidAmount: statMap.get('paid')?.totalAmount || 0,
+        cancelledCount: statMap.get('cancelled')?.count || 0
+      }
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -1236,6 +1443,21 @@ router.post('/admin/payouts/:ledgerId/settle', protect, authorize('admin', 'suba
     entry.payoutPaidAt = new Date();
     await entry.save();
     res.json({ success: true, message: 'CVP payout settled cleanly', entry });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/admin/payouts/:ledgerId/reject', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+  try {
+    const { reason = 'Rejected by Admin' } = req.body;
+    const entry = await CityPartnerLedger.findOne({ _id: req.params.ledgerId, direction: 'debit', status: 'requested' });
+    if (!entry) return res.status(404).json({ success: false, message: 'Requested payout entry not found' });
+
+    entry.status = 'cancelled';
+    entry.description = `${entry.description} — Rejected: ${String(reason).trim()}`;
+    await entry.save();
+    res.json({ success: true, message: 'Payout request rejected and balance restored to partner', entry });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
