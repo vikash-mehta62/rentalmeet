@@ -1190,7 +1190,7 @@ function mapOsmTagsToCategory(tags = {}, rawName = '') {
   const lname = String(rawName || tags.name || '').toLowerCase();
 
   if (/\b(marriage|wedding|vatika|mandap|vivah|lawn|shadi)\b/.test(lname)) return 'Wedding Venue';
-  if (/\b(banquet|palace|sabha)\b/.test(lname) || amenity === 'banquet_hall' || amenity === 'events_venue') return 'Banquet Hall';
+  if (/\b(banquet|sabha)\b/.test(lname) || (/\bpalace\b/.test(lname) && tourism !== 'hotel' && amenity !== 'restaurant' && amenity !== 'cafe') || amenity === 'banquet_hall' || amenity === 'events_venue') return 'Banquet Hall';
   if (/\b(conference|convention|seminar|summit)\b/.test(lname) || amenity === 'conference_centre' || amenity === 'convention_centre') return 'Conference Hall';
   if (/\b(auditorium|theatre|theater)\b/.test(lname) || amenity === 'theatre' || amenity === 'arts_centre') return 'Auditorium';
   if (/\b(cowork|co-work|workspace|business centre|business center)\b/.test(lname) || office === 'coworking' || amenity === 'coworking_space') return 'Co-Work Space';
