@@ -1205,9 +1205,10 @@ function mapOsmTagsToCategory(tags = {}, rawName = '') {
 }
 
 function isAllowedCommercialOsmPoi(p = {}, rawName = '') {
-  const key = String(p.osm_key || '').toLowerCase();
-  const val = String(p.osm_value || '').toLowerCase();
+  const key = String(p.osm_key || p.class || '').toLowerCase();
+  const val = String(p.osm_value || p.type || '').toLowerCase();
   const lname = String(rawName || '').toLowerCase();
+  if (!lname || /\b(road|rd|marg|street|gali|lane|chowk|chauraha|crossing)\b$/.test(lname)) return false;
 
   if (key === 'tourism') return ['hotel', 'resort', 'guest_house', 'hostel', 'motel'].includes(val);
   if (key === 'amenity') return ['events_venue', 'conference_centre', 'convention_centre', 'community_centre', 'banquet_hall', 'theatre', 'restaurant', 'cafe', 'social_centre', 'arts_centre', 'nightclub', 'coworking_space'].includes(val);
@@ -1279,100 +1280,96 @@ async function fetchGooglePlacesVenuesIfEnabled(lat, lng, radiusMeters) {
   return collected;
 }
 
-async function fetchNearbyOsmVenues(lat, lng, radiusMeters) {
-  const maxRadiusKm = Math.min(25, Math.max(1, (radiusMeters || 5000) / 1000));
-  const cacheKey = `amb:poi_v2:${lat.toFixed(3)}:${lng.toFixed(3)}:${Math.round(maxRadiusKm)}`;
-  const cached = memoryCache.get(cacheKey);
-  if (cached) return { places: cached, status: 'cached' };
-
-  const headers = { 'User-Agent': 'RentalMeetPortal/1.0 (+https://rentalmeet.com)' };
+async function fetchNominatimBoundedVenues(lat, lng, maxRadiusKm, headers) {
   const degLat = maxRadiusKm / 111.0;
   const degLng = maxRadiusKm / Math.max(30, 111.32 * Math.cos((lat * Math.PI) / 180));
-  const bbox = `${(lng - degLng).toFixed(4)},${(lat - degLat).toFixed(4)},${(lng + degLng).toFixed(4)},${(lat + degLat).toFixed(4)}`;
-
+  const viewbox = `${(lng - degLng).toFixed(4)},${(lat + degLat).toFixed(4)},${(lng + degLng).toFixed(4)},${(lat - degLat).toFixed(4)}`;
   const terms = [
     'marriage garden',
     'banquet hall',
-    'farmhouse',
-    'lawn',
-    'resort',
-    'conference',
-    'auditorium',
-    'coworking',
-    'turf',
     'club',
     'restaurant',
-    'hall',
-    'palace',
+    'cafe',
+    'community hall',
+    'stadium',
+    'guest house',
     'hotel',
-    'guest house'
+    'coworking',
+    'auditorium',
+    'resort'
   ];
-  const tagQueries = ['amenity:restaurant', 'leisure:stadium', 'amenity:community_centre', 'leisure:sports_centre'];
 
-  try {
-    const [googlePlaces, ...resps] = await Promise.all([
-      fetchGooglePlacesVenuesIfEnabled(lat, lng, maxRadiusKm * 1000),
-      ...terms.map((term) =>
+  const collected = [];
+  // Fetch in gentle batches of 3 to avoid external rate limits while staying fast (~1.5s)
+  for (let i = 0; i < terms.length; i += 3) {
+    const batch = terms.slice(i, i + 3);
+    const resps = await Promise.all(
+      batch.map((term) =>
         fetch(
-          `https://photon.komoot.io/api/?q=${encodeURIComponent(term)}&lat=${lat}&lon=${lng}&bbox=${bbox}&limit=15`,
+          `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=12&bounded=1&viewbox=${viewbox}&q=${encodeURIComponent(term)}`,
           { headers, signal: AbortSignal.timeout(4500) }
         )
-          .then((r) => (r.ok ? r.json() : { features: [] }))
-          .catch(() => ({ features: [] }))
-      ),
-      ...tagQueries.map((tag) =>
-        fetch(
-          `https://photon.komoot.io/api/?q=a&lat=${lat}&lon=${lng}&bbox=${bbox}&osm_tag=${encodeURIComponent(tag)}&limit=15`,
-          { headers, signal: AbortSignal.timeout(4500) }
-        )
-          .then((r) => (r.ok ? r.json() : { features: [] }))
-          .catch(() => ({ features: [] }))
+          .then((r) => (r.ok ? r.json() : []))
+          .catch(() => [])
       )
-    ]);
-
-    const seen = new Set();
-    const rawPlaces = [];
-
-    for (const gp of googlePlaces) {
-      const dk = `${normalizePlaceName(gp.name)}:${gp.coordinates.lat.toFixed(3)}:${gp.coordinates.lng.toFixed(3)}`;
-      if (gp.distanceKm <= maxRadiusKm && !seen.has(dk)) {
-        seen.add(dk);
-        rawPlaces.push(gp);
-      }
-    }
-
-    for (const json of resps) {
-      const features = Array.isArray(json?.features) ? json.features : [];
-      for (const f of features) {
-        const coords = f.geometry?.coordinates;
-        if (!Array.isArray(coords) || coords.length !== 2) continue;
-        const pLng = Number(coords[0]);
-        const pLat = Number(coords[1]);
-        const p = f.properties || {};
-        const rawName = String(p.name || '').trim();
+    );
+    for (const rows of resps) {
+      if (!Array.isArray(rows)) continue;
+      for (const r of rows) {
+        const pLat = Number(r.lat);
+        const pLng = Number(r.lon);
+        const rawName = String(r.name || r.display_name?.split(',')[0] || '').trim();
+        const poiMeta = { osm_key: r.class, osm_value: r.type, name: rawName };
         if (!rawName || !Number.isFinite(pLat) || !Number.isFinite(pLng)) continue;
-        if (!isAllowedCommercialOsmPoi(p, rawName)) continue;
+        if (!isAllowedCommercialOsmPoi(poiMeta, rawName)) continue;
 
         const dist = haversineDistanceKm(lat, lng, pLat, pLng);
         if (dist > maxRadiusKm) continue;
 
-        const dedupeKey = `${normalizePlaceName(rawName)}:${pLat.toFixed(3)}:${pLng.toFixed(3)}`;
-        if (seen.has(dedupeKey)) continue;
-        seen.add(dedupeKey);
-
-        const addrParts = [p.housenumber, p.street, p.district || p.locality, p.city || p.town].filter(Boolean);
-        rawPlaces.push({
-          id: `osm-${p.osm_type || 'N'}-${p.osm_id || rawPlaces.length}`,
+        const addr = r.address || {};
+        const addrParts = [addr.road, addr.suburb || addr.neighbourhood, addr.city || addr.town].filter(Boolean);
+        collected.push({
+          id: `osm-${r.osm_type || 'N'}-${r.osm_id || collected.length}`,
           name: rawName,
-          suggestedVenueType: mapOsmTagsToCategory(p, rawName),
-          rawTag: p.osm_value || p.osm_key || 'venue',
+          suggestedVenueType: mapOsmTagsToCategory(poiMeta, rawName),
+          rawTag: r.type || r.class || 'venue',
           address: addrParts.join(', '),
-          city: p.city || p.town || p.county || '',
-          state: p.state || '',
-          pincode: p.postcode || '',
+          city: addr.city || addr.town || addr.county || '',
+          state: addr.state || '',
+          pincode: addr.postcode || '',
           coordinates: { lat: pLat, lng: pLng },
           distanceKm: Number(dist.toFixed(2))
         });
+      }
+    }
+    if (i + 3 < terms.length) {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+  }
+  return collected;
+}
+
+async function fetchNearbyOsmVenues(lat, lng, radiusMeters) {
+  const maxRadiusKm = Math.min(25, Math.max(1, (radiusMeters || 5000) / 1000));
+  const cacheKey = `amb:poi_v3:${lat.toFixed(3)}:${lng.toFixed(3)}:${Math.round(maxRadiusKm)}`;
+  const cached = memoryCache.get(cacheKey);
+  if (cached) return { places: cached, status: 'cached' };
+
+  const headers = { 'User-Agent': 'RentalMeetPortal/1.0 (+https://rentalmeet.com)' };
+
+  try {
+    const [googlePlaces, nomPlaces] = await Promise.all([
+      fetchGooglePlacesVenuesIfEnabled(lat, lng, maxRadiusKm * 1000),
+      fetchNominatimBoundedVenues(lat, lng, maxRadiusKm, headers)
+    ]);
+
+    const seen = new Set();
+    const rawPlaces = [];
+    for (const pl of [...googlePlaces, ...nomPlaces]) {
+      const dk = `${normalizePlaceName(pl.name)}:${pl.coordinates.lat.toFixed(3)}:${pl.coordinates.lng.toFixed(3)}`;
+      if (!seen.has(dk)) {
+        seen.add(dk);
+        rawPlaces.push(pl);
       }
     }
 
@@ -1393,7 +1390,7 @@ async function fetchNearbyOsmVenues(lat, lng, radiusMeters) {
     }
     const places = [...primaryBalanced, ...overflow].slice(0, 120).sort((a, b) => a.distanceKm - b.distanceKm);
 
-    memoryCache.set(cacheKey, places, 120);
+    if (places.length > 0) memoryCache.set(cacheKey, places, 300);
     return { places, status: places.length > 0 ? 'ok' : 'empty' };
   } catch {
     return { places: [], status: 'unavailable' };
