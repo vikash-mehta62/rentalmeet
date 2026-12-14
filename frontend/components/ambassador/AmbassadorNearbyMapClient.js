@@ -358,7 +358,7 @@ export default function AmbassadorNearbyMapClient({ mode = 'ambassador' }) {
       lat: String(osmPlace.coordinates.lat),
       lng: String(osmPlace.coordinates.lng),
     });
-    return mode === 'cvp' ? `/cvp/venues?prefill=1&${qs.toString()}` : `/ambassador/add-venue?${qs.toString()}`;
+    return mode === 'cvp' ? `/cvp/venues/add?${qs.toString()}` : `/ambassador/add-venue?${qs.toString()}`;
   };
 
   return (

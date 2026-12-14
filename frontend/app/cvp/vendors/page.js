@@ -1,8 +1,10 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import CvpLayout from '@/components/cvp/CvpLayout';
 import { useAuthStore } from '@/lib/store';
+import { formatDateTimeIST } from '@/lib/istDate';
 import toast from 'react-hot-toast';
 import {
   Users, Store, CheckCircle2, Star, Clock, Search, Calendar,
@@ -81,25 +83,9 @@ export default function CvpVendorsPage() {
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
 
-  const [showAdd, setShowAdd] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState({ error: '', success: '', creds: null });
-
   const [viewVendor, setViewVendor] = useState(null);
   const [editVendor, setEditVendor] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
-
-  // Kept aligned with existing CVP Add Vendor form
-  const [form, setForm] = useState({
-    title: '',
-    category: 'Catering',
-    city: '',
-    state: '',
-    startingPrice: '',
-    vendorName: '',
-    vendorPhone: '',
-    vendorEmail: ''
-  });
 
   const loadVendors = useCallback(async (pg = page) => {
     if (!token) return;
@@ -150,42 +136,6 @@ export default function CvpVendorsPage() {
     setPage(1);
     setSearch(searchInput);
     loadVendors(1);
-  };
-
-  const handleCreate = async (e) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setFeedback({ error: '', success: '', creds: null });
-    try {
-      const res = await fetch(`${API}/cvp/vendors`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          title: form.title,
-          category: form.category,
-          city: form.city,
-          state: form.state,
-          startingPrice: Number(form.startingPrice) || 0,
-          vendorName: form.vendorName,
-          vendorPhone: form.vendorPhone,
-          vendorEmail: form.vendorEmail
-        })
-      });
-      const data = await res.json();
-      if (data.success) {
-        setFeedback({ success: data.message, error: '', creds: data.vendorCredentials || null });
-        toast.success(data.message || 'Vendor onboarded!');
-        setShowAdd(false);
-        setForm({ title: '', category: 'Catering', city: '', state: '', startingPrice: '', vendorName: '', vendorPhone: '', vendorEmail: '' });
-        loadVendors(1);
-      } else {
-        setFeedback({ error: data.message || 'Failed to add vendor service', success: '', creds: null });
-      }
-    } catch {
-      setFeedback({ error: 'Network error adding vendor', success: '', creds: null });
-    } finally {
-      setSubmitting(false);
-    }
   };
 
   const handleEditSave = async (e) => {
@@ -243,23 +193,14 @@ export default function CvpVendorsPage() {
               <p className="text-xs sm:text-sm text-slate-500">Discover, onboard and manage service vendors in your city</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowAdd(true)}
+          <Link
+            href="/cvp/vendors/add"
             className="px-5 py-2.5 rounded-xl bg-primary-500 hover:bg-primary-600 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-colors self-start sm:self-auto"
           >
             <Plus className="w-4 h-4" />
             <span>Add New Vendor</span>
-          </button>
+          </Link>
         </div>
-
-        {feedback.error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">{feedback.error}</div>}
-        {feedback.success && <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">{feedback.success}</div>}
-        {feedback.creds && (
-          <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900">
-            <strong>New Vendor Portal Credentials Generated:</strong> Email: <span className="font-mono">{feedback.creds.email}</span> • Password: <span className="font-mono bg-white px-2 py-0.5 rounded font-bold">{feedback.creds.temporaryPassword}</span>
-          </div>
-        )}
 
         {/* 4 Pastel KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -492,9 +433,12 @@ export default function CvpVendorsPage() {
                                 </div>
                               )}
                               <div className="min-w-0">
-                                <p className="font-bold text-slate-900 truncate max-w-[130px]">{s.title}</p>
-                                {s.cityPartnerExecutive?.name && (
-                                  <p className="text-[10px] text-slate-400 truncate max-w-[130px]">By {s.cityPartnerExecutive.name}</p>
+                                <p className="font-bold text-slate-900 truncate max-w-[140px]">{s.title}</p>
+                                {(s.cityPartnerExecutive?.name || s.listedBy?.name || s.createdAt) && (
+                                  <p className="text-[10px] text-slate-400 truncate max-w-[165px]">
+                                    By {s.cityPartnerExecutive?.name || s.listedBy?.name || 'Team'}
+                                    {s.createdAt ? ` • ${formatDateTimeIST(s.createdAt)}` : ''}
+                                  </p>
                                 )}
                               </div>
                             </div>
@@ -668,36 +612,6 @@ export default function CvpVendorsPage() {
           </div>
         </div>
 
-        {/* Add New Vendor Modal — Preserved Existing Form */}
-        {showAdd && (
-          <div className="fixed inset-0 z-[120] bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
-            <form onSubmit={handleCreate} className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
-              <div className="flex justify-between items-center">
-                <h3 className="text-base font-black text-slate-900">Onboard New Service Vendor</h3>
-                <button type="button" onClick={() => setShowAdd(false)} className="p-1.5 rounded-lg bg-slate-100"><X className="w-4 h-4" /></button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <input required placeholder="Service Business / Title *" className="px-3 py-2 border rounded-xl sm:col-span-2" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-                <select className="px-3 py-2 border rounded-xl" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                  {CATEGORY_OPTIONS.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-                <input placeholder="Starting Price (₹)" type="number" className="px-3 py-2 border rounded-xl" value={form.startingPrice} onChange={(e) => setForm({ ...form, startingPrice: e.target.value })} />
-                <input placeholder="City" className="px-3 py-2 border rounded-xl" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
-                <input placeholder="State" className="px-3 py-2 border rounded-xl" value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} />
-                <input required placeholder="Vendor Owner Name *" className="px-3 py-2 border rounded-xl" value={form.vendorName} onChange={(e) => setForm({ ...form, vendorName: e.target.value })} />
-                <input required placeholder="Vendor Mobile *" className="px-3 py-2 border rounded-xl" value={form.vendorPhone} onChange={(e) => setForm({ ...form, vendorPhone: e.target.value })} />
-                <input type="email" placeholder="Vendor Email" className="px-3 py-2 border rounded-xl sm:col-span-2" value={form.vendorEmail} onChange={(e) => setForm({ ...form, vendorEmail: e.target.value })} />
-              </div>
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setShowAdd(false)} className="px-4 py-2 text-xs font-bold text-slate-600">Cancel</button>
-                <button type="submit" disabled={submitting} className="px-5 py-2 rounded-xl bg-primary-500 hover:bg-primary-600 text-white text-xs font-bold">
-                  {submitting ? 'Submitting...' : 'Submit Vendor Service'}
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
         {/* View Vendor Modal */}
         {viewVendor && (
           <div className="fixed inset-0 z-[120] bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
@@ -716,6 +630,8 @@ export default function CvpVendorsPage() {
                 <div className="flex items-center gap-1.5 text-slate-700 truncate"><Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" /> {viewVendor.vendor?.email || '—'}</div>
                 <div><p className="text-slate-400 font-semibold">Status</p><p className="font-bold capitalize text-slate-800">{viewVendor.status}</p></div>
                 <div><p className="text-slate-400 font-semibold">Subscription</p><p className="font-bold text-slate-800">{viewVendor.hasActiveSubscription ? `Active (${viewVendor.subscriptionPlan})` : 'Inactive / Free'}</p></div>
+                <div><p className="text-slate-400 font-semibold">Listed By</p><p className="font-bold text-slate-800">{viewVendor.cityPartnerExecutive?.name || viewVendor.listedBy?.name || 'Team'}</p></div>
+                <div><p className="text-slate-400 font-semibold">Listed On</p><p className="font-bold text-slate-800">{formatDateTimeIST(viewVendor.createdAt) || '—'}</p></div>
               </div>
               {viewVendor.description && (
                 <div className="text-xs text-slate-600 bg-slate-50 rounded-xl p-3">{viewVendor.description}</div>
