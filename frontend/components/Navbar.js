@@ -260,7 +260,7 @@ export default function Navbar() {
                           <Award className="w-4 h-4 text-amber-500" /> Venue Ambassador
                         </Link>
                         <Link href="/city-partner" onClick={() => setRegisterDropdownOpen(false)} className="flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-slate-700 transition-colors">
-                          <Building2 className="w-4 h-4 text-amber-500" /> City Partner
+                          <Building2 className="w-4 h-4 text-amber-500" /> Become a City Venue Partner
                         </Link>
                       </div>
                     )}

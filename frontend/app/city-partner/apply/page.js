@@ -20,33 +20,102 @@ const TIER_INFO = {
 function CvpApplyFormInner() {
   const searchParams = useSearchParams();
   const initialTier = searchParams.get('tier');
+  const qName = (searchParams.get('name') || '').trim();
+  const qMobile = (searchParams.get('mobile') || '').trim();
+  const qEmail = (searchParams.get('email') || '').trim();
+  const qState = (searchParams.get('state') || '').trim();
+  const qCity = (searchParams.get('city') || '').trim();
+  const qEnquiryId = (searchParams.get('enquiryId') || '').trim();
 
   const indiaStates = useMemo(() => State.getStatesOfCountry('IN') || [], []);
 
-  const initialResolvedTier = ['tier_1', 'tier_2', 'tier_3'].includes(initialTier) ? initialTier : 'tier_2';
+  const resolveCityAndTierFromQuery = () => {
+    const hasExplicitTier = ['tier_1', 'tier_2', 'tier_3'].includes(initialTier);
+    const normStr = (v = '') => String(v).trim().toLowerCase();
+
+    let resolvedTier = hasExplicitTier ? initialTier : 'tier_2';
+    let resolvedState = qState;
+    let resolvedCity = qCity;
+    let isCustomTier3 = false;
+
+    if (qState && qCity) {
+      const t1Cities = getCitiesForTierAndState('tier_1', qState, []);
+      const t2Cities = getCitiesForTierAndState('tier_2', qState, []);
+      const t1Hit = t1Cities.find((c) => normStr(c) === normStr(qCity) || (qState === 'Delhi' && ['delhi', 'new delhi'].includes(normStr(qCity))));
+      const t2Hit = t2Cities.find((c) => normStr(c) === normStr(qCity));
+
+      if (!hasExplicitTier) {
+        if (t1Hit) {
+          resolvedTier = 'tier_1';
+          resolvedCity = t1Hit;
+        } else if (t2Hit) {
+          resolvedTier = 'tier_2';
+          resolvedCity = t2Hit;
+        } else {
+          const t3ValidStates = getStatesForTier('tier_3', indiaStates);
+          if (t3ValidStates.some((s) => s.name === qState)) {
+            resolvedTier = 'tier_3';
+            const stObj = indiaStates.find((s) => s.name === qState);
+            const rawC = stObj ? City.getCitiesOfState('IN', stObj.isoCode) : [];
+            const t3Cities = getCitiesForTierAndState('tier_3', qState, rawC);
+            const t3Hit = t3Cities.find((c) => normStr(c) === normStr(qCity));
+            if (t3Hit) {
+              resolvedCity = t3Hit;
+            } else {
+              resolvedCity = qCity;
+              isCustomTier3 = true;
+            }
+          }
+        }
+      } else {
+        const validStates = getStatesForTier(resolvedTier, indiaStates);
+        if (validStates.some((s) => s.name === qState)) {
+          const stObj = indiaStates.find((s) => s.name === qState);
+          const rawC = stObj ? City.getCitiesOfState('IN', stObj.isoCode) : [];
+          const list = getCitiesForTierAndState(resolvedTier, qState, rawC);
+          const hit = list.find((c) => normStr(c) === normStr(qCity) || (resolvedTier === 'tier_1' && qState === 'Delhi' && ['delhi', 'new delhi'].includes(normStr(qCity))));
+          if (hit) resolvedCity = hit;
+          else if (resolvedTier === 'tier_3') isCustomTier3 = true;
+          else resolvedCity = list[0] || '';
+        } else {
+          resolvedState = '';
+          resolvedCity = '';
+        }
+      }
+    }
+
+    return { resolvedTier, resolvedState, resolvedCity, isCustomTier3 };
+  };
+
+  const initMatch = resolveCityAndTierFromQuery();
   const defaultTerritoryForTier = (tKey) => {
     if (tKey === 'tier_1') return { preferredState: 'Delhi', preferredCity: 'Delhi (NCT)' };
     if (tKey === 'tier_2') return { preferredState: 'Madhya Pradesh', preferredCity: 'Bhopal' };
     return { preferredState: 'Madhya Pradesh', preferredCity: '' };
   };
+  const fallbackTer = defaultTerritoryForTier(initMatch.resolvedTier);
+  const initialPreferredState = initMatch.resolvedState || fallbackTer.preferredState;
+  const initialPreferredCity = initMatch.resolvedState ? initMatch.resolvedCity : fallbackTer.preferredCity;
 
   const [form, setForm] = useState({
-    tier: initialResolvedTier,
-    applicantType: 'Individual',
-    fullName: '',
+    enquiryId: qEnquiryId,
+    tier: initMatch.resolvedTier,
+    applicantType: initMatch.resolvedTier === 'tier_1' ? 'Private Limited Company' : 'Individual',
+    fullName: qName,
     organizationName: '',
-    mobile: '',
-    whatsapp: '',
-    email: '',
+    mobile: qMobile,
+    whatsapp: qMobile,
+    email: qEmail,
     address: '',
-    state: 'Madhya Pradesh',
-    city: 'Bhopal',
+    state: qState || 'Madhya Pradesh',
+    city: qCity || 'Bhopal',
     pincode: '',
     currentOccupation: '',
     experienceYears: '1-2 years',
     sectors: ['Sales & Marketing'],
     motivation: '',
-    ...defaultTerritoryForTier(initialResolvedTier),
+    preferredState: initialPreferredState,
+    preferredCity: initialPreferredCity,
     operatingAreas: '',
     estimatedVenues: '500-1,000',
     hasLocalContacts: true,
@@ -58,8 +127,8 @@ function CvpApplyFormInner() {
     declarationAccepted: false
   });
 
-  const [customCityMode, setCustomCityMode] = useState(false);
-  const [customCityText, setCustomCityText] = useState('');
+  const [customCityMode, setCustomCityMode] = useState(initMatch.isCustomTier3);
+  const [customCityText, setCustomCityText] = useState(initMatch.isCustomTier3 ? qCity : '');
   const [files, setFiles] = useState({});
   const [territoryStatus, setTerritoryStatus] = useState(null);
   const [checkingTerritory, setCheckingTerritory] = useState(false);
@@ -183,11 +252,14 @@ function CvpApplyFormInner() {
             <p className="text-sm text-slate-600">
               Our Partnership Review Team will verify your KYC documents and contact you for territory evaluation &amp; LOI.
             </p>
-            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-1">
-              <p className="text-xs font-bold text-emerald-700 uppercase">Your Application ID</p>
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-1.5">
+              <p className="text-xs font-bold text-emerald-700 uppercase">Your Temporary Tracking ID</p>
               <p className="text-2xl font-black font-mono text-emerald-900">{submittedApp.applicationId}</p>
               <p className="text-xs text-emerald-700">
                 Territory: {submittedApp.preferredCity}, {submittedApp.preferredState} • {TIER_INFO[submittedApp.tier]?.label}
+              </p>
+              <p className="text-[11px] text-emerald-800 pt-1">
+                Use this Temporary ID to track your application status. After KYC verification &amp; final approval, your permanent CVP ID (<strong>RM-CVP-XXXXX</strong>) will be issued.
               </p>
             </div>
             <div className="flex justify-center gap-3 pt-2">
@@ -318,6 +390,9 @@ function CvpApplyFormInner() {
                 <select required className={inputCls} value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })}>
                   <option value="">Select City</option>
                   {applicantCities.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                  {form.city && !applicantCities.some((c) => c.name === form.city) && (
+                    <option value={form.city}>{form.city}</option>
+                  )}
                 </select>
               </div>
             </div>

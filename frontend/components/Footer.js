@@ -32,7 +32,7 @@ const quickLinks = [
 ];
 
 const businessLinks = [
-  { name: 'Become City Partner',       href: '/city-partner',       highlight: true },
+  { name: 'Become a City Venue Partner', href: '/city-partner', highlight: true },
   { name: 'Become an Ambassador 🏆', href: '/ambassador-program', highlight: true },
   { name: 'List Your Venue',    href: '/register-venue'     },
   { name: 'Register as Vendor', href: '/register?role=vendor'},

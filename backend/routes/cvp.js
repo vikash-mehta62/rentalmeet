@@ -11,6 +11,7 @@ const { CVP_TIERS, normalizeCvpCity, normalizeCvpState, getTierConfig, validateC
 const { getIstMonthKey, getIstMonthBounds } = require('../utils/cvpLedgerService');
 const CityPartner = require('../models/CityPartner');
 const CityPartnerApplication = require('../models/CityPartnerApplication');
+const CityPartnerEnquiry = require('../models/CityPartnerEnquiry');
 const CityPartnerLedger = require('../models/CityPartnerLedger');
 const User = require('../models/User');
 const Venue = require('../models/Venue');
@@ -23,14 +24,18 @@ const Counter = require('../models/Counter');
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
 async function generateApplicationId() {
-  const year = new Date(Date.now() + IST_OFFSET_MS).getUTCFullYear();
-  const seq = await Counter.getNextSequence(`cvp_app_${year}`);
-  return `RM-CVP-${year}-${String(seq).padStart(4, '0')}`;
+  const seq = await Counter.getNextSequence('cvp_app_tmp');
+  return `RM-CVP-TMP-${String(seq).padStart(5, '0')}`;
 }
 
 async function generatePartnerId() {
   const seq = await Counter.getNextSequence('cvp_partner_id');
-  return `RM-CVP-${String(seq).padStart(4, '0')}`;
+  return `RM-CVP-${String(seq).padStart(5, '0')}`;
+}
+
+async function generateEnquiryId() {
+  const seq = await Counter.getNextSequence('cvp_enquiry_id');
+  return `RM-CVP-ENQ-${String(seq).padStart(5, '0')}`;
 }
 
 // Upload helper for multipart docs on CVP application
@@ -253,9 +258,27 @@ router.post('/apply', cvpUploadMiddleware, async (req, res) => {
       status: 'submitted'
     });
 
+    // Link matching lead enquiry (by explicit enquiryId or email/mobile)
+    try {
+      const enquiryFilter = b.enquiryId
+        ? { enquiryId: String(b.enquiryId).trim().toUpperCase() }
+        : {
+            linkedApplication: null,
+            $or: [
+              { email: String(b.email).trim().toLowerCase() },
+              { mobile: String(b.mobile).trim() }
+            ]
+          };
+      await CityPartnerEnquiry.updateMany(enquiryFilter, {
+        $set: { linkedApplication: appDoc._id, status: 'applied' }
+      });
+    } catch (linkErr) {
+      console.warn('[CVP] Enquiry link warning:', linkErr.message);
+    }
+
     res.status(201).json({
       success: true,
-      message: `Application submitted successfully! Your Application ID is ${applicationId}.`,
+      message: `Application submitted successfully! Your Temporary Tracking ID is ${applicationId}. Final CVP ID will be issued after approval.`,
       application: {
         _id: appDoc._id,
         applicationId: appDoc.applicationId,
@@ -272,14 +295,110 @@ router.post('/apply', cvpUploadMiddleware, async (req, res) => {
   }
 });
 
+router.post('/enquiry', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const required = ['fullName', 'mobile', 'email', 'state', 'city'];
+    const missing = required.filter((k) => !b[k] || !String(b[k]).trim());
+    if (missing.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Please enter Name, Contact Number, Email Id, State Name and City Name.`
+      });
+    }
+
+    const emailClean = String(b.email).trim().toLowerCase();
+    const mobileClean = String(b.mobile).trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailClean)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid Email Id.' });
+    }
+    if (mobileClean.replace(/\D/g, '').length < 10) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit Contact Number.' });
+    }
+
+    const enquiryId = await generateEnquiryId();
+    const sourceAction = b.sourceAction === 'get_details' ? 'get_details' : 'apply_now';
+
+    const enquiry = await CityPartnerEnquiry.create({
+      enquiryId,
+      fullName: String(b.fullName).trim(),
+      mobile: mobileClean,
+      email: emailClean,
+      state: String(b.state).trim(),
+      city: String(b.city).trim(),
+      sourceAction,
+      status: 'new'
+    });
+
+    res.status(201).json({
+      success: true,
+      enquiry: {
+        _id: enquiry._id,
+        enquiryId: enquiry.enquiryId,
+        fullName: enquiry.fullName,
+        mobile: enquiry.mobile,
+        email: enquiry.email,
+        state: enquiry.state,
+        city: enquiry.city,
+        sourceAction: enquiry.sourceAction,
+        createdAt: enquiry.createdAt
+      }
+    });
+  } catch (err) {
+    console.error('[CVP] Enquiry create error:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.get('/application-status/:applicationId', async (req, res) => {
   try {
     const appId = String(req.params.applicationId || '').trim().toUpperCase();
-    const doc = await CityPartnerApplication.findOne({ applicationId: appId })
-      .select('applicationId tier fullName organizationName preferredCity preferredState status adminNotes loiSentAt createdAt updatedAt')
+    let doc = await CityPartnerApplication.findOne({ applicationId: appId })
+      .populate('activatedPartner', 'partnerId status city state tier')
+      .select('applicationId tier fullName organizationName preferredCity preferredState status adminNotes loiSentAt activatedPartner createdAt updatedAt')
       .lean();
+
     if (!doc) {
-      return res.status(404).json({ success: false, message: 'Application not found' });
+      const partner = await CityPartner.findOne({ partnerId: appId })
+        .select('partnerId status city state tier application createdAt updatedAt')
+        .lean();
+      if (partner) {
+        if (partner.application) {
+          doc = await CityPartnerApplication.findById(partner.application)
+            .select('applicationId tier fullName organizationName preferredCity preferredState status adminNotes loiSentAt createdAt updatedAt')
+            .lean();
+        }
+        if (doc) {
+          doc.activatedPartner = {
+            _id: partner._id,
+            partnerId: partner.partnerId,
+            status: partner.status,
+            city: partner.city,
+            state: partner.state,
+            tier: partner.tier
+          };
+        } else {
+          doc = {
+            applicationId: partner.partnerId,
+            tier: partner.tier,
+            fullName: partner.organizationName || partner.partnerId,
+            preferredCity: partner.city,
+            preferredState: partner.state,
+            status: 'approved',
+            activatedPartner: {
+              _id: partner._id,
+              partnerId: partner.partnerId,
+              status: partner.status
+            },
+            createdAt: partner.createdAt,
+            updatedAt: partner.updatedAt
+          };
+        }
+      }
+    }
+
+    if (!doc) {
+      return res.status(404).json({ success: false, message: 'Application or CVP ID not found' });
     }
     res.json({ success: true, application: doc });
   } catch (err) {
@@ -1130,6 +1249,11 @@ router.post('/admin/applications/:id/activate', protect, authorize('admin', 'sub
     appDoc.activatedPartner = partner._id;
     await appDoc.save();
 
+    await CityPartnerEnquiry.updateMany(
+      { linkedApplication: appDoc._id },
+      { $set: { status: 'converted' } }
+    );
+
     res.status(201).json({
       success: true,
       message: `City Venue Partner ${partnerId} (${targetCity}) activated!`,
@@ -1459,6 +1583,62 @@ router.post('/admin/payouts/:ledgerId/reject', protect, authorize('admin', 'suba
     entry.description = `${entry.description} — Rejected: ${String(reason).trim()}`;
     await entry.save();
     res.json({ success: true, message: 'Payout request rejected and balance restored to partner', entry });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/admin/enquiries', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+  try {
+    const filter = {};
+    if (req.query.status && req.query.status !== 'all') {
+      filter.status = req.query.status;
+    }
+    if (req.query.sourceAction && req.query.sourceAction !== 'all') {
+      filter.sourceAction = req.query.sourceAction;
+    }
+    const enquiries = await CityPartnerEnquiry.find(filter)
+      .sort({ createdAt: -1 })
+      .populate({
+        path: 'linkedApplication',
+        select: 'applicationId tier preferredCity preferredState status activatedPartner',
+        populate: { path: 'activatedPartner', select: 'partnerId status' }
+      })
+      .lean();
+
+    const allCounts = await CityPartnerEnquiry.aggregate([
+      { $group: { _id: '$status', count: { $sum: 1 } } }
+    ]);
+    const counts = { total: 0, new: 0, contacted: 0, applied: 0, converted: 0, closed: 0 };
+    allCounts.forEach((c) => {
+      counts[c._id] = c.count;
+      counts.total += c.count;
+    });
+
+    res.json({ success: true, enquiries, counts });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/admin/enquiries/:id/status', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+  try {
+    const validStatuses = ['new', 'contacted', 'applied', 'converted', 'closed'];
+    const { status, adminNotes } = req.body || {};
+    const doc = await CityPartnerEnquiry.findById(req.params.id);
+    if (!doc) return res.status(404).json({ success: false, message: 'Enquiry not found' });
+
+    if (status && validStatuses.includes(status)) {
+      doc.status = status;
+    }
+    if (adminNotes !== undefined) {
+      doc.adminNotes = String(adminNotes || '');
+    }
+    doc.reviewedBy = req.user._id;
+    doc.reviewedAt = new Date();
+    await doc.save();
+
+    res.json({ success: true, message: 'Enquiry updated', enquiry: doc });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

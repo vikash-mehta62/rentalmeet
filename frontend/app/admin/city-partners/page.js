@@ -26,6 +26,25 @@ const CVP_DOC_SLOTS = [
 function ApplicationDetailsGrid({ app }) {
   if (!app) return null;
   const docs = app.documents || {};
+  const handleEnquiryStatusChange = async (enquiryDocId, nextStatus) => {
+    try {
+      const res = await fetch(`${API}/cvp/admin/enquiries/${enquiryDocId}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ status: nextStatus })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFeedback({ success: `Enquiry updated to ${nextStatus}`, error: '' });
+        fetchAll();
+      } else {
+        setFeedback({ error: data.message || 'Update failed', success: '' });
+      }
+    } catch {
+      setFeedback({ error: 'Failed to update enquiry status', success: '' });
+    }
+  };
+
   return (
     <div className="space-y-4 text-xs">
       {/* Section 2 & 4: Applicant + Proposed Territory */}
@@ -87,7 +106,26 @@ function ApplicationDetailsGrid({ app }) {
           {CVP_DOC_SLOTS.map(([key, label]) => {
             const doc = docs[key];
             const hasUrl = Boolean(doc?.url);
-            return (
+            const handleEnquiryStatusChange = async (enquiryDocId, nextStatus) => {
+    try {
+      const res = await fetch(`${API}/cvp/admin/enquiries/${enquiryDocId}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ status: nextStatus })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFeedback({ success: `Enquiry updated to ${nextStatus}`, error: '' });
+        fetchAll();
+      } else {
+        setFeedback({ error: data.message || 'Update failed', success: '' });
+      }
+    } catch {
+      setFeedback({ error: 'Failed to update enquiry status', success: '' });
+    }
+  };
+
+  return (
               <div key={key} className={`p-2.5 rounded-xl border text-[11px] ${hasUrl ? 'bg-white border-emerald-200' : 'bg-white/60 border-slate-200'}`}>
                 <p className="font-bold text-slate-800 leading-tight">{label}</p>
                 {hasUrl ? (
@@ -113,9 +151,12 @@ function ApplicationDetailsGrid({ app }) {
 
 export default function AdminCityPartnersPage() {
   const { token } = useAuthStore();
-  const [tab, setTab] = useState('partners'); // 'partners' | 'applications' | 'payouts'
+  const [tab, setTab] = useState('partners'); // 'partners' | 'applications' | 'enquiries' | 'payouts'
   const [partners, setPartners] = useState([]);
   const [applications, setApplications] = useState([]);
+  const [enquiries, setEnquiries] = useState([]);
+  const [enquiryCounts, setEnquiryCounts] = useState({ total: 0, new: 0 });
+  const [enquiryFilter, setEnquiryFilter] = useState('all');
   const [payouts, setPayouts] = useState([]);
   const [payoutSummary, setPayoutSummary] = useState({ requestedCount: 0, requestedAmount: 0, paidCount: 0, paidAmount: 0 });
   const [payoutFilter, setPayoutFilter] = useState('all');
@@ -146,14 +187,19 @@ export default function AdminCityPartnersPage() {
     if (!token) return;
     setLoading(true);
     try {
-      const [pRes, aRes, payRes] = await Promise.all([
+      const [pRes, aRes, eRes, payRes] = await Promise.all([
         fetch(`${API}/cvp/admin/partners?search=${encodeURIComponent(search)}`, { headers: { Authorization: `Bearer ${token}` } }),
         fetch(`${API}/cvp/admin/applications?status=${statusFilter}&search=${encodeURIComponent(search)}`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API}/cvp/admin/enquiries?status=${enquiryFilter}`, { headers: { Authorization: `Bearer ${token}` } }),
         fetch(`${API}/cvp/admin/payouts?status=${payoutFilter}`, { headers: { Authorization: `Bearer ${token}` } })
       ]);
-      const [pData, aData, payData] = await Promise.all([pRes.json(), aRes.json(), payRes.json()]);
+      const [pData, aData, eData, payData] = await Promise.all([pRes.json(), aRes.json(), eRes.json(), payRes.json()]);
       if (pData.success) setPartners(pData.partners || []);
       if (aData.success) setApplications(aData.applications || []);
+      if (eData.success) {
+        setEnquiries(eData.enquiries || []);
+        setEnquiryCounts(eData.counts || { total: 0, new: 0 });
+      }
       if (payData.success) {
         setPayouts(payData.payouts || []);
         setPayoutSummary(payData.summary || { requestedCount: 0, requestedAmount: 0, paidCount: 0, paidAmount: 0 });
@@ -163,7 +209,7 @@ export default function AdminCityPartnersPage() {
     } finally {
       setLoading(false);
     }
-  }, [token, search, statusFilter, payoutFilter]);
+  }, [token, search, statusFilter, enquiryFilter, payoutFilter]);
 
   useEffect(() => {
     fetchAll();
@@ -308,6 +354,25 @@ export default function AdminCityPartnersPage() {
     }
   };
 
+  const handleEnquiryStatusChange = async (enquiryDocId, nextStatus) => {
+    try {
+      const res = await fetch(`${API}/cvp/admin/enquiries/${enquiryDocId}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ status: nextStatus })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFeedback({ success: `Enquiry updated to ${nextStatus}`, error: '' });
+        fetchAll();
+      } else {
+        setFeedback({ error: data.message || 'Update failed', success: '' });
+      }
+    } catch {
+      setFeedback({ error: 'Failed to update enquiry status', success: '' });
+    }
+  };
+
   return (
     <AdminLayout title="City Venue Partners (CVP)" subtitle="Manage exclusive city territories, partner applications, teams, payouts & 30%+20% revenue attribution">
       <PermissionGuard permission="cityPartners">
@@ -344,6 +409,17 @@ export default function AdminCityPartnersPage() {
                 className={`px-4 py-2 rounded-xl text-xs font-bold ${tab === 'applications' ? 'bg-amber-500 text-white' : 'bg-slate-100 text-slate-700'}`}
               >
                 Partner Applications ({applications.length})
+              </button>
+              <button
+                onClick={() => setTab('enquiries')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 ${tab === 'enquiries' ? 'bg-amber-500 text-white' : 'bg-slate-100 text-slate-700'}`}
+              >
+                Partner Enquiries ({enquiryCounts.total || enquiries.length})
+                {(enquiryCounts.new || 0) > 0 && (
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${tab === 'enquiries' ? 'bg-white text-amber-700' : 'bg-sky-600 text-white'}`}>
+                    {enquiryCounts.new} New
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => setTab('payouts')}
@@ -473,7 +549,12 @@ export default function AdminCityPartnersPage() {
                   <tbody className="divide-y divide-slate-100">
                     {applications.map((a) => (
                       <tr key={a._id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3 font-mono font-bold text-rose-700">{a.applicationId}</td>
+                        <td className="px-4 py-3 font-mono font-bold text-rose-700">
+                          {a.applicationId}
+                          {a.activatedPartner?.partnerId && (
+                            <p className="text-[11px] font-black text-emerald-700 mt-0.5">Final: {a.activatedPartner.partnerId}</p>
+                          )}
+                        </td>
                         <td className="px-4 py-3">
                           <p className="font-bold text-slate-900">{a.fullName}</p>
                           <p className="text-slate-500">{a.email} • {a.mobile}</p>
@@ -506,8 +587,98 @@ export default function AdminCityPartnersPage() {
                 </table>
               </div>
             </div>
+          ) : tab === 'enquiries' ? (
+            /* Tab 3: Partner Enquiries */
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-2">
+                {['all', 'new', 'contacted', 'applied', 'converted', 'closed'].map((ef) => (
+                  <button
+                    key={ef}
+                    onClick={() => setEnquiryFilter(ef)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize ${enquiryFilter === ef ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}
+                  >
+                    {ef === 'all' ? `All (${enquiryCounts.total || 0})` : `${ef} (${enquiryCounts[ef] || 0})`}
+                  </button>
+                ))}
+              </div>
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 uppercase font-bold border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-3">Enquiry ID &amp; Date</th>
+                        <th className="px-4 py-3">Applicant Details</th>
+                        <th className="px-4 py-3">State &amp; City</th>
+                        <th className="px-4 py-3">Source Action</th>
+                        <th className="px-4 py-3">Temp / Final CVP ID</th>
+                        <th className="px-4 py-3 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {loading ? (
+                        <tr><td colSpan={6} className="text-center py-10 text-slate-400">Loading partner enquiries...</td></tr>
+                      ) : enquiries.filter((eq) => {
+                        if (!search.trim()) return true;
+                        const s = search.trim().toLowerCase();
+                        return [eq.enquiryId, eq.fullName, eq.email, eq.mobile, eq.city, eq.state].some((v) => String(v || '').toLowerCase().includes(s));
+                      }).length === 0 ? (
+                        <tr><td colSpan={6} className="text-center py-10 text-slate-400">No CVP enquiries recorded yet.</td></tr>
+                      ) : enquiries.filter((eq) => {
+                        if (!search.trim()) return true;
+                        const s = search.trim().toLowerCase();
+                        return [eq.enquiryId, eq.fullName, eq.email, eq.mobile, eq.city, eq.state].some((v) => String(v || '').toLowerCase().includes(s));
+                      }).map((eq) => (
+                        <tr key={eq._id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3">
+                            <span className="font-mono font-black text-amber-700">{eq.enquiryId}</span>
+                            <p className="text-[11px] text-slate-500">{new Date(eq.createdAt).toLocaleString('en-IN')}</p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-slate-900">{eq.fullName}</p>
+                            <p className="text-slate-500">{eq.mobile} • {eq.email}</p>
+                          </td>
+                          <td className="px-4 py-3 font-bold text-slate-800">{eq.city}, {eq.state}</td>
+                          <td className="px-4 py-3">
+                            <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
+                              eq.sourceAction === 'apply_now' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'
+                            }`}>
+                              {eq.sourceAction === 'apply_now' ? 'Apply Now' : 'Get Details'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 space-y-0.5">
+                            {eq.linkedApplication ? (
+                              <>
+                                <p className="font-mono font-bold text-rose-700">{eq.linkedApplication.applicationId}</p>
+                                {eq.linkedApplication.activatedPartner?.partnerId && (
+                                  <p className="font-mono font-black text-emerald-700">
+                                    Final: {eq.linkedApplication.activatedPartner.partnerId}
+                                  </p>
+                                )}
+                              </>
+                            ) : (
+                              <span className="text-slate-400">Form not submitted yet</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <select
+                              value={eq.status}
+                              onChange={(e) => handleEnquiryStatusChange(eq._id, e.target.value)}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 capitalize"
+                            >
+                              {['new', 'contacted', 'applied', 'converted', 'closed'].map((st) => (
+                                <option key={st} value={st}>{st}</option>
+                              ))}
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           ) : (
-            /* Tab 3: Payout Requests */
+            /* Tab 4: Payout Requests */
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="rounded-2xl p-4 bg-amber-50 border border-amber-200">
