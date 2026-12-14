@@ -98,6 +98,10 @@ exports.approveVenue = async (req, res) => {
       timestamp: new Date()
     });
     
+    if (venue.termsAccepted === undefined || venue.termsAccepted === null) {
+      venue.termsAccepted = true;
+    }
+
     await venue.save();
     memoryCache.delByPrefix('venues:');
 
@@ -184,6 +188,10 @@ exports.rejectVenue = async (req, res) => {
       timestamp: new Date()
     });
 
+    if (venue.termsAccepted === undefined || venue.termsAccepted === null) {
+      venue.termsAccepted = true;
+    }
+
     await venue.save();
 
     logStatusChange(req, {
@@ -256,6 +264,10 @@ exports.suspendVenue = async (req, res) => {
       timestamp: new Date()
     });
 
+    if (venue.termsAccepted === undefined || venue.termsAccepted === null) {
+      venue.termsAccepted = true;
+    }
+
     await venue.save();
 
     logStatusChange(req, {
@@ -316,6 +328,10 @@ exports.activateVenue = async (req, res) => {
       ipAddress: clientIp,
       timestamp: new Date()
     });
+
+    if (venue.termsAccepted === undefined || venue.termsAccepted === null) {
+      venue.termsAccepted = true;
+    }
 
     await venue.save();
 
@@ -424,6 +440,10 @@ exports.updateVenueStatus = async (req, res) => {
       timestamp: new Date()
     });
 
+    if (venue.termsAccepted === undefined || venue.termsAccepted === null) {
+      venue.termsAccepted = true;
+    }
+
     await venue.save();
 
     if (venue.ambassador && venue.status === 'approved') {
@@ -491,6 +511,10 @@ exports.updateVenueBookingStatus = async (req, res) => {
       timestamp: new Date()
     });
 
+    if (venue.termsAccepted === undefined || venue.termsAccepted === null) {
+      venue.termsAccepted = true;
+    }
+
     await venue.save();
 
     logStatusChange(req, {
@@ -545,6 +569,10 @@ exports.updateVenueSettings = async (req, res) => {
       venue.customCommission = customCommission;
     }
     
+    if (venue.termsAccepted === undefined || venue.termsAccepted === null) {
+      venue.termsAccepted = true;
+    }
+
     await venue.save();
     
     res.json({
@@ -913,6 +941,10 @@ exports.adminQuickEditVenue = async (req, res) => {
       if (bankDetails.branchName !== undefined) venue.bankDetails.branchName = bankDetails.branchName;
       if (bankDetails.accountType !== undefined) venue.bankDetails.accountType = bankDetails.accountType;
       if (bankDetails.bankProofUrl !== undefined) venue.bankDetails.bankProofUrl = bankDetails.bankProofUrl;
+    }
+
+    if (venue.termsAccepted === undefined || venue.termsAccepted === null) {
+      venue.termsAccepted = true;
     }
 
     await venue.save();
