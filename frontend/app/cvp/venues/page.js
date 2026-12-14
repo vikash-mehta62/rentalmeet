@@ -54,6 +54,23 @@ export default function CvpVenuesPage() {
 
   useEffect(() => { loadVenues(); }, [loadVenues]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get('prefill') === '1') {
+      setForm((prev) => ({
+        ...prev,
+        businessName: sp.get('venueName') || prev.businessName,
+        venueType: sp.get('venueType') || prev.venueType,
+        city: sp.get('city') || prev.city,
+        state: sp.get('state') || prev.state,
+        address: sp.get('address') || prev.address,
+        pincode: sp.get('pincode') || prev.pincode
+      }));
+      setShowAdd(true);
+    }
+  }, []);
+
   const handleCreate = async (e) => {
     e.preventDefault();
     setSubmitting(true);
@@ -102,10 +119,10 @@ export default function CvpVenuesPage() {
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-black text-slate-900 flex items-center gap-2"><Building2 className="w-5 h-5 text-sky-600" /> Venue Management</h2>
-            <p className="text-xs text-slate-500">Only venues onboarded by you and your city team are shown here (strictly attributed for payouts).</p>
+            <h2 className="text-xl font-black text-slate-900 flex items-center gap-2"><Building2 className="w-5 h-5 text-primary-600" /> Venue Management</h2>
+            <p className="text-xs text-slate-500">Manage venues onboarded in your assigned territory.</p>
           </div>
-          <button onClick={() => setShowAdd(true)} className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm">
+          <button onClick={() => setShowAdd(true)} className="px-4 py-2.5 rounded-xl bg-primary-500 hover:bg-primary-600 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm">
             <Plus className="w-4 h-4" /> Add New Venue
           </button>
         </div>
@@ -115,10 +132,10 @@ export default function CvpVenuesPage() {
 
         {/* 4 KPIs matching Screenshot 2 */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="rounded-2xl p-4 bg-sky-50 border border-sky-200"><p className="text-xs font-bold text-sky-800">Total Venues</p><p className="text-2xl font-black text-slate-900 mt-1">{stats.total}</p></div>
+          <div className="rounded-2xl p-4 bg-amber-50 border border-amber-200"><p className="text-xs font-bold text-amber-800">Total Venues</p><p className="text-2xl font-black text-slate-900 mt-1">{stats.total}</p></div>
           <div className="rounded-2xl p-4 bg-purple-50 border border-purple-200"><p className="text-xs font-bold text-purple-800">Verified Venues</p><p className="text-2xl font-black text-slate-900 mt-1">{stats.verified}</p></div>
           <div className="rounded-2xl p-4 bg-emerald-50 border border-emerald-200"><p className="text-xs font-bold text-emerald-800">Active Subscriptions</p><p className="text-2xl font-black text-slate-900 mt-1">{stats.activeSubscriptions}</p></div>
-          <div className="rounded-2xl p-4 bg-amber-50 border border-amber-200"><p className="text-xs font-bold text-amber-800">Pending Verification</p><p className="text-2xl font-black text-slate-900 mt-1">{stats.pending}</p></div>
+          <div className="rounded-2xl p-4 bg-orange-50 border border-orange-200"><p className="text-xs font-bold text-orange-800">Pending Verification</p><p className="text-2xl font-black text-slate-900 mt-1">{stats.pending}</p></div>
         </div>
 
         {/* Filters */}
@@ -192,7 +209,7 @@ export default function CvpVenuesPage() {
               </div>
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setShowAdd(false)} className="px-4 py-2 text-xs font-bold text-slate-600">Cancel</button>
-                <button type="submit" disabled={submitting} className="px-5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold">
+                <button type="submit" disabled={submitting} className="px-5 py-2 rounded-xl bg-primary-500 hover:bg-primary-600 text-white text-xs font-bold">
                   {submitting ? 'Submitting...' : 'Submit Venue'}
                 </button>
               </div>

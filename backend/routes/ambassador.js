@@ -28,7 +28,7 @@ router.get('/leaderboard', getAmbassadorLeaderboard);
 router.use(protect);
 
 router.get('/dashboard', authorize('ambassador', 'admin'), getAmbassadorDashboard);
-router.get('/nearby-map', authorize('ambassador', 'admin'), getAmbassadorNearbyMap);
+router.get('/nearby-map', authorize('ambassador', 'city_partner', 'cvp_executive', 'admin'), getAmbassadorNearbyMap);
 router.put('/royalty-program', authorize('ambassador'), selectRoyaltyProgram);
 router.get('/venues', authorize('ambassador', 'admin'), getAmbassadorVenues);
 router.get('/venues/:id', authorize('ambassador', 'admin'), getAmbassadorVenueById);

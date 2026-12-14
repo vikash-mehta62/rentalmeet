@@ -542,6 +542,43 @@ router.get('/dashboard', protect, authorize('city_partner', 'cvp_executive'), re
       .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
       .slice(0, 8);
 
+    const recentVenues = [...partnerVenues]
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      .slice(0, 6);
+    const recentVendors = [...partnerServices]
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      .slice(0, 6);
+
+    if (!req.isCvpPrincipal) {
+      return res.json({
+        success: true,
+        isPrincipal: false,
+        partner: {
+          _id: partner._id,
+          partnerId: partner.partnerId,
+          tier: partner.tier,
+          tierName: tierConfig.shortName,
+          city: partner.city,
+          state: partner.state,
+          organizationName: partner.organizationName,
+          status: partner.status
+        },
+        kpis: {
+          totalVenues: partnerVenues.length,
+          verifiedVenues,
+          pendingVenues,
+          totalVendors: partnerServices.length,
+          verifiedVendors,
+          pendingVendors,
+          activeVenueSubscriptions: activeVenueSubsCount,
+          activeVendorSubscriptions: activeVendorSubsCount
+        },
+        recentVenues,
+        recentVendors,
+        recentActivities: recentActivities.filter((a) => !String(a.type || '').includes('credit') && !String(a.type || '').includes('payout'))
+      });
+    }
+
     res.json({
       success: true,
       isPrincipal: req.isCvpPrincipal,
@@ -590,6 +627,8 @@ router.get('/dashboard', protect, authorize('city_partner', 'cvp_executive'), re
       },
       performanceSeries: monthsSeries,
       topCategories,
+      recentVenues,
+      recentVendors,
       recentActivities
     });
   } catch (err) {
@@ -897,8 +936,8 @@ router.post('/vendors', protect, authorize('city_partner', 'cvp_executive'), res
   }
 });
 
-// Booking Analytics for CVP
-router.get('/bookings', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+// Booking Analytics for CVP Principal
+router.get('/bookings', protect, authorize('city_partner'), resolveCvpScope, async (req, res) => {
   try {
     const [venues, services] = await Promise.all([
       Venue.find(req.cvpListingScope).select('_id businessName').lean(),
@@ -1186,8 +1225,8 @@ router.delete('/team/:memberId', protect, authorize('city_partner'), resolveCvpS
   }
 });
 
-// Earnings & Payout Ledger
-router.get('/earnings', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+// Earnings & Payout Ledger (CVP Principal only)
+router.get('/earnings', protect, authorize('city_partner'), resolveCvpScope, async (req, res) => {
   try {
     const partner = req.cvpPartner;
     const entries = await CityPartnerLedger.find({
@@ -1302,8 +1341,8 @@ router.post('/payout-request', protect, authorize('city_partner'), resolveCvpSco
   }
 });
 
-// Target & Rewards Analytics for CVP
-router.get('/targets', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+// Target & Rewards Analytics for CVP Principal
+router.get('/targets', protect, authorize('city_partner'), resolveCvpScope, async (req, res) => {
   try {
     const partner = req.cvpPartner;
     const scope = req.cvpListingScope;

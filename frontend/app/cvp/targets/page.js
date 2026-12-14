@@ -64,7 +64,7 @@ function MultiLinePerformanceChart({ series = [] }) {
           <line x1={padL} y1={H - padB} x2={W - padR} y2={H - padB} stroke="#cbd5e1" strokeWidth="1.2" />
 
           {/* Series Polylines */}
-          <polyline fill="none" stroke="#2563eb" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={buildPolyline('venues')} />
+          <polyline fill="none" stroke="#F59F0A" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={buildPolyline('venues')} />
           <polyline fill="none" stroke="#7c3aed" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={buildPolyline('vendors')} />
           <polyline fill="none" stroke="#10b981" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={buildPolyline('subscriptions')} />
 
@@ -82,7 +82,7 @@ function MultiLinePerformanceChart({ series = [] }) {
                 {active && (
                   <line x1={x} y1={padT} x2={x} y2={H - padB} stroke="#94a3b8" strokeDasharray="3 3" strokeWidth="1" />
                 )}
-                <circle cx={x} cy={yPos(p.venues || 0)} r={active ? 5 : 3.5} fill="#2563eb" stroke="#ffffff" strokeWidth="1.5" />
+                <circle cx={x} cy={yPos(p.venues || 0)} r={active ? 5 : 3.5} fill="#F59F0A" stroke="#ffffff" strokeWidth="1.5" />
                 <circle cx={x} cy={yPos(p.vendors || 0)} r={active ? 5 : 3.5} fill="#7c3aed" stroke="#ffffff" strokeWidth="1.5" />
                 <circle cx={x} cy={yPos(p.subscriptions || 0)} r={active ? 5 : 3.5} fill="#10b981" stroke="#ffffff" strokeWidth="1.5" />
                 <text x={x} y={H - 10} textAnchor="middle" fontSize="11" fill="#475569" fontWeight="700">
@@ -158,13 +158,13 @@ export default function CvpTargetsPage() {
   const leaderboard = data?.leaderboard || [];
 
   const barColors = {
-    venues: 'bg-blue-600',
+    venues: 'bg-primary-500',
     vendors: 'bg-purple-600',
     subscriptions: 'bg-emerald-500'
   };
 
   const targetRowIcons = {
-    venues: { icon: Building2, cls: 'text-blue-600 bg-blue-50' },
+    venues: { icon: Building2, cls: 'text-primary-600 bg-primary-50' },
     vendors: { icon: Users, cls: 'text-purple-600 bg-purple-50' },
     subscriptions: { icon: Crown, cls: 'text-emerald-600 bg-emerald-50' }
   };
@@ -175,7 +175,7 @@ export default function CvpTargetsPage() {
         {/* Top Title + Period Selector */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start sm:items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-primary-50 border border-primary-200 text-primary-600 flex items-center justify-center shrink-0">
               <Trophy className="w-6 h-6" />
             </div>
             <div>
@@ -202,8 +202,8 @@ export default function CvpTargetsPage() {
         {/* 4 Pastel Progress KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Venue Target */}
-          <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-sky-50 to-blue-50/80 border border-sky-200/80 flex items-center gap-3.5 shadow-2xs">
-            <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+          <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-amber-50 to-orange-50/80 border border-amber-200/80 flex items-center gap-3.5 shadow-2xs">
+            <div className="w-12 h-12 rounded-2xl bg-primary-500 text-white flex items-center justify-center shrink-0">
               <Building2 className="w-6 h-6" />
             </div>
             <div className="flex-1 min-w-0">
@@ -213,8 +213,8 @@ export default function CvpTargetsPage() {
                 <span className="text-xs font-bold text-slate-500">/ {s.venues.target}</span>
               </p>
               <div className="flex items-center gap-2 mt-2">
-                <div className="flex-1 h-2 rounded-full bg-blue-200/70 overflow-hidden">
-                  <div className="h-full bg-blue-600 rounded-full transition-all duration-500" style={{ width: `${s.venues.pct}%` }} />
+                <div className="flex-1 h-2 rounded-full bg-amber-200/70 overflow-hidden">
+                  <div className="h-full bg-primary-500 rounded-full transition-all duration-500" style={{ width: `${s.venues.pct}%` }} />
                 </div>
                 <span className="text-xs font-black text-slate-800">{s.venues.pct}%</span>
               </div>
@@ -282,11 +282,11 @@ export default function CvpTargetsPage() {
           <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2">
-                <BarChart3 className="w-4 h-4 text-blue-600" />
+                <BarChart3 className="w-4 h-4 text-primary-600" />
                 <span>Performance Overview</span>
               </h3>
               <div className="flex items-center gap-3 text-[11px] font-bold text-slate-600">
-                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-blue-600" /> Venues</span>
+                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-primary-500" /> Venues</span>
                 <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-purple-600" /> Vendors</span>
                 <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Subscriptions</span>
               </div>
@@ -348,7 +348,7 @@ export default function CvpTargetsPage() {
           {/* My Targets Status */}
           <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
             <h3 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2">
-              <Target className="w-4 h-4 text-blue-600" />
+              <Target className="w-4 h-4 text-primary-600" />
               <span>My Targets Status</span>
             </h3>
 
@@ -395,7 +395,7 @@ export default function CvpTargetsPage() {
                         <td className="px-3.5 py-3">
                           <div className="flex items-center gap-2 min-w-[110px]">
                             <div className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden">
-                              <div className={`h-full rounded-full ${barColors[row.key] || 'bg-blue-600'}`} style={{ width: `${row.pct}%` }} />
+                              <div className={`h-full rounded-full ${barColors[row.key] || 'bg-primary-500'}`} style={{ width: `${row.pct}%` }} />
                             </div>
                             <span className="font-bold text-slate-800 w-9 text-right">{row.pct}%</span>
                           </div>
@@ -424,7 +424,7 @@ export default function CvpTargetsPage() {
                     <strong>{row.pct}%</strong>
                   </div>
                   <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
-                    <div className={`h-full rounded-full ${barColors[row.key] || 'bg-blue-600'}`} style={{ width: `${row.pct}%` }} />
+                    <div className={`h-full rounded-full ${barColors[row.key] || 'bg-primary-500'}`} style={{ width: `${row.pct}%` }} />
                   </div>
                 </div>
               ))}
@@ -435,14 +435,14 @@ export default function CvpTargetsPage() {
           <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2">
-                <Award className="w-4 h-4 text-blue-600" />
+                <Award className="w-4 h-4 text-primary-600" />
                 <span>Leaderboard</span>
               </h3>
               {leaderboard.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setShowLeaderboardModal(true)}
-                  className="text-xs font-bold text-blue-600 hover:underline inline-flex items-center gap-1"
+                  className="text-xs font-bold text-primary-600 hover:underline inline-flex items-center gap-1"
                 >
                   <span>View Full Leaderboard</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -484,7 +484,7 @@ export default function CvpTargetsPage() {
                               {entry.profilePicture ? (
                                 <img src={entry.profilePicture} alt={entry.name} className="w-7 h-7 rounded-full object-cover border border-slate-200 shrink-0" />
                               ) : (
-                                <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 font-black text-[10px] flex items-center justify-center shrink-0">
+                                <div className="w-7 h-7 rounded-full bg-amber-100 text-amber-800 font-black text-[10px] flex items-center justify-center shrink-0">
                                   {(entry.name || 'P').slice(0, 2).toUpperCase()}
                                 </div>
                               )}
@@ -493,7 +493,7 @@ export default function CvpTargetsPage() {
                           </td>
                           <td className="px-3 py-2.5 text-slate-600">{entry.city || '—'}</td>
                           <td className="px-3 py-2.5 text-right">
-                            <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-black">
+                            <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 font-black">
                               {entry.score}
                             </span>
                           </td>
@@ -543,7 +543,7 @@ export default function CvpTargetsPage() {
                           {entry.venuesCount || 0} / {entry.vendorsCount || 0}
                         </td>
                         <td className="px-3 py-2.5 text-right">
-                          <span className="px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-700 font-black">{entry.score}</span>
+                          <span className="px-2.5 py-0.5 rounded-lg bg-amber-50 text-amber-800 font-black">{entry.score}</span>
                         </td>
                       </tr>
                     ))}

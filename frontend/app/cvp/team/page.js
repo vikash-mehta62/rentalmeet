@@ -236,7 +236,7 @@ export default function CvpTeamPage() {
         {/* Top Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start sm:items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-primary-50 border border-primary-200 text-primary-600 flex items-center justify-center shrink-0">
               <Users className="w-6 h-6" />
             </div>
             <div>
@@ -251,7 +251,7 @@ export default function CvpTeamPage() {
                 setForm((p) => ({ ...p, city: p.city || partnerInfo?.city || '' }));
                 setShowAdd(true);
               }}
-              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-colors self-start sm:self-auto"
+              className="px-5 py-2.5 rounded-xl bg-primary-500 hover:bg-primary-600 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-colors self-start sm:self-auto"
             >
               <Plus className="w-4 h-4" />
               <span>Add Team Member</span>
@@ -264,8 +264,8 @@ export default function CvpTeamPage() {
 
         {/* 4 Pastel KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-sky-50 to-blue-50/70 border border-sky-200/80 flex items-center gap-4 shadow-2xs">
-            <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center shrink-0">
+          <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-amber-50 to-orange-50/70 border border-amber-200/80 flex items-center gap-4 shadow-2xs">
+            <div className="w-12 h-12 rounded-2xl bg-primary-500 text-white flex items-center justify-center shrink-0">
               <Users className="w-6 h-6" />
             </div>
             <div className="min-w-0">
@@ -340,14 +340,14 @@ export default function CvpTeamPage() {
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search team member by name, mobile or role..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-400"
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-primary-400"
               />
             </div>
             <div className="lg:col-span-2">
               <select
                 value={roleFilter}
                 onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white outline-none focus:border-blue-400"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white outline-none focus:border-primary-400"
               >
                 <option value="all">All Roles</option>
                 {ROLE_OPTIONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
@@ -357,7 +357,7 @@ export default function CvpTeamPage() {
               <select
                 value={statusFilter}
                 onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white outline-none focus:border-blue-400"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white outline-none focus:border-primary-400"
               >
                 <option value="all">All Status</option>
                 <option value="active">Active</option>
@@ -369,7 +369,7 @@ export default function CvpTeamPage() {
               <select
                 value={cityFilter}
                 onChange={(e) => { setCityFilter(e.target.value); setPage(1); }}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white outline-none focus:border-blue-400"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white outline-none focus:border-primary-400"
               >
                 <option value="all">All Cities</option>
                 {cities.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -381,7 +381,7 @@ export default function CvpTeamPage() {
                 onClick={() => setShowDatePicker((p) => !p)}
                 className={`w-full px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
                   startDate || endDate
-                    ? 'border-blue-300 bg-blue-50 text-blue-700'
+                    ? 'border-primary-300 bg-primary-50 text-primary-700'
                     : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                 }`}
               >
@@ -466,7 +466,7 @@ export default function CvpTeamPage() {
                             {m.profilePicture ? (
                               <img src={m.profilePicture} alt={m.name} className="w-9 h-9 rounded-full object-cover border border-slate-200" />
                             ) : (
-                              <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-100 to-indigo-100 border border-blue-200 flex items-center justify-center font-black text-blue-700 text-xs">
+                              <div className="w-9 h-9 rounded-full bg-gradient-to-br from-amber-100 to-orange-100 border border-amber-200 flex items-center justify-center font-black text-amber-800 text-xs">
                                 {(m.name || 'M').slice(0, 2).toUpperCase()}
                               </div>
                             )}
@@ -517,7 +517,7 @@ export default function CvpTeamPage() {
                                 <button
                                   type="button"
                                   onClick={() => setEditMember({ ...m, cvpStatus: status })}
-                                  className="p-1.5 rounded-lg border border-blue-200 bg-blue-50/70 text-blue-600 hover:bg-blue-100"
+                                  className="p-1.5 rounded-lg border border-amber-200 bg-amber-50/70 text-primary-700 hover:bg-amber-100"
                                   title="Edit Team Member"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
@@ -549,7 +549,7 @@ export default function CvpTeamPage() {
                     <div key={m._id} className="p-4 space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-100 to-indigo-100 border border-blue-200 flex items-center justify-center font-black text-blue-700 text-xs shrink-0">
+                          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-amber-100 to-orange-100 border border-amber-200 flex items-center justify-center font-black text-amber-800 text-xs shrink-0">
                             {(m.name || 'M').slice(0, 2).toUpperCase()}
                           </div>
                           <div className="min-w-0">
@@ -576,7 +576,7 @@ export default function CvpTeamPage() {
                           <button
                             type="button"
                             onClick={() => setEditMember({ ...m, cvpStatus: status })}
-                            className="flex-1 py-2 rounded-xl bg-blue-50 text-blue-700 text-xs font-bold inline-flex items-center justify-center gap-1"
+                            className="flex-1 py-2 rounded-xl bg-amber-50 text-amber-800 text-xs font-bold inline-flex items-center justify-center gap-1"
                           >
                             <Pencil className="w-3.5 h-3.5" /> Edit
                           </button>
@@ -617,7 +617,7 @@ export default function CvpTeamPage() {
                   onClick={() => setPage(num)}
                   className={`w-8 h-8 rounded-lg text-xs font-bold transition-colors ${
                     num === page
-                      ? 'bg-blue-600 text-white'
+                      ? 'bg-primary-500 text-white'
                       : 'border border-slate-200 text-slate-600 hover:bg-slate-50'
                   }`}
                 >
@@ -668,7 +668,7 @@ export default function CvpTeamPage() {
               </div>
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setShowAdd(false)} className="px-4 py-2 text-xs font-bold text-slate-600">Cancel</button>
-                <button type="submit" disabled={submitting} className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
+                <button type="submit" disabled={submitting} className="px-5 py-2 rounded-xl bg-primary-500 hover:bg-primary-600 text-white text-xs font-bold">
                   {submitting ? 'Creating...' : 'Create Team Member'}
                 </button>
               </div>
@@ -709,7 +709,7 @@ export default function CvpTeamPage() {
               </div>
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setEditMember(null)} className="px-4 py-2 text-xs font-bold text-slate-600">Cancel</button>
-                <button type="submit" disabled={savingEdit} className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
+                <button type="submit" disabled={savingEdit} className="px-5 py-2 rounded-xl bg-primary-500 hover:bg-primary-600 text-white text-xs font-bold">
                   {savingEdit ? 'Saving...' : 'Save Changes'}
                 </button>
               </div>

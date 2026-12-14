@@ -37,7 +37,7 @@ const RADIUS_CHIPS = [
   { label: 'All Area', value: 0 },
 ];
 
-export default function AmbassadorNearbyMapClient() {
+export default function AmbassadorNearbyMapClient({ mode = 'ambassador' }) {
   const { token } = useAuthStore();
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
@@ -358,7 +358,7 @@ export default function AmbassadorNearbyMapClient() {
       lat: String(osmPlace.coordinates.lat),
       lng: String(osmPlace.coordinates.lng),
     });
-    return `/ambassador/add-venue?${qs.toString()}`;
+    return mode === 'cvp' ? `/cvp/venues?prefill=1&${qs.toString()}` : `/ambassador/add-venue?${qs.toString()}`;
   };
 
   return (

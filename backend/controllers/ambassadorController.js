@@ -1412,7 +1412,7 @@ exports.getAmbassadorNearbyMap = async (req, res) => {
       status: { $in: ['approved', 'pending', 'resubmitted'] },
       isActive: { $ne: false }
     })
-      .select('businessName sku venueType capacity location pricing startingPrice images status isVerified profileCompletion ambassador')
+      .select('businessName sku venueType capacity location pricing startingPrice images status isVerified profileCompletion ambassador cityPartnerExecutive')
       .lean();
 
     const rentalMeetPins = [];
@@ -1439,7 +1439,10 @@ exports.getAmbassadorNearbyMap = async (req, res) => {
         status: v.status,
         isVerified: comp ? Boolean(comp.isVerified) : Boolean(v.isVerified),
         profileCompletion: comp ? Number(comp.profileCompletion || 0) : Number(v.profileCompletion || 0),
-        isListedByMe: Boolean(v.ambassador && String(v.ambassador) === String(req.user._id)),
+        isListedByMe: Boolean(
+          (v.ambassador && String(v.ambassador) === String(req.user._id)) ||
+          (v.cityPartnerExecutive && String(v.cityPartnerExecutive) === String(req.user._id))
+        ),
         startingPrice: Number(v.startingPrice || 0),
         location: {
           address: v.location?.address || '',
