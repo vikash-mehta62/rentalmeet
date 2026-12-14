@@ -13,25 +13,23 @@ const offlineBookingController = require('../controllers/offlineBookingControlle
 
 // All offline booking routes require authentication as owner, owner_staff, vendor, vendor_staff, admin, or subadmin
 router.use(protect);
-router.use(authorize('owner', 'vendor', 'admin', 'subadmin'));
+router.use(authorize('owner', 'admin', 'subadmin'));
 router.use((req, res, next) => {
+  if (req.user?.role === 'vendor' || req.user?.role === 'vendor_staff' || req.isVendorStaff) {
+    return res.status(403).json({
+      success: false,
+      message: 'Offline bookings are not supported for Service Vendors. Please use Online Bookings.'
+    });
+  }
   if (req.user?.role === 'subadmin') {
     return checkPermission('bookings')(req, res, next);
   }
   if (req.isOwnerStaff) {
     return checkOwnerPermission('offlineBookings')(req, res, next);
   }
-  if (req.isVendorStaff) {
-    return checkVendorPermission('offlineBookings')(req, res, next);
-  }
   return next();
 });
-router.use((req, res, next) => {
-  if (req.user?.role === 'vendor' || req.user?.role === 'vendor_staff') {
-    return resolveVendorScope(req, res, next);
-  }
-  return resolveOwnerScope(req, res, next);
-});
+router.use((req, res, next) => resolveOwnerScope(req, res, next));
 
 // Customer lookup by 10-digit phone
 router.get('/lookup-customer', offlineBookingController.lookupCustomer);

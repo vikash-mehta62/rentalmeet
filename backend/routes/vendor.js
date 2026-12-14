@@ -821,11 +821,20 @@ router.get('/service-quotation-downloads', checkVendorPermission('quotations'), 
 // ── Service Coupons (vendor) ──────────────────────────────────────────────────
 router.get('/service-coupons', checkVendorPermission('coupons'), async (req, res) => {
   try {
+    const paidUnlock = await hasAnyPaidSubscription(req.user.id, 'vendor');
+    if (!paidUnlock) {
+      return res.json({
+        success: true,
+        requiresUpgrade: true,
+        currentPlan: 'free',
+        coupons: []
+      });
+    }
     const Coupon = require('../models/Coupon');
     const coupons = await Coupon.find({ serviceVendor: req.user.id })
       .populate('service', 'title category')
       .sort('-createdAt');
-    res.json({ success: true, coupons });
+    res.json({ success: true, requiresUpgrade: false, coupons });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 

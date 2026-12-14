@@ -158,7 +158,7 @@ export default function AdminVenues() {
         v.venueId || `RM-VEN-${String(v._id).slice(-6).toUpperCase()}`,
         v.businessName||'N/A',
         v.createdAt ? new Date(v.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'N/A',
-        v.listingSource === 'ambassador' || v.ambassador ? 'Ambassador' : (v.listingSource === 'admin' || v.addedByAdmin || getAdminCreatorName(v)) ? `Admin Added (${getAdminCreatorName(v) || 'Admin'})` : 'Direct Owner',
+        v.listingSource === 'city_partner' || v.cityPartner ? `CVP (${v.cityPartner?.partnerId || 'City Partner'})` : (v.listingSource === 'ambassador' || v.ambassador) ? 'Ambassador' : (v.listingSource === 'admin' || v.addedByAdmin || getAdminCreatorName(v)) ? `Admin Added (${getAdminCreatorName(v) || 'Admin'})` : 'Direct Owner',
         v.ambassador?.name || 'N/A',
         v.ambassador?.phone || 'N/A',
         v.owner?.userId || (v.owner?._id ? `RM-${String(v.owner._id).slice(-8).toUpperCase()}` : 'N/A'),
@@ -583,6 +583,7 @@ export default function AdminVenues() {
             <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}
               className="h-[38px] px-3 py-1.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white text-sm font-medium text-gray-700">
               <option value="all">All Sources</option>
+              <option value="city_partner">CVP Listed 🏛️</option>
               <option value="ambassador">Ambassador Listed 🏆</option>
               <option value="owner">Direct Owner 🏢</option>
               <option value="admin">Admin Added 🛡️</option>

@@ -59,6 +59,17 @@ exports.createCoupon = async (req, res) => {
 exports.getOwnerCoupons = async (req, res) => {
   try {
     const ownerId = req.ownerId || req.user._id;
+    const { hasAnyPaidSubscription } = require('./subscriptionController');
+    const paidUnlock = await hasAnyPaidSubscription(ownerId, 'owner');
+    if (!paidUnlock) {
+      return res.json({
+        success: true,
+        requiresUpgrade: true,
+        currentPlan: 'free',
+        coupons: []
+      });
+    }
+
     const filter = { owner: ownerId };
     if (req.query.venueId) filter.venue = req.query.venueId;
 
@@ -66,7 +77,7 @@ exports.getOwnerCoupons = async (req, res) => {
       .populate('venue', 'businessName sku')
       .sort('-createdAt');
 
-    res.json({ success: true, coupons });
+    res.json({ success: true, requiresUpgrade: false, coupons });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

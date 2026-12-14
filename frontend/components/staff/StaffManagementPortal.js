@@ -35,8 +35,7 @@ const VENDOR_PERMISSIONS = [
   { key: 'addService', label: 'Add New Service' },
   { key: 'mediaProfile', label: 'Social Media Profile' },
   { key: 'subscription', label: 'Subscription & Plans' },
-  { key: 'bookings', label: 'Service Bookings' },
-  { key: 'offlineBookings', label: 'Offline Bookings' },
+  { key: 'bookings', label: 'Online Bookings' },
   { key: 'customers', label: 'Customer Database' },
   { key: 'notifications', label: 'Push Notifications' },
   { key: 'enquiries', label: 'Service Enquiries' },
@@ -345,7 +344,30 @@ export default function StaffManagementPortal({ portalRole = 'owner' }) {
         </div>
       </div>
 
-      {/* Paid Plan Lock Banner */}
+      {/* Paid Plan Lock Gate (full lock card when free plan and no staff exist yet) */}
+      {!loading && !hasPaidUnlock && staffList.length === 0 ? (
+        <div className="max-w-2xl mx-auto bg-white rounded-3xl p-8 border border-amber-200 shadow-sm text-center space-y-5 mt-4">
+          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 to-rose-500 text-white flex items-center justify-center mx-auto shadow-lg">
+            <Lock className="w-8 h-8" />
+          </div>
+          <div className="space-y-2">
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-800 uppercase">
+              Paid Plan Feature
+            </span>
+            <h2 className="text-2xl font-black text-slate-900">Unlock Multi Staff &amp; Role-Based Access</h2>
+            <p className="text-sm text-slate-600">
+              Upgrade any {isVendor ? 'service' : 'venue'} to a Paid Plan to add team members with granular permissions and HR/KYC profiles.
+            </p>
+          </div>
+          <Link
+            href={subPath}
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm"
+          >
+            Upgrade {isVendor ? 'Service' : 'Venue'} Plan →
+          </Link>
+        </div>
+      ) : (
+      <>
       {!hasPaidUnlock && (
         <div className="rounded-2xl bg-gradient-to-r from-amber-50 to-rose-50 border border-amber-300 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -702,6 +724,8 @@ export default function StaffManagementPortal({ portalRole = 'owner' }) {
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

@@ -1,10 +1,11 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
 import VendorLayout from '@/components/vendor/VendorLayout';
 import toast from 'react-hot-toast';
-import { Tag, Plus, X, Trash2, ToggleLeft, ToggleRight, Copy } from 'lucide-react';
+import { Tag, Plus, X, Trash2, ToggleLeft, ToggleRight, Copy, Lock, Sparkles } from 'lucide-react';
 import ListFilterBar from '@/components/common/ListFilterBar';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 
@@ -15,6 +16,7 @@ export default function VendorCoupons() {
   const [services, setServices] = useState([]);
   const [coupons, setCoupons] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [requiresUpgrade, setRequiresUpgrade] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY);
   const [saving, setSaving] = useState(false);
@@ -32,7 +34,13 @@ export default function VendorCoupons() {
       fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor/service-coupons`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()),
     ]).then(([svcData, cpData]) => {
       if (svcData.success) setServices(svcData.services.filter(s => s.status === 'approved'));
-      if (cpData.success) setCoupons(cpData.coupons);
+      if (cpData.requiresUpgrade) {
+        setRequiresUpgrade(true);
+        setCoupons([]);
+      } else if (cpData.success) {
+        setRequiresUpgrade(false);
+        setCoupons(cpData.coupons || []);
+      }
     }).finally(() => setLoading(false));
   }, [token]);
 
@@ -93,6 +101,29 @@ export default function VendorCoupons() {
 
   return (
     <VendorLayout title="Service Coupons" subtitle="Manage discount coupons for your services">
+      {!loading && requiresUpgrade ? (
+        <div className="max-w-2xl mx-auto bg-white rounded-3xl p-8 border border-amber-200 shadow-sm text-center space-y-5 mt-4">
+          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 to-rose-500 text-white flex items-center justify-center mx-auto shadow-lg">
+            <Lock className="w-8 h-8" />
+          </div>
+          <div className="space-y-2">
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-800 uppercase">
+              <Sparkles className="w-3.5 h-3.5" /> Paid Plan Feature
+            </span>
+            <h2 className="text-2xl font-black text-slate-900">Unlock Service Discount Coupons</h2>
+            <p className="text-sm text-slate-600">
+              Discount Coupon Manager is unlocked on Paid Service Plans. Upgrade any service to a Paid Plan to create promo codes and attract more bookings.
+            </p>
+          </div>
+          <Link
+            href="/vendor/subscription"
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm"
+          >
+            <Sparkles className="w-4 h-4" /> Upgrade Service Plan
+          </Link>
+        </div>
+      ) : (
+      <>
       <div className="flex items-center justify-between mb-4">
         <p className="text-sm text-gray-500">{filteredCoupons.length} of {coupons.length} coupon(s)</p>
         <button onClick={() => setShowForm(p => !p)}
@@ -277,6 +308,8 @@ export default function VendorCoupons() {
             );
           })}
         </div>
+      )}
+      </>
       )}
     </VendorLayout>
   );

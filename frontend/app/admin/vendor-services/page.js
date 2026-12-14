@@ -144,6 +144,10 @@ export default function AdminVendorServices() {
       const params = new URLSearchParams({ export: 'true' });
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (verifiedFilter !== 'all') params.set('verified', verifiedFilter);
+      if (categoryFilter !== 'all') params.set('category', categoryFilter);
+      if (sourceFilter !== 'all') params.set('source', sourceFilter);
+      if (stateFilter !== 'all') params.set('state', stateFilter);
+      if (cityFilter !== 'all') params.set('city', cityFilter);
       if (searchQuery) params.set('search', searchQuery);
 
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/vendor-services?${params}`, {
@@ -157,12 +161,13 @@ export default function AdminVendorServices() {
 
       const allServices = data.services;
       const rows = [
-        ['#', 'Title', 'Company', 'Category', 'Vendor', 'Vendor Email', 'City', 'State', 'Starting Price', 'Status', 'Submitted'],
+        ['#', 'Title', 'Company', 'Category', 'Source', 'Vendor', 'Vendor Email', 'City', 'State', 'Starting Price', 'Status', 'Submitted'],
         ...allServices.map((s, i) => [
           i + 1,
           s.title || '',
           s.companyName || '',
           s.category || '',
+          s.cityPartner ? `CVP (${s.cityPartner.partnerId || s.cityPartner.city})` : s.listingSource === 'ambassador' ? 'Ambassador' : (s.listingSource === 'admin' || s.addedByAdmin) ? 'Admin Added' : 'Vendor Self',
           s.vendor?.name || '',
           s.vendor?.email || '',
           s.city || '',
@@ -255,6 +260,7 @@ export default function AdminVendorServices() {
               <select value={sourceFilter} onChange={e => setSourceFilter(e.target.value)}
                 className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500">
                 <option value="all">All Sources</option>
+                <option value="city_partner">CVP Listed 🏛️</option>
                 <option value="vendor">Vendor Self</option>
                 <option value="ambassador">Ambassador</option>
                 <option value="admin">Admin Added</option>

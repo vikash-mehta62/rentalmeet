@@ -19,6 +19,11 @@ function buildPlansForEntity(entityType = 'venue') {
   const E = isService ? 'Service' : 'Venue';
   const Es = isService ? 'Services' : 'Venues';
   const subscriberRole = isService ? 'vendor' : 'owner';
+  const offlineLimitFree = isService ? 0 : 3;
+  const offlineLimitPaid = isService ? 0 : 999999;
+  const bookingFeaturePaid = isService
+    ? 'Unlimited Online Bookings + Direct Enquiries'
+    : 'Unlimited Online & Offline Bookings + Direct Enquiries';
 
   return {
     free: {
@@ -49,7 +54,7 @@ function buildPlansForEntity(entityType = 'venue') {
         monthlyMediaPhotos: 3,
         mediaIsMonthly: false,
         monthlyOnlineBookings: 3,
-        monthlyOfflineBookings: 3,
+        monthlyOfflineBookings: offlineLimitFree,
         monthlyPushNotifications: 0,
         pushNotifications: false,
         allowEnquiries: false,
@@ -75,7 +80,7 @@ function buildPlansForEntity(entityType = 'venue') {
         `Standard Search Listing & Verified ${E} Badge`,
         'Limited CRM & Basic Dashboard',
         '3 Online Bookings / Month',
-        '3 Offline Bookings / Month'
+        ...(isService ? [] : ['3 Offline Bookings / Month'])
       ],
       displayOrder: 1,
       isHighlighted: false,
@@ -110,7 +115,7 @@ function buildPlansForEntity(entityType = 'venue') {
         monthlyMediaPhotos: 10,
         mediaIsMonthly: true,
         monthlyOnlineBookings: 999999,
-        monthlyOfflineBookings: 999999,
+        monthlyOfflineBookings: offlineLimitPaid,
         monthlyPushNotifications: 100,
         pushNotifications: true,
         allowEnquiries: true,
@@ -137,7 +142,7 @@ function buildPlansForEntity(entityType = 'venue') {
         `Limited Homepage Promotion, ${E} Highlights & Digital Ads`,
         '100 Push Notifications / Month',
         'Advanced CRM, Customer Insights & GST Invoices',
-        'Unlimited Online & Offline Bookings + Direct Enquiries',
+        bookingFeaturePaid,
         'Discount Coupon Manager & Social Media Promotion',
         'Multi Staff Manager & Role-Based Dashboard Access',
         `${E} Profile & Onboarding Assistance`
@@ -175,7 +180,7 @@ function buildPlansForEntity(entityType = 'venue') {
         monthlyMediaPhotos: 15,
         mediaIsMonthly: true,
         monthlyOnlineBookings: 999999,
-        monthlyOfflineBookings: 999999,
+        monthlyOfflineBookings: offlineLimitPaid,
         monthlyPushNotifications: 200,
         pushNotifications: true,
         allowEnquiries: true,
@@ -202,7 +207,7 @@ function buildPlansForEntity(entityType = 'venue') {
         `Limited Homepage Promotion, ${E} Highlights & Digital Ads`,
         '200 Push Notifications / Month',
         'Advanced CRM + Branded Quotations & GST Invoices',
-        'Unlimited Online & Offline Bookings + Direct Enquiries',
+        bookingFeaturePaid,
         'Discount Coupon Manager & Social Media Promotion',
         'Multi Staff Manager & Role-Based Dashboard Access',
         `${E} Profile & Onboarding Assistance`
@@ -240,7 +245,7 @@ function buildPlansForEntity(entityType = 'venue') {
         monthlyMediaPhotos: 20,
         mediaIsMonthly: true,
         monthlyOnlineBookings: 999999,
-        monthlyOfflineBookings: 999999,
+        monthlyOfflineBookings: offlineLimitPaid,
         monthlyPushNotifications: 300,
         pushNotifications: true,
         allowEnquiries: true,
@@ -267,7 +272,7 @@ function buildPlansForEntity(entityType = 'venue') {
         `Priority Homepage Promotion, ${E} Highlights & Digital Ads`,
         '300 Push Notifications / Month',
         'Advanced CRM, Event Reminders & GST Export',
-        'Unlimited Online & Offline Bookings + Direct Enquiries',
+        bookingFeaturePaid,
         'Discount Coupon Manager & Social Media Promotion',
         'Multi Staff Manager & Role-Based Dashboard Access',
         `Dedicated Support + ${E} Profile & Onboarding Assistance`
@@ -305,7 +310,7 @@ function buildPlansForEntity(entityType = 'venue') {
         monthlyMediaPhotos: 30,
         mediaIsMonthly: true,
         monthlyOnlineBookings: 999999,
-        monthlyOfflineBookings: 999999,
+        monthlyOfflineBookings: offlineLimitPaid,
         monthlyPushNotifications: 500,
         pushNotifications: true,
         allowEnquiries: true,
@@ -332,7 +337,7 @@ function buildPlansForEntity(entityType = 'venue') {
         `Priority Homepage Promotion, ${E} Highlights & Digital Ads`,
         '500 Push Notifications / Month',
         'Advanced CRM, Repeat Customer Analytics & GST Reports',
-        'Unlimited Online & Offline Bookings + Direct Enquiries',
+        bookingFeaturePaid,
         'Discount Coupon Manager & Social Media Promotion',
         'Multi Staff Manager & Role-Based Dashboard Access',
         `Dedicated Relationship Manager + ${E} Profile Assistance`

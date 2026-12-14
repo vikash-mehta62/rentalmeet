@@ -52,6 +52,20 @@ const resolveSubscriberContext = (req) => {
   };
 };
 
+const sanitizeVendorPlanPayload = (planObj) => {
+  const cleanFeatures = (Array.isArray(planObj.features) ? planObj.features : [])
+    .filter((f) => !/offline\s*booking/i.test(String(f || '')))
+    .map((f) => String(f || '').replace(/Online\s*&\s*Offline\s*Bookings/gi, 'Online Bookings'));
+  return {
+    ...planObj,
+    limits: {
+      ...(planObj.limits || {}),
+      monthlyOfflineBookings: 0
+    },
+    features: cleanFeatures
+  };
+};
+
 const buildMergedPlanDetails = (planKey, dbPlansMap = {}, role = 'owner') => {
   const normalized = normalizePlanKey(planKey || 'free');
   const roleDefaults = getDefaultPlansByRole(role);
@@ -60,9 +74,10 @@ const buildMergedPlanDetails = (planKey, dbPlansMap = {}, role = 'owner') => {
   const rawPlan = dbPlan ? (typeof dbPlan.toObject === 'function' ? dbPlan.toObject() : { ...dbPlan }) : {};
   const mergedLimits = {
     ...(basePlan.limits || {}),
-    ...(rawPlan.limits || {})
+    ...(rawPlan.limits || {}),
+    ...(role === 'vendor' ? { monthlyOfflineBookings: 0 } : {})
   };
-  return {
+  const merged = {
     ...basePlan,
     ...rawPlan,
     subscriberRole: role === 'vendor' ? 'vendor' : 'owner',
@@ -70,6 +85,7 @@ const buildMergedPlanDetails = (planKey, dbPlansMap = {}, role = 'owner') => {
     id: normalized,
     limits: mergedLimits
   };
+  return role === 'vendor' ? sanitizeVendorPlanPayload(merged) : merged;
 };
 
 const loadDbPlansMap = async (role = 'owner') => {
@@ -232,7 +248,6 @@ const getMonthlyUsageForEntity = async ({ userId, role = 'owner', venueId = null
 
     const [
       onlineCount,
-      offlineCount,
       mediaPhotosCount,
       mediaVideosCount,
       pushHistoryDocs,
@@ -242,11 +257,6 @@ const getMonthlyUsageForEntity = async ({ userId, role = 'owner', venueId = null
         ...svcMatch,
         status: { $in: ['pending', 'confirmed', 'completed'] },
         createdAt: { $gte: monthStart, $lt: monthEnd }
-      }),
-      OfflineBooking.countDocuments({
-        ...(serviceId ? { service: serviceId } : { owner: userId, targetType: 'service' }),
-        createdAt: { $gte: monthStart, $lt: monthEnd },
-        status: { $ne: 'cancelled' }
       }),
       MediaPost.countDocuments({
         ...mediaScope,
@@ -274,7 +284,7 @@ const getMonthlyUsageForEntity = async ({ userId, role = 'owner', venueId = null
 
     return {
       onlineBookingsUsed: onlineCount,
-      offlineBookingsUsed: offlineCount,
+      offlineBookingsUsed: 0,
       mediaPhotosUsed: mediaPhotosCount,
       mediaVideosUsed: mediaVideosCount,
       pushNotificationsUsed: pushDelivered,
@@ -354,9 +364,10 @@ exports.getPlans = async (req, res) => {
   const role = reqRoleRaw === 'vendor' || reqRoleRaw === 'service' || reqRoleRaw === 'vendor_staff' ? 'vendor' : 'owner';
   try {
     await SubscriptionPlan.seedDefaultsIfEmpty(false, role);
-    const plans = await SubscriptionPlan.find({ isActive: true, subscriberRole: role }).sort('displayOrder');
+    const plans = await SubscriptionPlan.find({ isActive: true, subscriberRole: role }).sort('displayOrder').lean();
     if (plans && plans.length > 0) {
-      return res.json({ success: true, subscriberRole: role, plans });
+      const normalizedPlans = role === 'vendor' ? plans.map(sanitizeVendorPlanPayload) : plans;
+      return res.json({ success: true, subscriberRole: role, plans: normalizedPlans });
     }
     return res.json({
       success: true,
@@ -488,8 +499,8 @@ exports.getOwnerSubscriptionStatus = async (req, res) => {
       monthlyOnlineBookingsUsed: usageStats.onlineBookingsUsed,
       monthlyOnlineBookingsLimit: planLimits.monthlyOnlineBookings ?? 3,
 
-      monthlyOfflineBookingsUsed: usageStats.offlineBookingsUsed,
-      monthlyOfflineBookingsLimit: planLimits.monthlyOfflineBookings ?? 3,
+      monthlyOfflineBookingsUsed: ctx.role === 'vendor' ? 0 : usageStats.offlineBookingsUsed,
+      monthlyOfflineBookingsLimit: ctx.role === 'vendor' ? 0 : (planLimits.monthlyOfflineBookings ?? 3),
 
       photosUsed: selectedEntityPhotos,
       photosPerVenueLimit: planLimits.photosPerVenue ?? 3,

@@ -34,6 +34,7 @@ export default function AdminVendors() {
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState('all');
   const [stateFilter, setStateFilter] = useState('all');
   const [cityFilter, setCityFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -54,6 +55,7 @@ export default function AdminVendors() {
       const params = new URLSearchParams({ page, limit: LIMIT });
       if (search) params.set('search', search);
       if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (sourceFilter !== 'all') params.set('source', sourceFilter);
       if (stateFilter !== 'all') params.set('state', stateFilter);
       if (cityFilter !== 'all') params.set('city', cityFilter);
       if (categoryFilter !== 'all') params.set('category', categoryFilter);
@@ -71,7 +73,7 @@ export default function AdminVendors() {
     finally { setLoading(false); }
   };
 
-  useEffect(() => { if (token) { setCurrentPage(1); fetchVendors(1); } }, [token, statusFilter, stateFilter, cityFilter, categoryFilter, search]);
+  useEffect(() => { if (token) { setCurrentPage(1); fetchVendors(1); } }, [token, statusFilter, sourceFilter, stateFilter, cityFilter, categoryFilter, search]);
 
   // Debounced search
   useEffect(() => {
@@ -187,6 +189,14 @@ export default function AdminVendors() {
             <option value="pending">Pending Review</option>
             <option value="approved">Approved</option>
             <option value="rejected">Rejected</option>
+          </select>
+          <select value={sourceFilter} onChange={e => setSourceFilter(e.target.value)}
+            className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 bg-white">
+            <option value="all">All Sources</option>
+            <option value="city_partner">CVP Listed 🏛️</option>
+            <option value="vendor">Vendor Self</option>
+            <option value="ambassador">Ambassador</option>
+            <option value="admin">Admin Added</option>
           </select>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs text-gray-500">From</span>

@@ -8,7 +8,7 @@ import NotificationBell from '@/components/NotificationBell';
 import {
   LayoutDashboard, Briefcase, LogOut, Menu, X, ChevronLeft, ChevronRight,
   Bell, BookOpen, Tag, FileText, IndianRupee, Home, User, Users,
-  Crown, MessageSquare, ClipboardList, Film, ShieldCheck
+  Crown, MessageSquare, Film, ShieldCheck, Lock
 } from 'lucide-react';
 
 const NAV = [
@@ -17,7 +17,6 @@ const NAV = [
   { href: '/vendor/media-profile',       label: 'Media Profile',       icon: Film,            perm: 'mediaProfile' },
   { href: '/vendor/subscription',        label: 'Subscription',        icon: Crown,           perm: 'subscription' },
   { href: '/vendor/bookings',            label: 'Online Bookings',     icon: BookOpen,        perm: 'bookings' },
-  { href: '/vendor/offline-bookings',    label: 'Offline Bookings',    icon: ClipboardList,   perm: 'offlineBookings' },
   { href: '/vendor/enquiries',           label: 'Enquiries',           icon: MessageSquare,   perm: 'enquiries' },
   { href: '/vendor/customers',           label: 'Customers',           icon: Users,           perm: 'customers' },
   { href: '/vendor/push-notifications',  label: 'Push Notifications',  icon: Bell,            perm: 'notifications' },
@@ -35,13 +34,27 @@ export default function VendorLayout({ children, title, subtitle }) {
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [subStatus, setSubStatus] = useState(null);
 
   useEffect(() => { setHydrated(true); }, []);
 
   const isVendorOrStaff = user?.role === 'vendor' || user?.role === 'vendor_staff';
 
   useEffect(() => {
-    if (hydrated && (!token || !isVendorOrStaff)) router.push('/login');
+    if (hydrated && (!token || !isVendorOrStaff)) {
+      router.push('/login');
+      return;
+    }
+    if (hydrated && token && isVendorOrStaff) {
+      fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'}/subscription/my-status`, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (d?.success) setSubStatus(d);
+        })
+        .catch(() => {});
+    }
   }, [hydrated, token, isVendorOrStaff]);
 
   if (!hydrated || !token || !isVendorOrStaff) return null;
@@ -94,7 +107,21 @@ export default function VendorLayout({ children, title, subtitle }) {
                   active ? 'bg-primary-500 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
                 } ${collapsed ? 'justify-center' : ''}`}>
                 <Icon className="w-4 h-4 flex-shrink-0" />
-                {!collapsed && label}
+                {!collapsed && (
+                  <span className="flex-1 flex items-center justify-between gap-2 truncate">
+                    <span className="truncate">{label}</span>
+                    {subStatus && (
+                      (href === '/vendor/push-notifications' && !subStatus.limits?.pushNotifications) ||
+                      (href === '/vendor/enquiries' && !subStatus.limits?.allowEnquiries) ||
+                      (href === '/vendor/coupons' && !subStatus.limits?.allowCoupons) ||
+                      (href === '/vendor/staff' && !subStatus.limits?.allowMultiStaff)
+                    ) && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-100 text-amber-800 uppercase shrink-0">
+                        <Lock className="w-2.5 h-2.5" /> Paid
+                      </span>
+                    )}
+                  </span>
+                )}
               </Link>
             );
           })}

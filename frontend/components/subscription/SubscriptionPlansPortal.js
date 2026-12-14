@@ -361,13 +361,17 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
           ? 'Unlimited'
           : `${p?.limits?.monthlyOnlineBookings ?? 3} / Mo`,
     },
-    {
-      label: 'Offline Booking System',
-      getValue: (p) =>
-        (p?.limits?.monthlyOfflineBookings ?? 3) >= 99999
-          ? 'Unlimited'
-          : `${p?.limits?.monthlyOfflineBookings ?? 3} / Mo`,
-    },
+    ...(isVendor
+      ? []
+      : [
+          {
+            label: 'Offline Booking System',
+            getValue: (p) =>
+              (p?.limits?.monthlyOfflineBookings ?? 3) >= 99999
+                ? 'Unlimited'
+                : `${p?.limits?.monthlyOfflineBookings ?? 3} / Mo`,
+          },
+        ]),
     {
       label: 'Online Booking Enquiries',
       getValue: (p) => Boolean(p?.limits?.allowEnquiries),
@@ -479,12 +483,14 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
               {usage.monthlyOnlineBookingsUsed ?? 0} / {(usage.monthlyOnlineBookingsLimit ?? 3) >= 99999 ? 'Unlimited' : (usage.monthlyOnlineBookingsLimit ?? 3)}
             </div>
           </div>
-          <div className="bg-white rounded-xl p-3 border border-slate-200/80 shadow-2xs">
-            <div className="text-[11px] text-slate-500 flex items-center gap-1"><FileText className="w-3.5 h-3.5 text-sky-600" /> Offline Bookings</div>
-            <div className="text-lg font-black text-slate-900 mt-0.5">
-              {usage.monthlyOfflineBookingsUsed ?? 0} / {(usage.monthlyOfflineBookingsLimit ?? 3) >= 99999 ? 'Unlimited' : (usage.monthlyOfflineBookingsLimit ?? 3)}
+          {!isVendor && (
+            <div className="bg-white rounded-xl p-3 border border-slate-200/80 shadow-2xs">
+              <div className="text-[11px] text-slate-500 flex items-center gap-1"><FileText className="w-3.5 h-3.5 text-sky-600" /> Offline Bookings</div>
+              <div className="text-lg font-black text-slate-900 mt-0.5">
+                {usage.monthlyOfflineBookingsUsed ?? 0} / {(usage.monthlyOfflineBookingsLimit ?? 3) >= 99999 ? 'Unlimited' : (usage.monthlyOfflineBookingsLimit ?? 3)}
+              </div>
             </div>
-          </div>
+          )}
           <div className="bg-white rounded-xl p-3 border border-slate-200/80 shadow-2xs">
             <div className="text-[11px] text-slate-500 flex items-center gap-1"><Bell className="w-3.5 h-3.5 text-pink-600" /> Push Alerts / Mo</div>
             <div className="text-lg font-black text-slate-900 mt-0.5">
@@ -650,8 +656,10 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
                     <Check className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                     <span>
                       {(plan.limits?.monthlyOnlineBookings ?? 3) >= 99999
-                        ? 'Unlimited Online & Offline Bookings'
-                        : `${plan.limits?.monthlyOnlineBookings ?? 3} Online & ${plan.limits?.monthlyOfflineBookings ?? 3} Offline Bookings/Mo`}
+                        ? (isVendor ? 'Unlimited Online Bookings' : 'Unlimited Online & Offline Bookings')
+                        : isVendor
+                          ? `${plan.limits?.monthlyOnlineBookings ?? 3} Online Bookings / Mo`
+                          : `${plan.limits?.monthlyOnlineBookings ?? 3} Online & ${plan.limits?.monthlyOfflineBookings ?? 3} Offline Bookings/Mo`}
                     </span>
                   </li>
                   <li className="flex items-start gap-2">

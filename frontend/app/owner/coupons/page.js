@@ -1,13 +1,14 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
 import OwnerLayout from '@/components/owner/OwnerLayout';
 import { downloadCsv } from '@/lib/csvExport';
 import toast from 'react-hot-toast';
 import {
   Tag, Plus, Trash2, Eye, ToggleLeft, ToggleRight,
-  Calendar, Users, Percent, IndianRupee, Copy, ChevronDown, ChevronUp, X, Pencil, Download, FileText
+  Calendar, Users, Percent, IndianRupee, Copy, ChevronDown, ChevronUp, X, Pencil, Download, FileText, Lock, Sparkles
 } from 'lucide-react';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
@@ -17,6 +18,7 @@ export default function OwnerCoupons() {
   const [venues, setVenues] = useState([]);
   const [coupons, setCoupons] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [requiresUpgrade, setRequiresUpgrade] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [expandedCoupon, setExpandedCoupon] = useState(null);
   const [usageData, setUsageData] = useState({});
@@ -52,10 +54,19 @@ export default function OwnerCoupons() {
 
   const fetchCoupons = async () => {
     setLoading(true);
-    const res = await fetch(`${API}/owner/coupons`, { headers: { Authorization: `Bearer ${token}` } });
-    const data = await res.json();
-    if (data.success) setCoupons(data.coupons);
-    setLoading(false);
+    try {
+      const res = await fetch(`${API}/owner/coupons`, { headers: { Authorization: `Bearer ${token}` } });
+      const data = await res.json();
+      if (data.requiresUpgrade) {
+        setRequiresUpgrade(true);
+        setCoupons([]);
+      } else if (data.success) {
+        setRequiresUpgrade(false);
+        setCoupons(data.coupons || []);
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -213,6 +224,29 @@ on();
 
   return (
     <OwnerLayout title="Coupons" subtitle="Manage discount coupons for your venues">
+      {!loading && requiresUpgrade ? (
+        <div className="max-w-2xl mx-auto bg-white rounded-3xl p-8 border border-amber-200 shadow-sm text-center space-y-5 mt-4">
+          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 to-rose-500 text-white flex items-center justify-center mx-auto shadow-lg">
+            <Lock className="w-8 h-8" />
+          </div>
+          <div className="space-y-2">
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-800 uppercase">
+              <Sparkles className="w-3.5 h-3.5" /> Paid Plan Feature
+            </span>
+            <h2 className="text-2xl font-black text-slate-900">Unlock Venue Discount Coupons</h2>
+            <p className="text-sm text-slate-600">
+              Discount Coupon Manager is unlocked on Paid Plans (Monthly, Quarterly, Half Yearly, or Yearly). Upgrade your venue plan to create promo codes and offer discounts.
+            </p>
+          </div>
+          <Link
+            href="/owner/subscription"
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm"
+          >
+            <Sparkles className="w-4 h-4" /> Upgrade Venue Plan
+          </Link>
+        </div>
+      ) : (
+      <>
       <div className="space-y-6">
 
         {/* Header */}
@@ -608,6 +642,8 @@ on();
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </OwnerLayout>
   );

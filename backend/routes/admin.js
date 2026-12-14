@@ -207,12 +207,15 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
     const sourceFilter = source || listingSource;
     if (sourceFilter === 'ambassador') {
       query.$or = [{ listingSource: 'ambassador' }, { ambassador: { $exists: true, $ne: null } }];
+    } else if (sourceFilter === 'city_partner' || sourceFilter === 'cvp') {
+      query.$or = [{ listingSource: 'city_partner' }, { cityPartner: { $exists: true, $ne: null } }];
     } else if (sourceFilter === 'admin') {
       query.$or = [{ listingSource: 'admin' }, { addedByAdmin: { $exists: true, $ne: null } }];
     } else if (sourceFilter === 'owner') {
       query.listingSource = 'owner';
       query.ambassador = null;
       query.addedByAdmin = null;
+      query.cityPartner = null;
     }
 
     if (search) {
@@ -236,6 +239,8 @@ router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('
         .populate('owner', 'userId name email phone')
         .populate('ambassador', 'userId name email phone referralCode')
         .populate('addedByAdmin', 'userId name email role phone')
+        .populate('cityPartner', 'partnerId city state tier organizationName')
+        .populate('cityPartnerExecutive', 'name email phone cvpTeamRole role')
         .sort('-createdAt');
       
       // Calculate stats for all venues in export
@@ -1686,8 +1691,24 @@ const VendorProfile = require('../models/VendorProfile');
 // Get all vendors
 router.get('/vendors', protect, authorize('admin'), checkPermission('vendorServices'), async (req, res) => {
   try {
-    const { search, status, state, city, category, startDate, endDate, page = 1, limit = 12, export: isExport } = req.query;
+    const { search, status, state, city, category, source, startDate, endDate, page = 1, limit = 12, export: isExport } = req.query;
     const query = { role: 'vendor' };
+    if (source && source !== 'all') {
+      let svcSourceFilter = null;
+      if (source === 'city_partner' || source === 'cvp') {
+        svcSourceFilter = { $or: [{ listingSource: 'city_partner' }, { cityPartner: { $exists: true, $ne: null } }] };
+      } else if (source === 'ambassador') {
+        svcSourceFilter = { listingSource: 'ambassador' };
+      } else if (source === 'admin') {
+        svcSourceFilter = { $or: [{ listingSource: 'admin' }, { addedByAdmin: { $exists: true, $ne: null } }] };
+      } else if (source === 'vendor') {
+        svcSourceFilter = { listingSource: 'vendor', cityPartner: null };
+      }
+      if (svcSourceFilter) {
+        const matchedVendorIds = await VendorService.distinct('vendor', svcSourceFilter);
+        query._id = { $in: matchedVendorIds };
+      }
+    }
     if (startDate || endDate) {
       query.createdAt = {};
       if (startDate) query.createdAt.$gte = startOfDayIST(startDate);
@@ -2319,6 +2340,11 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
           { addedByAdmin: { $exists: true, $ne: null } },
           { 'listedBy.role': 'admin' }
         ];
+      } else if (effectiveSource === 'city_partner' || effectiveSource === 'cvp') {
+        query.$or = [
+          { listingSource: 'city_partner' },
+          { cityPartner: { $exists: true, $ne: null } }
+        ];
       } else if (effectiveSource === 'ambassador') {
         query.listingSource = 'ambassador';
       } else if (effectiveSource === 'vendor') {
@@ -2383,6 +2409,8 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
       const services = await VendorService.find(query)
         .populate('vendor', 'name email phone companyName vendorCategory')
         .populate('addedByAdmin', 'name email')
+        .populate('cityPartner', 'partnerId city state tier organizationName')
+        .populate('cityPartnerExecutive', 'name email phone cvpTeamRole role')
         .sort('-createdAt');
       return res.json({ success: true, services: services.map(enrichServiceWithSubscription) });
     }

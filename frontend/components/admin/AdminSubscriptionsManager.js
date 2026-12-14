@@ -222,7 +222,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
         photosPerVenue: 20,
         videosPerVenue: 10,
         monthlyOnlineBookings: 999999,
-        monthlyOfflineBookings: 999999,
+        monthlyOfflineBookings: isVendor ? 0 : 999999,
         crm: 'Advanced',
         dashboard: 'Advanced',
         searchVisibility: 'Priority'
@@ -1333,18 +1333,20 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                    <div>
-                      <label className="text-[11px] font-bold text-slate-500 mb-1 block">Offline Bookings/Mo</label>
-                      <input
-                        type="number"
-                        value={selectedPlan.limits?.monthlyOfflineBookings ?? 0}
-                        onChange={(e) => setSelectedPlan({
-                          ...selectedPlan,
-                          limits: { ...selectedPlan.limits, monthlyOfflineBookings: Number(e.target.value) }
-                        })}
-                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
-                      />
-                    </div>
+                    {!isVendor && (
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-500 mb-1 block">Offline Bookings/Mo</label>
+                        <input
+                          type="number"
+                          value={selectedPlan.limits?.monthlyOfflineBookings ?? 0}
+                          onChange={(e) => setSelectedPlan({
+                            ...selectedPlan,
+                            limits: { ...selectedPlan.limits, monthlyOfflineBookings: Number(e.target.value) }
+                          })}
+                          className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
+                        />
+                      </div>
+                    )}
 
                     <div>
                       <label className="text-[11px] font-bold text-slate-500 mb-1 block">Social Photos / Mo</label>
