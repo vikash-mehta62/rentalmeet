@@ -6,7 +6,7 @@ import { useAuthStore } from '@/lib/store';
 import toast from 'react-hot-toast';
 import {
   Users, Store, CheckCircle2, Star, Clock, Search, Calendar,
-  MapPin, Eye, Pencil, MoreHorizontal, Plus, X, ChevronLeft,
+  MapPin, Eye, Pencil, Plus, X, ChevronLeft,
   ChevronRight, Utensils, Camera, Sparkles, Music, Flower2,
   Shield, Truck, Award, ArrowUp, Briefcase, Phone, Mail
 } from 'lucide-react';
@@ -341,12 +341,12 @@ export default function CvpVendorsPage() {
           className="bg-white rounded-2xl border border-slate-200/90 p-3 shadow-2xs space-y-2.5"
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
-            <div className="relative lg:col-span-4">
+            <div className="relative sm:col-span-2 lg:col-span-3">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Search vendors by name, service or location..."
+                placeholder="Search vendors by name, service..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-400"
               />
             </div>
@@ -386,22 +386,22 @@ export default function CvpVendorsPage() {
               </select>
             </div>
 
-            <div className="lg:col-span-2 flex gap-2">
+            <div className="sm:col-span-2 lg:col-span-3 flex gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => setShowDatePicker((p) => !p)}
-                className={`flex-1 px-2.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+                className={`flex-1 min-w-0 px-2.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
                   startDate || endDate
                     ? 'border-blue-300 bg-blue-50 text-blue-700'
                     : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                 }`}
               >
                 <Calendar className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{startDate || endDate ? 'Date Filtered' : 'Date Range'}</span>
+                <span className="truncate">{startDate || endDate ? 'Date Filtered' : 'Select Date Range'}</span>
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#0f2952] hover:bg-[#14376d] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                className="px-3.5 py-2 rounded-xl bg-[#0f2952] hover:bg-[#14376d] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
               >
                 <Search className="w-3.5 h-3.5" />
                 <span>Search</span>
@@ -462,15 +462,15 @@ export default function CvpVendorsPage() {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50/90 text-slate-600 font-bold border-b border-slate-200">
                     <tr>
-                      <th className="px-4 py-3.5 w-10">#</th>
-                      <th className="px-4 py-3.5">Vendor Name</th>
-                      <th className="px-4 py-3.5">Category</th>
-                      <th className="px-4 py-3.5">Services</th>
-                      <th className="px-4 py-3.5">Location</th>
-                      <th className="px-4 py-3.5">Owner</th>
-                      <th className="px-4 py-3.5">Status</th>
-                      <th className="px-4 py-3.5">Subscription</th>
-                      <th className="px-4 py-3.5 text-right">Actions</th>
+                      <th className="px-3 py-3 w-8">#</th>
+                      <th className="px-3 py-3">Vendor Name</th>
+                      <th className="px-3 py-3">Category</th>
+                      <th className="px-3 py-3">Services</th>
+                      <th className="px-3 py-3">Location</th>
+                      <th className="px-3 py-3">Owner</th>
+                      <th className="px-3 py-3">Status</th>
+                      <th className="px-3 py-3">Subscription</th>
+                      <th className="px-3 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -481,44 +481,44 @@ export default function CvpVendorsPage() {
                       const thumb = s.featuredImage || (Array.isArray(s.images) ? s.images[0] : '');
                       return (
                         <tr key={s._id} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="px-4 py-3 font-semibold text-slate-500">{(page - 1) * LIMIT + idx + 1}</td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-2.5">
+                          <td className="px-3 py-3 font-semibold text-slate-500">{(page - 1) * LIMIT + idx + 1}</td>
+                          <td className="px-3 py-3">
+                            <div className="flex items-center gap-2">
                               {thumb ? (
-                                <img src={thumb} alt={s.title} className="w-12 h-8 rounded-lg object-cover border border-slate-200 shrink-0" />
+                                <img src={thumb} alt={s.title} className="w-10 h-7 rounded-lg object-cover border border-slate-200 shrink-0" />
                               ) : (
-                                <div className="w-12 h-8 rounded-lg bg-gradient-to-br from-sky-100 to-indigo-100 border border-slate-200 flex items-center justify-center font-black text-sky-700 shrink-0">
+                                <div className="w-10 h-7 rounded-lg bg-gradient-to-br from-sky-100 to-indigo-100 border border-slate-200 flex items-center justify-center font-black text-sky-700 text-[10px] shrink-0">
                                   {(s.title || 'V').slice(0, 2).toUpperCase()}
                                 </div>
                               )}
                               <div className="min-w-0">
-                                <p className="font-bold text-slate-900 truncate max-w-[160px]">{s.title}</p>
+                                <p className="font-bold text-slate-900 truncate max-w-[130px]">{s.title}</p>
                                 {s.cityPartnerExecutive?.name && (
-                                  <p className="text-[10px] text-slate-400">By {s.cityPartnerExecutive.name}</p>
+                                  <p className="text-[10px] text-slate-400 truncate max-w-[130px]">By {s.cityPartnerExecutive.name}</p>
                                 )}
                               </div>
                             </div>
                           </td>
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold ${catStyle.bg}`}>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-bold ${catStyle.bg}`}>
                               <CatIcon className="w-3 h-3 shrink-0" />
                               <span>{s.category}</span>
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-slate-600 max-w-[160px] truncate" title={getServiceSummary(s)}>
+                          <td className="px-3 py-3 text-slate-600 max-w-[130px] truncate" title={getServiceSummary(s)}>
                             {getServiceSummary(s)}
                           </td>
-                          <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                          <td className="px-3 py-3 text-slate-700 whitespace-nowrap">
                             <span className="inline-flex items-center gap-1">
-                              <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              <span>{[s.city, s.state].filter(Boolean).join(', ') || '—'}</span>
+                              <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span className="truncate max-w-[115px]">{[s.city, s.state].filter(Boolean).join(', ') || '—'}</span>
                             </span>
                           </td>
-                          <td className="px-4 py-3 font-medium text-slate-800 whitespace-nowrap">
+                          <td className="px-3 py-3 font-medium text-slate-800 whitespace-nowrap truncate max-w-[110px]">
                             {s.vendor?.name || s.contactInfo?.fullName || '—'}
                           </td>
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
                               isVerified
                                 ? 'bg-emerald-100 text-emerald-700'
                                 : s.status === 'rejected'
@@ -529,8 +529,8 @@ export default function CvpVendorsPage() {
                               <span>{isVerified ? 'Verified' : (s.status || 'Pending')}</span>
                             </span>
                           </td>
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <span className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${
                               s.hasActiveSubscription
                                 ? 'bg-emerald-100 text-emerald-700'
                                 : 'bg-rose-100 text-rose-700'
@@ -538,8 +538,8 @@ export default function CvpVendorsPage() {
                               {s.hasActiveSubscription ? 'Active' : 'Inactive'}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-2 text-blue-600 font-bold">
+                          <td className="px-3 py-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5 text-blue-600 font-bold">
                               <button
                                 type="button"
                                 onClick={() => setViewVendor(s)}
@@ -554,14 +554,6 @@ export default function CvpVendorsPage() {
                                 className="inline-flex items-center gap-1 hover:text-blue-800"
                               >
                                 <Pencil className="w-3.5 h-3.5" /> Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setViewVendor(s)}
-                                className="p-1 text-slate-400 hover:text-slate-600"
-                                title="More Details"
-                              >
-                                <MoreHorizontal className="w-4 h-4" />
                               </button>
                             </div>
                           </td>
