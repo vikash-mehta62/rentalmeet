@@ -672,44 +672,81 @@ router.get('/venues', protect, authorize('city_partner', 'cvp_executive'), resol
 // Vendor Service Management for CVP (strictly attributed to this CVP / team executive)
 router.get('/vendors', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
   try {
-    const { search = '', category = 'all', status = 'all', executiveId = 'all', page = 1, limit = 15 } = req.query;
+    const {
+      search = '',
+      category = 'all',
+      status = 'all',
+      city = 'all',
+      startDate = '',
+      endDate = '',
+      executiveId = 'all',
+      page = 1,
+      limit = 8
+    } = req.query;
     const query = { ...req.cvpListingScope };
 
     if (req.isCvpPrincipal && executiveId !== 'all' && mongoose.Types.ObjectId.isValid(executiveId)) {
       query.cityPartnerExecutive = executiveId;
     }
-    if (status && status !== 'all') query.status = status;
+    if (status && status !== 'all') {
+      if (status === 'verified') query.$or = [{ status: 'approved' }, { isVerified: true }];
+      else query.status = status;
+    }
     if (category && category !== 'all') query.category = category;
+    if (city && city !== 'all') query.city = { $regex: `^${city.trim()}$`, $options: 'i' };
+    if (startDate || endDate) {
+      query.createdAt = {};
+      if (startDate) query.createdAt.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = end;
+      }
+    }
     if (search.trim()) {
       const q = search.trim();
-      query.$or = [
+      const searchOr = [
         { title: { $regex: q, $options: 'i' } },
         { companyName: { $regex: q, $options: 'i' } },
         { category: { $regex: q, $options: 'i' } },
-        { city: { $regex: q, $options: 'i' } }
+        { city: { $regex: q, $options: 'i' } },
+        { state: { $regex: q, $options: 'i' } }
       ];
+      if (query.$or) {
+        query.$and = [{ $or: query.$or }, { $or: searchOr }];
+        delete query.$or;
+      } else {
+        query.$or = searchOr;
+      }
     }
 
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const parsedLimit = Math.max(1, parseInt(limit, 10) || 8);
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+    const skip = (parsedPage - 1) * parsedLimit;
+    const { monthStart } = getIstMonthBounds();
+    const tierConfig = getTierConfig(req.cvpPartner.tier);
+    const targets = req.cvpPartner.monthlyTargets || tierConfig.monthlyTargets;
+
     const [services, total, allScopedServices] = await Promise.all([
       VendorService.find(query)
         .populate('vendor', 'name email phone companyName')
         .populate('cityPartnerExecutive', 'name email role cvpTeamRole')
-        .select('title category companyName city state vendor cityPartnerExecutive status isVerified featuredImage images startingPrice slug createdAt')
+        .select('title category companyName description officeAddress area city state pincode startingPrice minimumOrderPrice packages vendor cityPartnerExecutive status isVerified featuredImage images contactInfo slug createdAt')
         .sort('-createdAt')
         .skip(skip)
-        .limit(parseInt(limit))
+        .limit(parsedLimit)
         .lean(),
       VendorService.countDocuments(query),
-      VendorService.find(req.cvpListingScope).select('_id status isVerified').lean()
+      VendorService.find(req.cvpListingScope).select('_id status isVerified category city createdAt').lean()
     ]);
 
     const svcIds = services.map((s) => s._id);
     const allIds = allScopedServices.map((s) => s._id);
-    const [activeSubs, bookingAgg, totalActiveSubs] = await Promise.all([
-      svcIds.length ? Subscription.find({ service: { $in: svcIds }, status: 'active', plan: { $ne: 'free' } }).select('service plan').lean() : [],
+    const [activeSubs, bookingAgg, totalActiveSubs, monthActiveSubs] = await Promise.all([
+      svcIds.length ? Subscription.find({ service: { $in: svcIds }, status: 'active', plan: { $ne: 'free' } }).select('service plan endDate').lean() : [],
       svcIds.length ? ServiceBooking.aggregate([{ $match: { service: { $in: svcIds }, paymentStatus: 'paid' } }, { $group: { _id: '$service', count: { $sum: 1 } } }]) : [],
-      allIds.length ? Subscription.countDocuments({ service: { $in: allIds }, status: 'active', plan: { $ne: 'free' } }) : 0
+      allIds.length ? Subscription.countDocuments({ service: { $in: allIds }, status: 'active', plan: { $ne: 'free' } }) : 0,
+      allIds.length ? Subscription.countDocuments({ service: { $in: allIds }, status: 'active', plan: { $ne: 'free' }, createdAt: { $gte: monthStart } }) : 0
     ]);
 
     const subMap = new Map(activeSubs.map((s) => [String(s.service), s.plan]));
@@ -722,19 +759,70 @@ router.get('/vendors', protect, authorize('city_partner', 'cvp_executive'), reso
       bookingsCount: bkMap.get(String(s._id)) || 0
     }));
 
+    const totalCount = allScopedServices.length;
+    const verifiedCount = allScopedServices.filter((s) => s.status === 'approved' || s.isVerified).length;
+    const pendingCount = allScopedServices.filter((s) => s.status === 'pending' || s.status === 'resubmitted').length;
+    const prevMonthTotal = allScopedServices.filter((s) => new Date(s.createdAt) < monthStart).length;
+    const prevMonthVerified = allScopedServices.filter((s) => (s.status === 'approved' || s.isVerified) && new Date(s.createdAt) < monthStart).length;
+
+    const pctGrowth = (curr, prev) => {
+      if (curr <= 0) return 0;
+      if (prev <= 0) return 100;
+      return Math.round(((curr - prev) / prev) * 100);
+    };
+
+    const distinctCities = Array.from(new Set([req.cvpPartner.city, ...allScopedServices.map((s) => s.city)].filter(Boolean))).sort();
+    const distinctCategories = Array.from(new Set(allScopedServices.map((s) => s.category).filter(Boolean))).sort();
+
     res.json({
       success: true,
+      partner: {
+        partnerId: req.cvpPartner.partnerId,
+        city: req.cvpPartner.city,
+        state: req.cvpPartner.state,
+        tierName: tierConfig.shortName
+      },
       vendors: enriched,
       total,
-      page: parseInt(page),
-      pages: Math.ceil(total / parseInt(limit)),
+      page: parsedPage,
+      limit: parsedLimit,
+      pages: Math.max(1, Math.ceil(total / parsedLimit)),
+      cities: distinctCities,
+      categories: distinctCategories,
       stats: {
-        total: allScopedServices.length,
-        verified: allScopedServices.filter((s) => s.status === 'approved' || s.isVerified).length,
+        total: totalCount,
+        verified: verifiedCount,
+        verifiedPct: totalCount > 0 ? Math.round((verifiedCount / totalCount) * 100) : 0,
         activeSubscriptions: totalActiveSubs,
-        pending: allScopedServices.filter((s) => s.status === 'pending' || s.status === 'resubmitted').length
+        pending: pendingCount,
+        vendorTarget: Number(targets?.verifiedVendors || 250),
+        subscriptionTarget: Number(targets?.vendorSubscriptions || 90),
+        totalGrowthPct: pctGrowth(totalCount, prevMonthTotal),
+        verifiedGrowthPct: pctGrowth(verifiedCount, prevMonthVerified),
+        subGrowthPct: totalActiveSubs > 0 ? Math.max(0, Math.round((monthActiveSubs / Math.max(1, totalActiveSubs)) * 100)) : 0
       }
     });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Edit Vendor Service within CVP Scope
+router.put('/vendors/:id', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+  try {
+    const svc = await VendorService.findOne({ _id: req.params.id, ...req.cvpListingScope });
+    if (!svc) {
+      return res.status(404).json({ success: false, message: 'Vendor service not found in your CVP territory' });
+    }
+    const allowedFields = [
+      'title', 'category', 'companyName', 'brandName', 'description',
+      'officeAddress', 'city', 'state', 'area', 'pincode', 'startingPrice', 'minimumOrderPrice'
+    ];
+    allowedFields.forEach((field) => {
+      if (req.body[field] !== undefined) svc[field] = req.body[field];
+    });
+    await svc.save();
+    res.json({ success: true, message: 'Vendor details updated cleanly', service: svc });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -830,48 +918,151 @@ router.get('/bookings', protect, authorize('city_partner', 'cvp_executive'), res
   }
 });
 
+const ALLOWED_CVP_TEAM_ROLES = [
+  'venue_executive',
+  'vendor_executive',
+  'coordinator',
+  'ambassador',
+  'team_lead',
+  'operations_manager',
+  'field_executive',
+  'partnership_manager',
+  'business_development',
+  'venue_coordinator',
+  'marketing_executive'
+];
+
 // My Team Management (Principal only sees & manages their Executives & City Ambassadors)
 router.get('/team', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
   try {
     const partner = req.cvpPartner;
-    const teamUsers = await User.find({
+    const tierConfig = getTierConfig(partner.tier);
+    const {
+      search = '',
+      role = 'all',
+      status = 'all',
+      city = 'all',
+      startDate = '',
+      endDate = '',
+      page = 1,
+      limit = 8
+    } = req.query;
+
+    const allTeamUsers = await User.find({
       assignedCityPartner: partner._id,
       role: { $in: ['cvp_executive', 'ambassador'] }
     })
-      .select('name email phone role cvpTeamRole city state isActive createdAt userId')
+      .select('name email phone role cvpTeamRole cvpStatus city state isActive joiningDate createdAt userId profilePicture')
       .sort('-createdAt')
       .lean();
 
-    const memberIds = teamUsers.map((u) => u._id);
+    const memberIds = allTeamUsers.map((u) => u._id);
     const [venueCounts, vendorCounts, ledgerCounts] = await Promise.all([
-      Venue.aggregate([
+      memberIds.length ? Venue.aggregate([
         { $match: { cityPartner: partner._id, cityPartnerExecutive: { $in: memberIds } } },
         { $group: { _id: '$cityPartnerExecutive', total: { $sum: 1 }, verified: { $sum: { $cond: [{ $or: [{ $eq: ['$status', 'approved'] }, '$isVerified'] }, 1, 0] } } } }
-      ]),
-      VendorService.aggregate([
+      ]) : [],
+      memberIds.length ? VendorService.aggregate([
         { $match: { cityPartner: partner._id, cityPartnerExecutive: { $in: memberIds } } },
         { $group: { _id: '$cityPartnerExecutive', total: { $sum: 1 }, verified: { $sum: { $cond: [{ $or: [{ $eq: ['$status', 'approved'] }, '$isVerified'] }, 1, 0] } } } }
-      ]),
-      CityPartnerLedger.aggregate([
+      ]) : [],
+      memberIds.length ? CityPartnerLedger.aggregate([
         { $match: { cityPartner: partner._id, executiveUser: { $in: memberIds }, direction: 'credit' } },
         { $group: { _id: '$executiveUser', totalGenerated: { $sum: '$amount' } } }
-      ])
+      ]) : []
     ]);
 
     const vMap = new Map(venueCounts.map((x) => [String(x._id), x]));
     const sMap = new Map(vendorCounts.map((x) => [String(x._id), x]));
     const lMap = new Map(ledgerCounts.map((x) => [String(x._id), x.totalGenerated]));
 
-    const members = teamUsers.map((m) => ({
-      ...m,
-      venuesAdded: vMap.get(String(m._id))?.total || 0,
-      venuesVerified: vMap.get(String(m._id))?.verified || 0,
-      vendorsAdded: sMap.get(String(m._id))?.total || 0,
-      vendorsVerified: sMap.get(String(m._id))?.verified || 0,
-      revenueGeneratedForCvp: lMap.get(String(m._id)) || 0
-    }));
+    const enrichedAll = allTeamUsers.map((m) => {
+      const resolvedStatus = m.isActive === false ? 'inactive' : (m.cvpStatus || 'active');
+      return {
+        ...m,
+        cvpStatus: resolvedStatus,
+        effectiveJoiningDate: m.joiningDate || m.createdAt,
+        venuesAdded: vMap.get(String(m._id))?.total || 0,
+        venuesVerified: vMap.get(String(m._id))?.verified || 0,
+        vendorsAdded: sMap.get(String(m._id))?.total || 0,
+        vendorsVerified: sMap.get(String(m._id))?.verified || 0,
+        revenueGeneratedForCvp: lMap.get(String(m._id)) || 0
+      };
+    });
 
-    res.json({ success: true, isPrincipal: req.isCvpPrincipal, members });
+    const { monthStart } = getIstMonthBounds();
+    const totalCount = enrichedAll.length;
+    const activeCount = enrichedAll.filter((m) => m.cvpStatus === 'active').length;
+    const inactiveCount = enrichedAll.filter((m) => m.cvpStatus !== 'active').length;
+    const onLeaveCount = enrichedAll.filter((m) => m.cvpStatus === 'on_leave').length;
+    const prevMonthMembers = enrichedAll.filter((m) => new Date(m.effectiveJoiningDate) < monthStart);
+    const distinctCities = Array.from(new Set([partner.city, ...enrichedAll.map((m) => m.city)].filter(Boolean))).sort();
+
+    let filtered = enrichedAll;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      filtered = filtered.filter((m) =>
+        (m.name || '').toLowerCase().includes(q) ||
+        (m.email || '').toLowerCase().includes(q) ||
+        (m.phone || '').toLowerCase().includes(q) ||
+        (m.cvpTeamRole || '').toLowerCase().includes(q) ||
+        (m.city || '').toLowerCase().includes(q)
+      );
+    }
+    if (role && role !== 'all') {
+      filtered = filtered.filter((m) => (m.cvpTeamRole || m.role) === role);
+    }
+    if (status && status !== 'all') {
+      filtered = filtered.filter((m) => m.cvpStatus === status);
+    }
+    if (city && city !== 'all') {
+      filtered = filtered.filter((m) => String(m.city || '').toLowerCase() === city.trim().toLowerCase());
+    }
+    if (startDate || endDate) {
+      const startTs = startDate ? new Date(startDate).getTime() : null;
+      const endDt = endDate ? new Date(endDate) : null;
+      if (endDt) endDt.setHours(23, 59, 59, 999);
+      const endTs = endDt ? endDt.getTime() : null;
+      filtered = filtered.filter((m) => {
+        const ts = new Date(m.effectiveJoiningDate).getTime();
+        if (startTs && ts < startTs) return false;
+        if (endTs && ts > endTs) return false;
+        return true;
+      });
+    }
+
+    const parsedLimit = Math.max(1, parseInt(limit, 10) || 8);
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+    const skip = (parsedPage - 1) * parsedLimit;
+    const pagedMembers = filtered.slice(skip, skip + parsedLimit);
+
+    res.json({
+      success: true,
+      isPrincipal: req.isCvpPrincipal,
+      partner: {
+        partnerId: partner.partnerId,
+        city: partner.city,
+        state: partner.state,
+        tierName: tierConfig.shortName
+      },
+      members: pagedMembers,
+      total: filtered.length,
+      page: parsedPage,
+      limit: parsedLimit,
+      pages: Math.max(1, Math.ceil(filtered.length / parsedLimit)),
+      cities: distinctCities,
+      stats: {
+        total: totalCount,
+        active: activeCount,
+        inactive: inactiveCount,
+        onLeave: onLeaveCount,
+        lastMonthTotal: prevMonthMembers.length,
+        lastMonthActive: prevMonthMembers.filter((m) => m.cvpStatus === 'active').length,
+        lastMonthInactive: prevMonthMembers.filter((m) => m.cvpStatus !== 'active').length,
+        addedThisMonth: totalCount - prevMonthMembers.length,
+        cities: distinctCities
+      }
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -880,7 +1071,16 @@ router.get('/team', protect, authorize('city_partner', 'cvp_executive'), resolve
 router.post('/team', protect, authorize('city_partner'), resolveCvpScope, async (req, res) => {
   try {
     const partner = req.cvpPartner;
-    const { name, email, phone, password, cvpTeamRole = 'venue_executive' } = req.body;
+    const {
+      name,
+      email,
+      phone,
+      password,
+      cvpTeamRole = 'venue_executive',
+      city,
+      cvpStatus = 'active',
+      joiningDate
+    } = req.body;
     if (!name || !email || !phone || !password) {
       return res.status(400).json({ success: false, message: 'Name, email, phone, and password are required' });
     }
@@ -890,8 +1090,8 @@ router.post('/team', protect, authorize('city_partner'), resolveCvpScope, async 
       return res.status(400).json({ success: false, message: 'An account with this email or phone already exists' });
     }
 
-    const allowedTeamRoles = ['venue_executive', 'vendor_executive', 'coordinator', 'ambassador'];
-    const validTeamRole = allowedTeamRoles.includes(cvpTeamRole) ? cvpTeamRole : 'venue_executive';
+    const validTeamRole = ALLOWED_CVP_TEAM_ROLES.includes(cvpTeamRole) ? cvpTeamRole : 'venue_executive';
+    const validStatus = ['active', 'on_leave', 'inactive'].includes(cvpStatus) ? cvpStatus : 'active';
 
     const member = await User.create({
       name: String(name).trim(),
@@ -902,24 +1102,56 @@ router.post('/team', protect, authorize('city_partner'), resolveCvpScope, async 
       assignedCityPartner: partner._id,
       cvpPrincipalUser: req.user._id,
       cvpTeamRole: validTeamRole,
-      city: partner.city,
+      cvpStatus: validStatus,
+      joiningDate: joiningDate ? new Date(joiningDate) : new Date(),
+      city: String(city || partner.city || '').trim(),
       state: partner.state,
       isVerified: true,
-      isActive: true
+      isActive: validStatus !== 'inactive'
     });
 
     res.status(201).json({
       success: true,
-      message: `${member.name} added to your ${partner.city} team!`,
+      message: `${member.name} added to your ${member.city || partner.city} team!`,
       member: {
         _id: member._id,
         name: member.name,
         email: member.email,
         phone: member.phone,
         role: member.role,
-        cvpTeamRole: member.cvpTeamRole
+        cvpTeamRole: member.cvpTeamRole,
+        cvpStatus: member.cvpStatus,
+        city: member.city,
+        joiningDate: member.joiningDate
       }
     });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/team/:memberId', protect, authorize('city_partner'), resolveCvpScope, async (req, res) => {
+  try {
+    const member = await User.findOne({
+      _id: req.params.memberId,
+      assignedCityPartner: req.cvpPartner._id,
+      role: { $in: ['cvp_executive', 'ambassador'] }
+    });
+    if (!member) return res.status(404).json({ success: false, message: 'Team member not found in your territory' });
+
+    const { name, phone, city, cvpTeamRole, cvpStatus, joiningDate } = req.body;
+    if (name !== undefined && String(name).trim()) member.name = String(name).trim();
+    if (phone !== undefined && String(phone).trim()) member.phone = String(phone).trim();
+    if (city !== undefined) member.city = String(city || req.cvpPartner.city || '').trim();
+    if (cvpTeamRole && ALLOWED_CVP_TEAM_ROLES.includes(cvpTeamRole)) member.cvpTeamRole = cvpTeamRole;
+    if (cvpStatus && ['active', 'on_leave', 'inactive'].includes(cvpStatus)) {
+      member.cvpStatus = cvpStatus;
+      member.isActive = cvpStatus !== 'inactive';
+    }
+    if (joiningDate) member.joiningDate = new Date(joiningDate);
+
+    await member.save();
+    res.json({ success: true, message: `${member.name} updated cleanly` });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -929,9 +1161,26 @@ router.put('/team/:memberId/status', protect, authorize('city_partner'), resolve
   try {
     const member = await User.findOne({ _id: req.params.memberId, assignedCityPartner: req.cvpPartner._id });
     if (!member) return res.status(404).json({ success: false, message: 'Team member not found in your territory' });
-    member.isActive = Boolean(req.body.isActive);
+    const nextStatus = req.body.cvpStatus || (req.body.isActive ? 'active' : 'inactive');
+    member.cvpStatus = ['active', 'on_leave', 'inactive'].includes(nextStatus) ? nextStatus : 'active';
+    member.isActive = member.cvpStatus !== 'inactive';
     await member.save();
-    res.json({ success: true, message: `Team member ${member.isActive ? 'activated' : 'deactivated'}` });
+    res.json({ success: true, message: `Team member status updated to ${member.cvpStatus}` });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/team/:memberId', protect, authorize('city_partner'), resolveCvpScope, async (req, res) => {
+  try {
+    const member = await User.findOne({
+      _id: req.params.memberId,
+      assignedCityPartner: req.cvpPartner._id,
+      role: 'cvp_executive'
+    });
+    if (!member) return res.status(404).json({ success: false, message: 'Team executive not found in your territory' });
+    await User.deleteOne({ _id: member._id });
+    res.json({ success: true, message: `${member.name} removed from team` });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -1048,6 +1297,318 @@ router.post('/payout-request', protect, authorize('city_partner'), resolveCvpSco
     });
 
     res.status(201).json({ success: true, message: 'Payout withdrawal request submitted to Admin', payout: reqEntry });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Target & Rewards Analytics for CVP
+router.get('/targets', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+  try {
+    const partner = req.cvpPartner;
+    const scope = req.cvpListingScope;
+    const tierConfig = getTierConfig(partner.tier);
+    const period = String(req.query.period || 'this_month');
+
+    const istNow = new Date(Date.now() + IST_OFFSET_MS);
+    const y = istNow.getUTCFullYear();
+    const m = istNow.getUTCMonth();
+
+    let rangeStart;
+    let rangeEnd;
+    let prevStart;
+    let prevEnd;
+    let targetScale = 1;
+    let periodLabel = 'This Month';
+
+    if (period === 'last_month') {
+      rangeStart = new Date(Date.UTC(y, m - 1, 1) - IST_OFFSET_MS);
+      rangeEnd = new Date(Date.UTC(y, m, 1) - IST_OFFSET_MS);
+      prevStart = new Date(Date.UTC(y, m - 2, 1) - IST_OFFSET_MS);
+      prevEnd = rangeStart;
+      periodLabel = 'Last Month';
+    } else if (period === 'this_quarter') {
+      const qStartMonth = Math.floor(m / 3) * 3;
+      rangeStart = new Date(Date.UTC(y, qStartMonth, 1) - IST_OFFSET_MS);
+      rangeEnd = new Date(Date.UTC(y, qStartMonth + 3, 1) - IST_OFFSET_MS);
+      prevStart = new Date(Date.UTC(y, qStartMonth - 3, 1) - IST_OFFSET_MS);
+      prevEnd = rangeStart;
+      targetScale = 3;
+      periodLabel = 'This Quarter';
+    } else if (period === 'this_year') {
+      rangeStart = new Date(Date.UTC(y, 0, 1) - IST_OFFSET_MS);
+      rangeEnd = new Date(Date.UTC(y + 1, 0, 1) - IST_OFFSET_MS);
+      prevStart = new Date(Date.UTC(y - 1, 0, 1) - IST_OFFSET_MS);
+      prevEnd = rangeStart;
+      targetScale = 12;
+      periodLabel = 'This Year';
+    } else {
+      rangeStart = new Date(Date.UTC(y, m, 1) - IST_OFFSET_MS);
+      rangeEnd = new Date(Date.UTC(y, m + 1, 1) - IST_OFFSET_MS);
+      prevStart = new Date(Date.UTC(y, m - 1, 1) - IST_OFFSET_MS);
+      prevEnd = rangeStart;
+      periodLabel = 'This Month';
+    }
+
+    const [partnerVenues, partnerServices, teamUsers, allPartners] = await Promise.all([
+      Venue.find(scope).select('_id status isVerified cityPartnerExecutive createdAt').lean(),
+      VendorService.find(scope).select('_id status isVerified cityPartnerExecutive createdAt').lean(),
+      User.find({ assignedCityPartner: partner._id, role: { $in: ['cvp_executive', 'ambassador'] }, isActive: { $ne: false } })
+        .select('name city role cvpTeamRole profilePicture')
+        .lean(),
+      CityPartner.find({ status: 'active' }).populate('user', 'name profilePicture').select('partnerId city state tier user').limit(15).lean()
+    ]);
+
+    const venueIds = partnerVenues.map((v) => v._id);
+    const serviceIds = partnerServices.map((s) => s._id);
+
+    const [subsInRange, subsPrev, bookingsInRange, bookingsPrev, bonusLedger] = await Promise.all([
+      (venueIds.length || serviceIds.length)
+        ? Subscription.find({
+          $or: [
+            ...(venueIds.length ? [{ venue: { $in: venueIds } }] : []),
+            ...(serviceIds.length ? [{ service: { $in: serviceIds } }] : [])
+          ],
+          status: 'active',
+          plan: { $ne: 'free' },
+          createdAt: { $gte: rangeStart, $lt: rangeEnd }
+        }).select('createdAt').lean()
+        : [],
+      (venueIds.length || serviceIds.length)
+        ? Subscription.countDocuments({
+          $or: [
+            ...(venueIds.length ? [{ venue: { $in: venueIds } }] : []),
+            ...(serviceIds.length ? [{ service: { $in: serviceIds } }] : [])
+          ],
+          status: 'active',
+          plan: { $ne: 'free' },
+          createdAt: { $gte: prevStart, $lt: prevEnd }
+        })
+        : 0,
+      (venueIds.length ? await Booking.countDocuments({ venue: { $in: venueIds }, paymentStatus: 'paid', createdAt: { $gte: rangeStart, $lt: rangeEnd } }) : 0) +
+      (serviceIds.length ? await ServiceBooking.countDocuments({ service: { $in: serviceIds }, paymentStatus: 'paid', createdAt: { $gte: rangeStart, $lt: rangeEnd } }) : 0),
+      (venueIds.length ? await Booking.countDocuments({ venue: { $in: venueIds }, paymentStatus: 'paid', createdAt: { $gte: prevStart, $lt: prevEnd } }) : 0) +
+      (serviceIds.length ? await ServiceBooking.countDocuments({ service: { $in: serviceIds }, paymentStatus: 'paid', createdAt: { $gte: prevStart, $lt: prevEnd } }) : 0),
+      CityPartnerLedger.find({
+        cityPartner: partner._id,
+        direction: 'credit',
+        sourceType: { $in: ['reward_bonus', 'target_bonus', 'adjustment'] },
+        createdAt: { $gte: rangeStart, $lt: rangeEnd }
+      }).select('amount').lean()
+    ]);
+
+    const inRange = (dt) => {
+      const t = new Date(dt).getTime();
+      return t >= rangeStart.getTime() && t < rangeEnd.getTime();
+    };
+    const inPrev = (dt) => {
+      const t = new Date(dt).getTime();
+      return t >= prevStart.getTime() && t < prevEnd.getTime();
+    };
+
+    const venuesAchieved = partnerVenues.filter((v) => inRange(v.createdAt)).length;
+    const vendorsAchieved = partnerServices.filter((s) => inRange(s.createdAt)).length;
+    const subsAchieved = subsInRange.length;
+
+    const prevVenues = partnerVenues.filter((v) => inPrev(v.createdAt)).length;
+    const prevVendors = partnerServices.filter((s) => inPrev(s.createdAt)).length;
+
+    const baseTargets = partner.monthlyTargets || tierConfig.monthlyTargets || {};
+    const venueTargetVal = Number(baseTargets.verifiedVenues || 250) * targetScale;
+    const vendorTargetVal = Number(baseTargets.verifiedVendors || 250) * targetScale;
+    const subTargetVal = (Number(baseTargets.venueSubscriptions || 90) + Number(baseTargets.vendorSubscriptions || 90)) * targetScale;
+
+    const calcPct = (curr, target) => (!target || target <= 0 ? 0 : Math.min(100, Math.round((curr / target) * 100)));
+    const venuePct = calcPct(venuesAchieved, venueTargetVal);
+    const vendorPct = calcPct(vendorsAchieved, vendorTargetVal);
+    const subPct = calcPct(subsAchieved, subTargetVal);
+
+    // Performance Series (4 weeks for month views, or monthly buckets for quarter/year)
+    const performanceSeries = [];
+    if (period === 'this_month' || period === 'last_month') {
+      const totalMs = Math.max(1, rangeEnd.getTime() - rangeStart.getTime());
+      for (let w = 0; w < 4; w++) {
+        const wStart = rangeStart.getTime() + Math.floor((totalMs * w) / 4);
+        const wEnd = w === 3 ? rangeEnd.getTime() : rangeStart.getTime() + Math.floor((totalMs * (w + 1)) / 4);
+        const between = (dt) => {
+          const ts = new Date(dt).getTime();
+          return ts >= wStart && ts < wEnd;
+        };
+        performanceSeries.push({
+          label: `Week ${w + 1}`,
+          venues: partnerVenues.filter((v) => between(v.createdAt)).length,
+          vendors: partnerServices.filter((s) => between(s.createdAt)).length,
+          subscriptions: subsInRange.filter((s) => between(s.createdAt)).length
+        });
+      }
+    } else {
+      const monthCount = period === 'this_quarter' ? 3 : 6;
+      for (let i = monthCount - 1; i >= 0; i--) {
+        const d = new Date(Date.UTC(y, m - i, 1));
+        const ms = new Date(d.getTime() - IST_OFFSET_MS).getTime();
+        const me = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) - IST_OFFSET_MS).getTime();
+        const between = (dt) => {
+          const ts = new Date(dt).getTime();
+          return ts >= ms && ts < me;
+        };
+        performanceSeries.push({
+          label: d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }),
+          venues: partnerVenues.filter((v) => between(v.createdAt)).length,
+          vendors: partnerServices.filter((s) => between(s.createdAt)).length,
+          subscriptions: subsInRange.filter((s) => between(s.createdAt)).length
+        });
+      }
+    }
+
+    const totalCurrAct = venuesAchieved + vendorsAchieved + subsAchieved;
+    const totalPrevAct = prevVenues + prevVendors + subsPrev;
+    const growthOver50 = totalPrevAct > 0 ? totalCurrAct >= totalPrevAct * 1.5 : totalCurrAct > 0;
+    const targetCompleted = venuePct >= 100 && vendorPct >= 100 && subPct >= 100;
+    const topPerformer = bookingsInRange >= 10 || (bookingsPrev > 0 && bookingsInRange > bookingsPrev);
+
+    const rewardsProgram = [
+      {
+        key: 'target_achievement',
+        title: 'Target Achievement Bonus',
+        subtitle: 'Complete monthly targets',
+        rewardAmount: 5000,
+        rewardLabel: '₹5,000',
+        unlocked: targetCompleted,
+        tone: 'gold'
+      },
+      {
+        key: 'top_performer',
+        title: 'Top Performer Bonus',
+        subtitle: 'Get highest bookings in your region',
+        rewardAmount: 7500,
+        rewardLabel: '₹7,500',
+        unlocked: topPerformer,
+        tone: 'silver'
+      },
+      {
+        key: 'growth_champion',
+        title: 'Growth Champion Award',
+        subtitle: 'Grow 50% more than last month',
+        rewardAmount: 10000,
+        rewardLabel: '₹10,000',
+        unlocked: growthOver50,
+        tone: 'bronze'
+      },
+      {
+        key: 'special_recognition',
+        title: 'Special Recognition',
+        subtitle: 'For outstanding contribution',
+        rewardAmount: 0,
+        rewardLabel: 'Certificate + Reward',
+        unlocked: targetCompleted || growthOver50,
+        tone: 'star'
+      }
+    ];
+
+    const ledgerBonusSum = bonusLedger.reduce((s, l) => s + Number(l.amount || 0), 0);
+    const unlockedBonusSum = rewardsProgram.filter((r) => r.unlocked).reduce((s, r) => s + r.rewardAmount, 0);
+    const rewardsEarnedTotal = ledgerBonusSum > 0 ? ledgerBonusSum : unlockedBonusSum;
+
+    const getRowStatus = (pctVal) => (pctVal >= 100 ? 'Achieved' : pctVal >= 50 ? 'On Track' : 'In Progress');
+    const targetsStatus = [
+      {
+        key: 'venues',
+        label: 'Venue Listing',
+        target: venueTargetVal,
+        achieved: venuesAchieved,
+        pct: venuePct,
+        status: getRowStatus(venuePct)
+      },
+      {
+        key: 'vendors',
+        label: 'Vendor Listing',
+        target: vendorTargetVal,
+        achieved: vendorsAchieved,
+        pct: vendorPct,
+        status: getRowStatus(vendorPct)
+      },
+      {
+        key: 'subscriptions',
+        label: 'Subscription',
+        target: subTargetVal,
+        achieved: subsAchieved,
+        pct: subPct,
+        status: getRowStatus(subPct)
+      }
+    ];
+
+    // Leaderboard: use CVP's active team members + partner score breakdown
+    let leaderboard = [];
+    if (teamUsers.length > 0) {
+      const execIds = teamUsers.map((u) => u._id);
+      const [execVenues, execVendors] = await Promise.all([
+        Venue.aggregate([{ $match: { cityPartner: partner._id, cityPartnerExecutive: { $in: execIds } } }, { $group: { _id: '$cityPartnerExecutive', count: { $sum: 1 } } }]),
+        VendorService.aggregate([{ $match: { cityPartner: partner._id, cityPartnerExecutive: { $in: execIds } } }, { $group: { _id: '$cityPartnerExecutive', count: { $sum: 1 } } }])
+      ]);
+      const evMap = new Map(execVenues.map((x) => [String(x._id), x.count]));
+      const esMap = new Map(execVendors.map((x) => [String(x._id), x.count]));
+      leaderboard = teamUsers.map((u) => {
+        const vc = evMap.get(String(u._id)) || 0;
+        const sc = esMap.get(String(u._id)) || 0;
+        const score = Number(Math.min(100, 60 + vc * 2 + sc * 2).toFixed(1));
+        return {
+          _id: u._id,
+          name: u.name,
+          city: u.city || partner.city,
+          role: (u.cvpTeamRole || u.role || '').replace(/_/g, ' '),
+          profilePicture: u.profilePicture || '',
+          venuesCount: vc,
+          vendorsCount: sc,
+          score
+        };
+      }).sort((a, b) => b.score - a.score || (b.venuesCount + b.vendorsCount) - (a.venuesCount + a.vendorsCount));
+    } else {
+      const [pVenuesAgg, pVendorsAgg] = await Promise.all([
+        Venue.aggregate([{ $match: { cityPartner: { $ne: null } } }, { $group: { _id: '$cityPartner', count: { $sum: 1 } } }]),
+        VendorService.aggregate([{ $match: { cityPartner: { $ne: null } } }, { $group: { _id: '$cityPartner', count: { $sum: 1 } } }])
+      ]);
+      const pvMap = new Map(pVenuesAgg.map((x) => [String(x._id), x.count]));
+      const psMap = new Map(pVendorsAgg.map((x) => [String(x._id), x.count]));
+      leaderboard = allPartners.map((p) => {
+        const vc = pvMap.get(String(p._id)) || 0;
+        const sc = psMap.get(String(p._id)) || 0;
+        const score = Number(Math.min(100, 50 + vc * 1.5 + sc * 1.5).toFixed(1));
+        return {
+          _id: p._id,
+          name: p.user?.name || p.partnerId,
+          city: p.city,
+          role: 'CVP Partner',
+          profilePicture: p.user?.profilePicture || '',
+          venuesCount: vc,
+          vendorsCount: sc,
+          score
+        };
+      }).sort((a, b) => b.score - a.score);
+    }
+
+    leaderboard = leaderboard.map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+
+    res.json({
+      success: true,
+      period,
+      periodLabel,
+      partner: {
+        partnerId: partner.partnerId,
+        city: partner.city,
+        state: partner.state,
+        tierName: tierConfig.shortName
+      },
+      summary: {
+        venues: { achieved: venuesAchieved, target: venueTargetVal, pct: venuePct },
+        vendors: { achieved: vendorsAchieved, target: vendorTargetVal, pct: vendorPct },
+        subscriptions: { achieved: subsAchieved, target: subTargetVal, pct: subPct },
+        rewardsEarned: rewardsEarnedTotal
+      },
+      performanceSeries,
+      rewardsProgram,
+      targetsStatus,
+      leaderboard
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

@@ -61,8 +61,31 @@ const userSchema = new mongoose.Schema({
   },
   cvpTeamRole: {
     type: String,
-    enum: ['principal', 'venue_executive', 'vendor_executive', 'coordinator', 'ambassador', ''],
+    enum: [
+      'principal',
+      'venue_executive',
+      'vendor_executive',
+      'coordinator',
+      'ambassador',
+      'team_lead',
+      'operations_manager',
+      'field_executive',
+      'partnership_manager',
+      'business_development',
+      'venue_coordinator',
+      'marketing_executive',
+      ''
+    ],
     default: ''
+  },
+  cvpStatus: {
+    type: String,
+    enum: ['active', 'on_leave', 'inactive'],
+    default: 'active'
+  },
+  joiningDate: {
+    type: Date,
+    default: null
   },
   password: {
     type: String,

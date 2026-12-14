@@ -16,6 +16,7 @@ const NAV = [
   { href: '/cvp/team', label: 'My Team', icon: Users, principalOnly: true },
   { href: '/cvp/bookings', label: 'Booking Analytics', icon: BarChart3 },
   { href: '/cvp/earnings', label: 'Earnings & Payouts', icon: Wallet },
+  { href: '/cvp/targets', label: 'Target & Rewards', icon: Award },
 ];
 
 export default function CvpLayout({ children, partnerInfo = null }) {
@@ -47,6 +48,12 @@ export default function CvpLayout({ children, partnerInfo = null }) {
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
+      {mobileOpen && (
+        <div
+          onClick={() => setMobileOpen(false)}
+          className="fixed inset-0 z-30 bg-slate-900/50 backdrop-blur-[1px] lg:hidden"
+        />
+      )}
       {/* Navy CVP Sidebar matching design */}
       <aside className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#0f2952] text-white flex flex-col transition-transform duration-300 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
         <div className="p-4 border-b border-white/10 flex items-center justify-between">
