@@ -13,6 +13,7 @@ const { upload } = require('../middleware/upload');
 const { uploadToStorage } = require('../config/storage');
 const { logAudit, logStatusChange, extractClientIp } = require('../utils/auditLogger');
 const memoryCache = require('../utils/cache');
+const { sendWithdrawalStatusEmail } = require('../utils/emailService');
 const {
   getEffectiveEntitySubscription,
   hasAnyPaidSubscription,
@@ -805,6 +806,190 @@ router.get('/payments', checkVendorPermission('payments'), async (req, res) => {
 
     res.json({ success: true, bookings, total, totalPages: Math.ceil(total / parseInt(limit)), stats });
   } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
+// ─── Vendor: Wallet Summary & Withdrawal Requests ────────────────────────────
+async function computeVendorWallet(vendorId) {
+  const ServiceBooking = require('../models/ServiceBooking');
+  const WithdrawalRequest = require('../models/WithdrawalRequest');
+  const PlatformSettings = require('../models/PlatformSettings');
+
+  const [paidBookings, withdrawals, profile, serviceWithBank, vendorUser, platformSettings] = await Promise.all([
+    ServiceBooking.find({
+      vendor: vendorId,
+      paymentStatus: 'paid',
+      status: { $in: ['pending', 'confirmed', 'completed'] }
+    })
+      .select('bookingNumber status pricing amount serviceSnapshot walletStatus createdAt eventDate settlementStatus')
+      .lean(),
+    WithdrawalRequest.find({ user: vendorId, role: 'vendor' })
+      .sort({ createdAt: -1 })
+      .lean(),
+    VendorProfile.findOne({ user: vendorId }).select('bankDetails').lean(),
+    VendorService.findOne({
+      vendor: vendorId,
+      $or: [
+        { 'bankDetails.accountNumber': { $exists: true, $ne: '' } },
+        { 'bankDetails.upiId': { $exists: true, $ne: '' } }
+      ]
+    }).select('bankDetails').lean(),
+    User.findById(vendorId).select('name email phone').lean(),
+    PlatformSettings.getSettings()
+  ]);
+
+  let pendingBalance = 0;
+  let completedBalance = 0;
+  let pendingCount = 0;
+  let completedCount = 0;
+  let totalPlatformFeeDeducted = 0;
+
+  for (const b of paidBookings) {
+    const total = Number(b.pricing?.total ?? b.amount ?? 0);
+    const fee = Number(b.pricing?.platformFee ?? 0);
+    const feeGst = Number(b.pricing?.platformFeeGST ?? 0);
+    const netEarning = Math.max(total - fee - feeGst, 0);
+    totalPlatformFeeDeducted += (fee + feeGst);
+
+    if (b.status === 'completed') {
+      completedBalance += netEarning;
+      completedCount += 1;
+    } else {
+      pendingBalance += netEarning;
+      pendingCount += 1;
+    }
+  }
+
+  pendingBalance = Math.round(pendingBalance);
+  completedBalance = Math.round(completedBalance);
+
+  const reservedAmount = withdrawals
+    .filter(w => ['pending', 'approved'].includes(w.status))
+    .reduce((s, w) => s + Number(w.amount || 0), 0);
+
+  const totalWithdrawn = withdrawals
+    .filter(w => w.status === 'paid')
+    .reduce((s, w) => s + Number(w.amount || 0), 0);
+
+  const withdrawableBalance = Math.max(0, completedBalance - reservedAmount - totalWithdrawn);
+
+  const profileBank = profile?.bankDetails;
+  const serviceBank = serviceWithBank?.bankDetails;
+  const primaryBank = (profileBank?.accountNumber || profileBank?.upiId)
+    ? profileBank
+    : ((serviceBank?.accountNumber || serviceBank?.upiId) ? serviceBank : null);
+
+  return {
+    wallet: {
+      pendingBalance,
+      completedBalance,
+      withdrawableBalance,
+      reservedAmount,
+      totalWithdrawn,
+      totalPlatformFeeDeducted: Math.round(totalPlatformFeeDeducted),
+      pendingCount,
+      completedCount
+    },
+    serviceFeeConfig: {
+      defaultFeePct: Number(platformSettings?.servicePlatformFee ?? 5),
+      cgst: Number(platformSettings?.servicePlatformCGST ?? 9),
+      sgst: Number(platformSettings?.servicePlatformSGST ?? 9),
+      categoryRates: platformSettings?.serviceCategoryRates || []
+    },
+    withdrawals,
+    bankDetails: primaryBank,
+    vendorUser: vendorUser ? { name: vendorUser.name, email: vendorUser.email } : null
+  };
+}
+
+router.get('/wallet', checkVendorPermission('payments'), async (req, res) => {
+  try {
+    const data = await computeVendorWallet(req.user._id);
+    res.json({ success: true, ...data });
+  } catch (e) {
+    console.error('Vendor wallet error:', e);
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
+router.post('/wallet/withdraw', checkVendorPermission('payments'), async (req, res) => {
+  try {
+    const WithdrawalRequest = require('../models/WithdrawalRequest');
+    const requestedAmount = Math.round(Number(req.body.amount || 0));
+    if (!requestedAmount || requestedAmount <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid withdrawal amount is required' });
+    }
+
+    const { wallet, bankDetails, vendorUser } = await computeVendorWallet(req.user._id);
+    if (requestedAmount > wallet.withdrawableBalance) {
+      return res.status(400).json({
+        success: false,
+        message: `Insufficient withdrawable balance. Available: ₹${wallet.withdrawableBalance.toLocaleString('en-IN')}`
+      });
+    }
+
+    const rawAccountType = String(req.body.accountType || bankDetails?.accountType || '').trim();
+    const normalizedAccountType = /^current$/i.test(rawAccountType)
+      ? 'Current'
+      : /^sav/i.test(rawAccountType)
+        ? 'Savings'
+        : '';
+
+    const bankSnapshot = {
+      accountHolderName: req.body.accountHolderName || bankDetails?.accountHolderName || vendorUser?.name || req.user.name || '',
+      accountNumber: req.body.accountNumber || bankDetails?.accountNumber || '',
+      ifsc: (req.body.ifsc || bankDetails?.ifsc || bankDetails?.ifscCode || '').toUpperCase(),
+      bankName: req.body.bankName || bankDetails?.bankName || '',
+      accountType: normalizedAccountType,
+      branchName: req.body.branchName || bankDetails?.branchName || '',
+      upiId: req.body.upiId || bankDetails?.upiId || ''
+    };
+
+    if (!bankSnapshot.accountNumber && !bankSnapshot.upiId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide Bank Account / IFSC or UPI ID for withdrawal'
+      });
+    }
+
+    const request = await WithdrawalRequest.create({
+      user: req.user._id,
+      role: 'vendor',
+      amount: requestedAmount,
+      status: 'pending',
+      bankSnapshot
+    });
+
+    logAudit(req, {
+      category: 'PAYMENT',
+      action: 'VENDOR_WITHDRAWAL_REQUESTED',
+      targetType: 'WithdrawalRequest',
+      targetId: request._id,
+      details: { amount: requestedAmount, requestNumber: request.requestNumber }
+    });
+
+    const targetEmail = vendorUser?.email || req.user.email;
+    const targetName = vendorUser?.name || req.user.name;
+    if (targetEmail) {
+      sendWithdrawalStatusEmail({
+        userEmail: targetEmail,
+        userName: targetName,
+        role: 'vendor',
+        withdrawal: request,
+        eventType: 'requested'
+      }).catch(() => {});
+    }
+
+    const refreshed = await computeVendorWallet(req.user._id);
+    res.status(201).json({
+      success: true,
+      message: `Withdrawal request #${request.requestNumber} submitted for ₹${requestedAmount.toLocaleString('en-IN')}`,
+      request,
+      ...refreshed
+    });
+  } catch (e) {
+    console.error('Vendor withdraw request error:', e);
+    res.status(500).json({ success: false, message: e.message });
+  }
 });
 
 // GET vendor's service quotation downloads

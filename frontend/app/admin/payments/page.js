@@ -548,7 +548,7 @@ export default function AdminPayments() {
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 uppercase font-bold">
                   <tr>
                     <th className="px-4 py-3">Request ID</th>
-                    <th className="px-4 py-3">Owner</th>
+                    <th className="px-4 py-3">Partner</th>
                     <th className="px-4 py-3 text-right">Amount</th>
                     <th className="px-4 py-3">Bank / UPI Details</th>
                     <th className="px-4 py-3">Status</th>
@@ -566,7 +566,14 @@ export default function AdminPayments() {
                       <tr key={w._id} className="hover:bg-gray-50">
                         <td className="px-4 py-3 font-mono font-bold text-primary-700">{w.requestNumber}</td>
                         <td className="px-4 py-3">
-                          <p className="font-bold text-gray-900">{w.user?.name || 'Owner'}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-bold text-gray-900">{w.user?.name || (w.role === 'vendor' ? 'Vendor' : 'Owner')}</p>
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                              w.role === 'vendor' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'
+                            }`}>
+                              {w.role === 'vendor' ? 'Vendor' : 'Owner'}
+                            </span>
+                          </div>
                           <p className="text-[11px] text-gray-500">{w.user?.phone || w.user?.email || ''}</p>
                         </td>
                         <td className="px-4 py-3 text-right font-black text-gray-900">₹{Number(w.amount || 0).toLocaleString('en-IN')}</td>

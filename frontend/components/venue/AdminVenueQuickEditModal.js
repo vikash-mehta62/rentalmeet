@@ -610,7 +610,7 @@ export default function AdminVenueQuickEditModal({
         aadhaarFrontUrl: venue?.documents?.idProof?.aadhaarFrontUrl || venue?.documents?.idProof?.frontUrl || '',
         aadhaarBackUrl: venue?.documents?.idProof?.aadhaarBackUrl || venue?.documents?.idProof?.backUrl || '',
         panNumber: venue?.documents?.idProof?.panNumber || '',
-        panUrl: venue?.documents?.idProof?.panUrl || ''
+        panUrl: venue?.documents?.idProof?.panUrl || (venue?.documents?.idProof?.type === 'PAN' ? venue?.documents?.idProof?.frontUrl : '') || ''
       },
       selfieUrl: venue?.documents?.selfieUrl || '',
       businessProof: {

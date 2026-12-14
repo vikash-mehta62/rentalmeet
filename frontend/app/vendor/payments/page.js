@@ -9,7 +9,8 @@ import VendorLayout from '@/components/vendor/VendorLayout';
 import toast from 'react-hot-toast';
 import {
   IndianRupee, TrendingUp, Clock, XCircle, Search,
-  ChevronLeft, ChevronRight, Eye, Calendar, User, ChevronDown, ChevronUp
+  ChevronLeft, ChevronRight, Eye, Calendar, User, ChevronDown, ChevronUp,
+  Wallet, ArrowDownToLine, X
 } from 'lucide-react';
 
 const PAYMENT_STYLE = {
@@ -207,7 +208,63 @@ export default function VendorPayments() {
   const [selectedBooking, setSelectedBooking] = useState(null);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [wallet, setWallet] = useState({
+    pendingBalance: 0,
+    completedBalance: 0,
+    withdrawableBalance: 0,
+    reservedAmount: 0,
+    totalWithdrawn: 0,
+    totalPlatformFeeDeducted: 0,
+    pendingCount: 0,
+    completedCount: 0
+  });
+  const [serviceFeeConfig, setServiceFeeConfig] = useState({
+    defaultFeePct: 5,
+    cgst: 9,
+    sgst: 9,
+    categoryRates: []
+  });
+  const [withdrawals, setWithdrawals] = useState([]);
+  const [withdrawModal, setWithdrawModal] = useState({
+    open: false,
+    amount: '',
+    accountHolderName: '',
+    accountNumber: '',
+    ifsc: '',
+    bankName: '',
+    accountType: 'Savings',
+    upiId: '',
+    submitting: false
+  });
   const LIMIT = 20;
+
+  const fetchWallet = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor/wallet`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (data.wallet) setWallet(data.wallet);
+        if (data.serviceFeeConfig) setServiceFeeConfig(data.serviceFeeConfig);
+        setWithdrawals(data.withdrawals || []);
+        if (data.bankDetails) {
+          const rawAcct = String(data.bankDetails.accountType || '').trim();
+          const normAcct = /^current$/i.test(rawAcct) ? 'Current' : 'Savings';
+          setWithdrawModal(prev => ({
+            ...prev,
+            accountHolderName: prev.accountHolderName || data.bankDetails.accountHolderName || '',
+            accountNumber: prev.accountNumber || data.bankDetails.accountNumber || '',
+            ifsc: prev.ifsc || data.bankDetails.ifsc || data.bankDetails.ifscCode || '',
+            bankName: prev.bankName || data.bankDetails.bankName || '',
+            accountType: prev.accountType || normAcct,
+            upiId: prev.upiId || data.bankDetails.upiId || ''
+          }));
+        }
+      }
+    } catch {}
+  }, [token]);
 
   const fetchPayments = useCallback(async (pg = 1) => {
     if (!token) return;
@@ -231,8 +288,50 @@ export default function VendorPayments() {
     finally { setLoading(false); }
   }, [token, statusFilter, startDate, endDate]);
 
-  useEffect(() => { setPage(1); fetchPayments(1); }, [statusFilter, startDate, endDate]);
-  useEffect(() => { fetchPayments(page); }, [page]);
+  useEffect(() => { setPage(1); fetchPayments(1); fetchWallet(); }, [statusFilter, startDate, endDate, fetchPayments, fetchWallet]);
+  useEffect(() => { fetchPayments(page); }, [page, fetchPayments]);
+
+  const handleRequestWithdrawal = async (e) => {
+    e.preventDefault();
+    const amt = Number(withdrawModal.amount);
+    if (!amt || amt <= 0) {
+      toast.error('Please enter a valid withdrawal amount');
+      return;
+    }
+    if (amt > wallet.withdrawableBalance) {
+      toast.error(`Maximum withdrawable balance is ₹${wallet.withdrawableBalance.toLocaleString('en-IN')}`);
+      return;
+    }
+    setWithdrawModal(p => ({ ...p, submitting: true }));
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/vendor/wallet/withdraw`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          amount: amt,
+          accountHolderName: withdrawModal.accountHolderName,
+          accountNumber: withdrawModal.accountNumber,
+          ifsc: withdrawModal.ifsc,
+          bankName: withdrawModal.bankName,
+          accountType: withdrawModal.accountType,
+          upiId: withdrawModal.upiId
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || 'Withdrawal request submitted!');
+        if (data.wallet) setWallet(data.wallet);
+        if (data.withdrawals) setWithdrawals(data.withdrawals);
+        setWithdrawModal(p => ({ ...p, open: false, amount: '', submitting: false }));
+      } else {
+        toast.error(data.message || 'Failed to submit withdrawal request');
+        setWithdrawModal(p => ({ ...p, submitting: false }));
+      }
+    } catch {
+      toast.error('Error submitting withdrawal request');
+      setWithdrawModal(p => ({ ...p, submitting: false }));
+    }
+  };
 
   useEffect(() => {
     const t = setTimeout(() => setSearch(searchInput), 350);
@@ -257,7 +356,136 @@ export default function VendorPayments() {
 
   return (
     <>
-      <VendorLayout title="Payments" subtitle="Service booking payment history">
+      <VendorLayout title="Wallet & Payments" subtitle="Track pending service bookings, completed earnings, withdrawable wallet balance & withdrawals">
+
+        {/* Vendor Wallet 4-Card Summary */}
+        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-5 sm:p-6 text-white shadow-lg mb-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2.5 rounded-2xl bg-white/10 border border-white/10">
+                <Wallet className="w-5 h-5 text-emerald-400" />
+              </div>
+              <div>
+                <h2 className="text-base sm:text-lg font-black tracking-tight">Vendor Earnings Wallet</h2>
+                <p className="text-[11px] text-slate-300">
+                  Paid service bookings remain in Pending until completion; once completed, earnings credit into your Withdrawable Wallet.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWithdrawModal(p => ({ ...p, open: true, amount: String(wallet.withdrawableBalance || '') }))}
+              disabled={wallet.withdrawableBalance <= 0}
+              className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:bg-white/10 disabled:text-slate-400 text-white text-xs font-black inline-flex items-center gap-2 shadow-md transition-all self-start sm:self-auto"
+            >
+              <ArrowDownToLine className="w-4 h-4" />
+              <span>Request Withdrawal</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-2xl bg-amber-500/15 border border-amber-400/30 p-4">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-amber-200">Pending (In Progress)</p>
+              <p className="text-2xl font-black text-white mt-1">₹{wallet.pendingBalance.toLocaleString('en-IN')}</p>
+              <p className="text-[10px] text-amber-200/80 mt-0.5">{wallet.pendingCount} active paid booking(s)</p>
+            </div>
+            <div className="rounded-2xl bg-blue-500/15 border border-blue-400/30 p-4">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-blue-200">Completed Earnings</p>
+              <p className="text-2xl font-black text-white mt-1">₹{wallet.completedBalance.toLocaleString('en-IN')}</p>
+              <p className="text-[10px] text-blue-200/80 mt-0.5">{wallet.completedCount} completed booking(s)</p>
+            </div>
+            <div className="rounded-2xl bg-emerald-500/20 border border-emerald-400/40 p-4">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-200">Withdrawable Balance</p>
+              <p className="text-2xl font-black text-emerald-300 mt-1">₹{wallet.withdrawableBalance.toLocaleString('en-IN')}</p>
+              <p className="text-[10px] text-emerald-200/80 mt-0.5">
+                {wallet.reservedAmount > 0 ? `₹${wallet.reservedAmount.toLocaleString('en-IN')} in pending request` : 'Ready to withdraw'}
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white/10 border border-white/15 p-4">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-300">Total Withdrawn</p>
+              <p className="text-2xl font-black text-white mt-1">₹{wallet.totalWithdrawn.toLocaleString('en-IN')}</p>
+              <p className="text-[10px] text-slate-300 mt-0.5">Paid to your bank/UPI</p>
+            </div>
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-amber-300">Active Service Platform Fee (Deducted from Wallet):</span>
+              <span className="px-2 py-0.5 rounded-lg bg-white/10 text-slate-100 text-[11px] font-semibold">
+                Default: {Number(serviceFeeConfig.defaultFeePct ?? 5)}% + {Number(serviceFeeConfig.cgst ?? 9) + Number(serviceFeeConfig.sgst ?? 9)}% GST
+              </span>
+              {(serviceFeeConfig.categoryRates || []).map((c, idx) => (
+                <span key={idx} className="px-2 py-0.5 rounded-lg bg-white/10 text-slate-100 text-[11px] font-semibold">
+                  {c.category}: {Number(c.platformFee ?? serviceFeeConfig.defaultFeePct ?? 5)}%
+                </span>
+              ))}
+            </div>
+            {wallet.totalPlatformFeeDeducted > 0 && (
+              <span className="text-rose-200 font-bold">
+                Total Fee Deducted: ₹{Number(wallet.totalPlatformFeeDeducted || 0).toLocaleString('en-IN')}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Withdrawal Requests History */}
+        {withdrawals.length > 0 && (
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-black text-gray-900">Recent Withdrawal Requests</h3>
+              <span className="text-xs font-semibold text-gray-500">{withdrawals.length} request(s)</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50 text-gray-500 uppercase font-bold border-b">
+                  <tr>
+                    <th className="px-3 py-2.5">Request ID</th>
+                    <th className="px-3 py-2.5">Date</th>
+                    <th className="px-3 py-2.5 text-right">Amount</th>
+                    <th className="px-3 py-2.5">Bank / UPI</th>
+                    <th className="px-3 py-2.5">Status</th>
+                    <th className="px-3 py-2.5">UTR / Note</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {withdrawals.slice(0, 8).map((w) => (
+                    <tr key={w._id} className="hover:bg-gray-50">
+                      <td className="px-3 py-2.5 font-mono font-bold text-primary-700">{w.requestNumber}</td>
+                      <td className="px-3 py-2.5 text-gray-600">{new Date(w.createdAt).toLocaleDateString('en-IN')}</td>
+                      <td className="px-3 py-2.5 text-right font-black text-gray-900">₹{Number(w.amount || 0).toLocaleString('en-IN')}</td>
+                      <td className="px-3 py-2.5 text-gray-600">
+                        {w.bankSnapshot?.accountNumber ? (
+                          <div>
+                            <div className="font-semibold text-gray-800">
+                              {w.bankSnapshot.bankName ? `${w.bankSnapshot.bankName} ` : ''}
+                              {w.bankSnapshot.accountType ? `(${w.bankSnapshot.accountType})` : ''}
+                            </div>
+                            <div className="text-[11px] text-gray-500">
+                              A/C ****{w.bankSnapshot.accountNumber.slice(-4)}{w.bankSnapshot.ifsc ? ` (${w.bankSnapshot.ifsc})` : ''}
+                            </div>
+                          </div>
+                        ) : w.bankSnapshot?.upiId || '—'}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          w.status === 'paid' ? 'bg-emerald-100 text-emerald-700' :
+                          w.status === 'approved' ? 'bg-blue-100 text-blue-700' :
+                          w.status === 'rejected' ? 'bg-red-100 text-red-700' :
+                          'bg-amber-100 text-amber-700'
+                        }`}>
+                          {w.status}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-gray-500">
+                        {w.transactionRef || w.rejectionReason || w.adminNote || '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         {/* Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 mb-6">
@@ -515,6 +743,120 @@ export default function VendorPayments() {
 
       {selectedBooking && (
         <PaymentDetailModal booking={selectedBooking} onClose={() => setSelectedBooking(null)} />
+      )}
+
+      {/* Request Withdrawal Modal */}
+      {withdrawModal.open && (
+        <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-gray-200">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-base font-black text-gray-900">Request Wallet Withdrawal</h3>
+                <p className="text-xs text-gray-500">
+                  Available Withdrawable Balance: <strong className="text-emerald-700">₹{wallet.withdrawableBalance.toLocaleString('en-IN')}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWithdrawModal(p => ({ ...p, open: false }))}
+                className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRequestWithdrawal} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Withdrawal Amount (₹) *</label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={wallet.withdrawableBalance}
+                  value={withdrawModal.amount}
+                  onChange={e => setWithdrawModal(p => ({ ...p, amount: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl font-black text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Account Holder</label>
+                  <input
+                    type="text"
+                    value={withdrawModal.accountHolderName}
+                    onChange={e => setWithdrawModal(p => ({ ...p, accountHolderName: e.target.value }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Bank Name</label>
+                  <input
+                    type="text"
+                    value={withdrawModal.bankName}
+                    onChange={e => setWithdrawModal(p => ({ ...p, bankName: e.target.value }))}
+                    placeholder="e.g. HDFC Bank, SBI"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Account Type</label>
+                  <select
+                    value={withdrawModal.accountType || 'Savings'}
+                    onChange={e => setWithdrawModal(p => ({ ...p, accountType: e.target.value }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white"
+                  >
+                    <option value="Savings">Savings</option>
+                    <option value="Current">Current</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">UPI ID (Optional)</label>
+                  <input
+                    type="text"
+                    value={withdrawModal.upiId}
+                    onChange={e => setWithdrawModal(p => ({ ...p, upiId: e.target.value }))}
+                    placeholder="name@upi"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Bank Account No.</label>
+                  <input
+                    type="text"
+                    value={withdrawModal.accountNumber}
+                    onChange={e => setWithdrawModal(p => ({ ...p, accountNumber: e.target.value }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">IFSC Code</label>
+                  <input
+                    type="text"
+                    value={withdrawModal.ifsc}
+                    onChange={e => setWithdrawModal(p => ({ ...p, ifsc: e.target.value.toUpperCase() }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl uppercase"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t">
+                <button
+                  type="button"
+                  onClick={() => setWithdrawModal(p => ({ ...p, open: false }))}
+                  className="px-4 py-2 rounded-xl border border-gray-300 font-bold text-gray-600 hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={withdrawModal.submitting}
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-50"
+                >
+                  {withdrawModal.submitting ? 'Submitting...' : 'Submit Withdrawal Request'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </>
   );
