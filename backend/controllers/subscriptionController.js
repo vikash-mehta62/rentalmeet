@@ -364,9 +364,11 @@ exports.getPlans = async (req, res) => {
   const role = reqRoleRaw === 'vendor' || reqRoleRaw === 'service' || reqRoleRaw === 'vendor_staff' ? 'vendor' : 'owner';
   try {
     await SubscriptionPlan.seedDefaultsIfEmpty(false, role);
-    const plans = await SubscriptionPlan.find({ isActive: true, subscriberRole: role }).sort('displayOrder').lean();
+    const plans = await SubscriptionPlan.find({ isActive: true, subscriberRole: role }).sort('displayOrder');
     if (plans && plans.length > 0) {
-      const normalizedPlans = role === 'vendor' ? plans.map(sanitizeVendorPlanPayload) : plans;
+      const normalizedPlans = role === 'vendor'
+        ? plans.map((p) => sanitizeVendorPlanPayload(p?.toObject ? p.toObject() : { ...p }))
+        : plans;
       return res.json({ success: true, subscriberRole: role, plans: normalizedPlans });
     }
     return res.json({

@@ -92,15 +92,23 @@ class SubscriptionPlanAdapter {
       if (limits.monthlyOnlineBookings === null || limits.monthlyOnlineBookings === undefined) {
         limits.monthlyOnlineBookings = isFree ? 3 : 999999;
       }
-      if (limits.monthlyOfflineBookings === null || limits.monthlyOfflineBookings === undefined) {
+      if (r === 'vendor') {
+        limits.monthlyOfflineBookings = 0;
+      } else if (limits.monthlyOfflineBookings === null || limits.monthlyOfflineBookings === undefined) {
         limits.monthlyOfflineBookings = isFree ? 3 : 999999;
       }
       if (limits.pushNotifications === undefined) {
         limits.pushNotifications = !isFree;
       }
+      const cleanFeatures = r === 'vendor'
+        ? (Array.isArray(p.features) ? p.features : base.features || [])
+            .filter((f) => !/offline\s*booking/i.test(String(f || '')))
+            .map((f) => String(f || '').replace(/Online\s*&\s*Offline\s*Bookings/gi, 'Online Bookings'))
+        : (p.features || base.features);
       return {
         ...base,
         ...p,
+        features: cleanFeatures,
         subscriberRole: r,
         _id: p._id || p.planId || String(idx + 1),
         isActive: p.isActive !== undefined ? p.isActive : true,
