@@ -107,7 +107,7 @@ export default function OwnerLayout({ children, title, subtitle }) {
       {/* Sidebar */}
       <aside className={`fixed inset-y-0 left-0 z-40 bg-white border-r border-gray-200 flex flex-col transition-all duration-300
         ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0
-        ${isCollapsed ? 'lg:w-16' : 'lg:w-56'}`}>
+        ${isCollapsed ? 'lg:w-16' : 'lg:w-64'}`}>
 
         {/* Logo */}
         <div className={`flex items-center border-b border-gray-100 px-4 py-4 ${isCollapsed ? 'justify-center' : 'justify-between'}`}>
@@ -190,7 +190,7 @@ export default function OwnerLayout({ children, title, subtitle }) {
       {sidebarOpen && <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setSidebarOpen(false)} />}
 
       {/* Main */}
-      <div className={`flex-1 flex flex-col min-h-screen min-w-0 transition-all duration-300 ${isCollapsed ? 'lg:ml-16' : 'lg:ml-56'}`}>
+      <div className={`flex-1 flex flex-col min-h-screen min-w-0 transition-all duration-300 ${isCollapsed ? 'lg:ml-16' : 'lg:ml-64'}`}>
         {/* Top bar */}
         <header className="bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3 sticky top-0 z-20">
           <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-1.5 text-gray-500 hover:bg-gray-100 rounded-lg">

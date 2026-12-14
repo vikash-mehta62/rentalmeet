@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
 import ServiceForm from '@/components/vendor/ServiceForm';
@@ -11,20 +10,17 @@ import { Lock, Sparkles, ArrowLeft } from 'lucide-react';
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
 export default function NewService() {
-  const router = useRouter();
   const { token } = useAuthStore();
   const [checking, setChecking] = useState(true);
   const [requiresUpgrade, setRequiresUpgrade] = useState(false);
 
   useEffect(() => {
-    if (!token) {
-      router.push('/login');
-      return;
-    }
+    if (!token) return;
     checkLimit();
   }, [token]);
 
   const checkLimit = async () => {
+    setChecking(true);
     try {
       const [svcRes, subRes] = await Promise.all([
         fetch(`${API_BASE}/vendor/services`, { headers: { Authorization: `Bearer ${token}` } }),
