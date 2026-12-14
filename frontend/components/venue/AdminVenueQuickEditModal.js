@@ -3573,8 +3573,8 @@ export default function AdminVenueQuickEditModal({
               </div>
 
               {/* 1. Authorised ID Proofs */}
-              <div className="p-4 bg-blue-50/70 rounded-xl border border-blue-200">
-                <h4 className="text-xs font-bold text-blue-950 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+              <div className="p-4 bg-blue-50/70 rounded-xl border border-blue-200 space-y-3">
+                <h4 className="text-xs font-bold text-blue-950 uppercase tracking-wider flex items-center gap-1.5">
                   <FileCheck className="w-4 h-4 text-blue-600" />
                   1. Authorised Person ID Proofs (Aadhaar & PAN)
                 </h4>
@@ -3609,6 +3609,84 @@ export default function AdminVenueQuickEditModal({
                       className="w-full px-3 py-2 text-xs border border-blue-200 rounded-lg bg-white font-mono font-bold uppercase"
                     />
                   </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
+                  {[
+                    {
+                      key: 'aadhaarFront',
+                      label: 'Aadhaar Front Proof',
+                      url: formData.documents.idProof?.aadhaarFrontUrl || formData.documents.idProof?.frontUrl || '',
+                      onUploaded: (url) => setFormData(prev => ({
+                        ...prev,
+                        documents: {
+                          ...prev.documents,
+                          idProof: { ...prev.documents.idProof, aadhaarFrontUrl: url, frontUrl: url }
+                        }
+                      }))
+                    },
+                    {
+                      key: 'aadhaarBack',
+                      label: 'Aadhaar Back Proof',
+                      url: formData.documents.idProof?.aadhaarBackUrl || formData.documents.idProof?.backUrl || '',
+                      onUploaded: (url) => setFormData(prev => ({
+                        ...prev,
+                        documents: {
+                          ...prev.documents,
+                          idProof: { ...prev.documents.idProof, aadhaarBackUrl: url, backUrl: url }
+                        }
+                      }))
+                    },
+                    {
+                      key: 'panDoc',
+                      label: 'PAN Card Document',
+                      url: formData.documents.idProof?.panUrl || '',
+                      onUploaded: (url) => setFormData(prev => ({
+                        ...prev,
+                        documents: {
+                          ...prev.documents,
+                          idProof: { ...prev.documents.idProof, panUrl: url }
+                        }
+                      }))
+                    }
+                  ].map((docItem) => {
+                    const isUploading = Boolean(uploadingDoc[docItem.key]);
+                    return (
+                      <div key={docItem.key} className="p-2.5 bg-white rounded-lg border border-blue-200 flex flex-col justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-gray-700">{docItem.label}</span>
+                          {docItem.url ? (
+                            <span className="text-[10px] px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full font-bold">Uploaded</span>
+                          ) : (
+                            <span className="text-[10px] px-2 py-0.5 bg-gray-100 text-gray-500 rounded-full">Missing</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <label className={`flex-1 px-2.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${isUploading ? 'opacity-60 pointer-events-none' : ''}`}>
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>{isUploading ? 'Uploading...' : (docItem.url ? 'Replace' : 'Upload')}</span>
+                            <input
+                              type="file"
+                              accept="image/*,application/pdf"
+                              disabled={isUploading}
+                              onChange={(e) => handleDocFileUpload(e.target.files?.[0], docItem.key, docItem.onUploaded)}
+                              className="hidden"
+                            />
+                          </label>
+                          {docItem.url && (
+                            <a
+                              href={docItem.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                              title="View uploaded ID proof"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
