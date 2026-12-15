@@ -90,13 +90,13 @@ export default function CvpDashboardPage() {
                 <MapPin className="w-4 h-4 text-primary-600" /> Nearby Map
               </Link>
               <Link
-                href="/cvp/venues?prefill=1"
+                href="/cvp/venues/add"
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary-500 hover:bg-primary-600 text-white font-bold text-xs shadow-sm transition-colors"
               >
                 <PlusCircle className="w-4 h-4" /> List Venue
               </Link>
               <Link
-                href="/cvp/vendors"
+                href="/cvp/vendors/add"
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-sm transition-colors"
               >
                 <PlusCircle className="w-4 h-4" /> Add Vendor

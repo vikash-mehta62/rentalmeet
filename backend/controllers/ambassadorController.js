@@ -1226,54 +1226,143 @@ function isAllowedCommercialOsmPoi(p = {}, rawName = '') {
   return false;
 }
 
+const EXCLUDED_GOOGLE_PLACE_TYPES = new Set([
+  'pet_store', 'hardware_store', 'clothing_store', 'electronics_store',
+  'grocery_store', 'supermarket', 'convenience_store', 'pharmacy', 'drugstore',
+  'hospital', 'doctor', 'dentist', 'bank', 'atm', 'gas_station', 'car_repair',
+  'car_dealer', 'beauty_salon', 'hair_care', 'real_estate_agency', 'travel_agency',
+  'insurance_agency', 'lawyer', 'accounting', 'furniture_store', 'shoe_store',
+  'jewelry_store', 'book_store', 'bicycle_store', 'home_goods_store'
+]);
+
+const CORE_VENUE_GOOGLE_TYPES = new Set([
+  'wedding_venue', 'banquet_hall', 'event_venue', 'convention_center',
+  'auditorium', 'performing_arts_theater', 'community_center', 'coworking_space',
+  'resort_hotel', 'guest_house', 'hotel', 'motel', 'lodging',
+  'restaurant', 'cafe', 'sports_complex', 'stadium', 'night_club'
+]);
+
+function mapGoogleTypesToCategory(types = [], rawName = '') {
+  const typeSet = new Set(Array.isArray(types) ? types : []);
+  const lname = String(rawName || '').toLowerCase();
+
+  if (/\b(marriage|wedding|vatika|mandap|vivah|lawn|shadi)\b/.test(lname) || typeSet.has('wedding_venue')) return 'Wedding Venue';
+  if (/\b(banquet|sabha)\b/.test(lname) || typeSet.has('banquet_hall')) return 'Banquet Hall';
+  if (/\b(conference|convention|seminar|summit)\b/.test(lname) || typeSet.has('convention_center')) return 'Conference Hall';
+  if (/\b(auditorium|theatre|theater)\b/.test(lname) || typeSet.has('auditorium') || typeSet.has('performing_arts_theater')) return 'Auditorium';
+  if (/\b(cowork|co-work|workspace|business centre|business center)\b/.test(lname) || typeSet.has('coworking_space')) return 'Co-Work Space';
+  if (/\b(training center|training centre|academy|institute)\b/.test(lname)) return 'Training Center';
+  if (/\b(farmhouse|farm house|farm|resort)\b/.test(lname) || (typeSet.has('resort_hotel') && !/\bhotel\b/.test(lname))) return 'Farm House';
+  if (/\b(turf|stadium|sports|arena|club)\b/.test(lname) || typeSet.has('sports_complex') || typeSet.has('stadium') || (typeSet.has('night_club') && !typeSet.has('restaurant'))) return 'Turf & Club';
+  if (/\b(community hall|community centre|community center|bhavan|meeting hall)\b/.test(lname) || typeSet.has('community_center')) return 'Meeting Hall';
+  if (/\b(guest house|guesthouse|dharamshala)\b/.test(lname) || typeSet.has('guest_house') || typeSet.has('hostel')) return 'Guest House';
+  if (typeSet.has('hotel') || typeSet.has('motel') || typeSet.has('lodging') || typeSet.has('resort_hotel')) return 'Hotel';
+  if (typeSet.has('restaurant') || typeSet.has('cafe') || typeSet.has('indian_restaurant') || typeSet.has('vegetarian_restaurant') || typeSet.has('fine_dining_restaurant')) return 'Restaurant';
+  if (typeSet.has('event_venue')) return 'Banquet Hall';
+  return 'Venue';
+}
+
 async function fetchGooglePlacesVenuesIfEnabled(lat, lng, radiusMeters) {
-  const apiKey = process.env.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
+  const apiKey = (process.env.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '').trim();
   if (!apiKey) return [];
-  const types = ['banquet_hall', 'event_venue', 'convention_center', 'lodging', 'restaurant'];
-  const radius = Math.min(25000, Math.max(1000, radiusMeters || 5000));
+  const maxRadiusKm = Math.min(25, Math.max(1, (radiusMeters || 5000) / 1000));
+  const radius = maxRadiusKm * 1000;
+  const fieldMask = 'places.id,places.displayName,places.types,places.location,places.formattedAddress';
+
+  const nearbyBatches = [
+    ['wedding_venue', 'banquet_hall', 'event_venue', 'convention_center'],
+    ['auditorium', 'performing_arts_theater', 'community_center'],
+    ['resort_hotel', 'guest_house', 'hotel'],
+    ['restaurant', 'cafe'],
+    ['sports_complex', 'stadium', 'night_club']
+  ];
+  const textQueries = ['marriage garden', 'coworking space', 'conference hall', 'farm house resort'];
+
   const collected = [];
+  const seen = new Set();
+  const pushPlace = (r, fallbackTag) => {
+    const pLat = Number(r.location?.latitude ?? r.geometry?.location?.lat);
+    const pLng = Number(r.location?.longitude ?? r.geometry?.location?.lng);
+    const name = String(r.displayName?.text || r.name || '').trim();
+    if (!name || !Number.isFinite(pLat) || !Number.isFinite(pLng)) return;
+    const types = Array.isArray(r.types) ? r.types : [];
+    const hasCoreVenueType = types.some((t) => CORE_VENUE_GOOGLE_TYPES.has(t));
+    if (types.some((t) => EXCLUDED_GOOGLE_PLACE_TYPES.has(t)) && !hasCoreVenueType) return;
+    const dist = haversineDistanceKm(lat, lng, pLat, pLng);
+    if (dist > maxRadiusKm) return;
+    const dk = `${normalizePlaceName(name)}:${pLat.toFixed(3)}:${pLng.toFixed(3)}`;
+    if (seen.has(dk)) return;
+    seen.add(dk);
+    collected.push({
+      id: `gplace-${r.id || r.place_id || collected.length}`,
+      name,
+      suggestedVenueType: mapGoogleTypesToCategory(types, name),
+      rawTag: types[0] || fallbackTag,
+      address: r.formattedAddress || r.vicinity || '',
+      city: '',
+      state: '',
+      pincode: '',
+      coordinates: { lat: pLat, lng: pLng },
+      distanceKm: Number(dist.toFixed(2))
+    });
+  };
+
   try {
-    const resps = await Promise.all(
-      types.map((ptype) =>
-        fetch(
-          `https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${lat},${lng}&radius=${radius}&type=${ptype}&key=${encodeURIComponent(apiKey)}`,
-          { signal: AbortSignal.timeout(3500) }
-        )
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null)
-      )
+    const nearbyPromises = nearbyBatches.map((includedTypes) =>
+      fetch('https://places.googleapis.com/v1/places:searchNearby', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': apiKey,
+          'X-Goog-FieldMask': fieldMask
+        },
+        body: JSON.stringify({
+          includedTypes,
+          maxResultCount: 15,
+          locationRestriction: {
+            circle: { center: { latitude: lat, longitude: lng }, radius }
+          }
+        }),
+        signal: AbortSignal.timeout(4500)
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)
     );
-    const seen = new Set();
-    for (let idx = 0; idx < resps.length; idx++) {
-      const json = resps[idx];
-      if (!json || json.status !== 'OK' || !Array.isArray(json.results)) continue;
-      const ptype = types[idx];
-      for (const r of json.results) {
-        const pLat = Number(r.geometry?.location?.lat);
-        const pLng = Number(r.geometry?.location?.lng);
-        const name = String(r.name || '').trim();
-        if (!name || !Number.isFinite(pLat) || !Number.isFinite(pLng)) continue;
-        const dk = `${normalizePlaceName(name)}:${pLat.toFixed(3)}:${pLng.toFixed(3)}`;
-        if (seen.has(dk)) continue;
-        seen.add(dk);
-        const cat = mapOsmTagsToCategory({
-          amenity: ptype === 'banquet_hall' ? 'banquet_hall' : ptype === 'event_venue' ? 'events_venue' : ptype === 'convention_center' ? 'conference_centre' : ptype === 'restaurant' ? 'restaurant' : '',
-          tourism: ptype === 'lodging' ? 'hotel' : ''
-        }, name);
-        collected.push({
-          id: `gplace-${r.place_id}`,
-          name,
-          suggestedVenueType: cat,
-          rawTag: ptype,
-          address: r.vicinity || '',
-          city: '',
-          state: '',
-          pincode: '',
-          coordinates: { lat: pLat, lng: pLng },
-          distanceKm: Number(haversineDistanceKm(lat, lng, pLat, pLng).toFixed(2))
-        });
-      }
-    }
+
+    const textPromises = textQueries.map((textQuery) =>
+      fetch('https://places.googleapis.com/v1/places:searchText', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': apiKey,
+          'X-Goog-FieldMask': fieldMask
+        },
+        body: JSON.stringify({
+          textQuery,
+          pageSize: 10,
+          locationBias: {
+            circle: { center: { latitude: lat, longitude: lng }, radius }
+          }
+        }),
+        signal: AbortSignal.timeout(4500)
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)
+    );
+
+    const [nearbyResps, textResps] = await Promise.all([
+      Promise.all(nearbyPromises),
+      Promise.all(textPromises)
+    ]);
+
+    nearbyResps.forEach((json, idx) => {
+      if (!json || !Array.isArray(json.places)) return;
+      json.places.forEach((p) => pushPlace(p, nearbyBatches[idx][0]));
+    });
+    textResps.forEach((json, idx) => {
+      if (!json || !Array.isArray(json.places)) return;
+      json.places.forEach((p) => pushPlace(p, textQueries[idx]));
+    });
   } catch {
     return [];
   }
@@ -1351,17 +1440,17 @@ async function fetchNominatimBoundedVenues(lat, lng, maxRadiusKm, headers) {
 
 async function fetchNearbyOsmVenues(lat, lng, radiusMeters) {
   const maxRadiusKm = Math.min(25, Math.max(1, (radiusMeters || 5000) / 1000));
-  const cacheKey = `amb:poi_v3:${lat.toFixed(3)}:${lng.toFixed(3)}:${Math.round(maxRadiusKm)}`;
+  const cacheKey = `amb:poi_v4:${lat.toFixed(3)}:${lng.toFixed(3)}:${Math.round(maxRadiusKm)}`;
   const cached = memoryCache.get(cacheKey);
   if (cached) return { places: cached, status: 'cached' };
 
   const headers = { 'User-Agent': 'RentalMeetPortal/1.0 (+https://rentalmeet.com)' };
 
   try {
-    const [googlePlaces, nomPlaces] = await Promise.all([
-      fetchGooglePlacesVenuesIfEnabled(lat, lng, maxRadiusKm * 1000),
-      fetchNominatimBoundedVenues(lat, lng, maxRadiusKm, headers)
-    ]);
+    const googlePlaces = await fetchGooglePlacesVenuesIfEnabled(lat, lng, maxRadiusKm * 1000);
+    const nomPlaces = googlePlaces.length >= 15
+      ? []
+      : await fetchNominatimBoundedVenues(lat, lng, maxRadiusKm, headers);
 
     const seen = new Set();
     const rawPlaces = [];
@@ -1462,7 +1551,7 @@ exports.getAmbassadorNearbyMap = async (req, res) => {
 
     let osmResult = { places: [], status: 'skipped' };
     if (hasGeo && includeOsm) {
-      osmResult = await fetchNearbyOsmVenues(userLat, userLng, (radiusKm > 0 ? radiusKm : 5) * 1000);
+      osmResult = await fetchNearbyOsmVenues(userLat, userLng, (radiusKm > 0 ? radiusKm : 15) * 1000);
     }
 
     // Remove OSM places already listed on RentalMeet (within 80m or matching normalized name)
@@ -1491,7 +1580,7 @@ exports.getAmbassadorNearbyMap = async (req, res) => {
         osmStatus: osmResult.status
       },
       rentalMeetVenues: rentalMeetPins.slice(0, 200),
-      unlistedNearbyVenues: unlistedNearby.slice(0, 80)
+      unlistedNearbyVenues: unlistedNearby.slice(0, 120)
     });
   } catch (error) {
     console.error('Ambassador nearby map error:', error);

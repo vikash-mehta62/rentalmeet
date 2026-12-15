@@ -189,7 +189,11 @@ exports.createVenue = async (req, res) => {
             action: 'ROLE_UPGRADE_TO_OWNER',
             role: 'owner',
             isActive: ownerUser.isActive,
-            reason: 'Upgraded during venue onboarding by ambassador',
+            reason: isCvpOnboarding
+              ? `Upgraded during venue onboarding by ${req.user.role === 'cvp_executive' ? 'Venue Executive' : 'City Partner'} (${req.user.name})`
+              : isAdminOnboarding
+                ? `Upgraded during venue onboarding by Admin (${req.user.name})`
+                : 'Upgraded during venue onboarding by ambassador',
             changedBy: {
               userId: req.user._id,
               name: req.user.name,
@@ -201,13 +205,18 @@ exports.createVenue = async (req, res) => {
           });
           await ownerUser.save();
         }
-        console.log(`[AMBASSADOR ONBOARDING] Linked venue to existing Owner user: ${ownerUser._id} (${ownerUser.phone || ownerUser.email})`);
+        console.log(`[VENUE ONBOARDING] Linked venue to existing Owner user: ${ownerUser._id} (${ownerUser.phone || ownerUser.email})`);
       } else {
         // Auto-create new Owner account
         isNewAccount = true;
         const fallbackEmail = ownerEmail || `owner.${ownerMobile || Date.now()}@rentalmeet.com`;
         autoPassword = `RM@${(ownerMobile || '1234567890').slice(-4)}${Math.floor(100 + Math.random() * 900)}`;
-        
+        const creatorLabel = isCvpOnboarding
+          ? `${req.user.role === 'cvp_executive' ? 'Venue Executive' : 'City Partner'} (${req.user.name})`
+          : isAdminOnboarding
+            ? `Admin (${req.user.name})`
+            : `Ambassador (${req.user.name})`;
+
         ownerUser = await User.create({
           name: ownerName,
           phone: ownerMobile || undefined,
@@ -220,7 +229,7 @@ exports.createVenue = async (req, res) => {
             action: 'ACCOUNT_AUTO_CREATED_ON_VENUE_ONBOARD',
             role: 'owner',
             isActive: true,
-            reason: 'Auto-created by ambassador venue registration',
+            reason: `Auto-created during venue registration by ${creatorLabel}`,
             changedBy: {
               userId: req.user._id,
               name: req.user.name,
@@ -231,7 +240,7 @@ exports.createVenue = async (req, res) => {
             timestamp: new Date()
           }]
         });
-        console.log(`[AMBASSADOR ONBOARDING] ✨ Auto-created new Owner Account: ID=${ownerUser._id}, Phone=${ownerUser.phone}, Email=${ownerUser.email}`);
+        console.log(`[VENUE ONBOARDING] ✨ Auto-created new Owner Account: ID=${ownerUser._id}, Phone=${ownerUser.phone}, Email=${ownerUser.email}`);
       }
 
       venueData.owner = ownerUser._id;
@@ -400,12 +409,18 @@ exports.createVenue = async (req, res) => {
 
     // Attach initial status history
     venueData.statusHistory = [{
-      action: isAdminOnboarding ? 'ADMIN_VENUE_CREATED' : 'VENUE_SUBMITTED',
+      action: isAdminOnboarding
+        ? 'ADMIN_VENUE_CREATED'
+        : isCvpOnboarding
+          ? 'CVP_VENUE_SUBMITTED'
+          : 'VENUE_SUBMITTED',
       status: venueData.status || (isAdminOnboarding ? 'approved' : 'pending'),
       isActive: true,
       reason: isAdminOnboarding
         ? `Onboarded directly by Admin: ${req.user.name} (${req.user.email})`
-        : (req.user.role === 'ambassador' ? 'Submitted by Ambassador' : 'Submitted by Owner'),
+        : isCvpOnboarding
+          ? `Onboarded by ${req.user.role === 'cvp_executive' ? (req.user.cvpTeamRole || 'Venue Executive') : 'City Partner'}: ${req.user.name} (${req.user.email || req.user.phone})`
+          : (req.user.role === 'ambassador' ? `Submitted by Ambassador: ${req.user.name} (${req.user.email || req.user.phone})` : 'Submitted by Owner'),
       changedBy: {
         userId: req.user._id,
         name: req.user.name,
@@ -449,27 +464,30 @@ exports.createVenue = async (req, res) => {
           console.error('[EMAIL] Failed to send owner credentials email:', emailErr.message);
         }
       }
-    } else if (isAdminOnboarding && ownerUser && ownerUser.email) {
+    } else if ((isAdminOnboarding || isCvpOnboarding) && ownerUser && ownerUser.email) {
       try {
+        const senderRoleLabel = isAdminOnboarding
+          ? `RentalMeet Admin (${req.user.name})`
+          : `${req.user.role === 'cvp_executive' ? 'RentalMeet Venue Executive' : 'RentalMeet City Partner'} (${req.user.name})`;
         await sendVenueOwnerWelcomeCredentialsEmail({
           ownerEmail: ownerUser.email,
           ownerName: ownerUser.name,
           venueName: venue.businessName,
-          ambassadorName: `RentalMeet Admin (${req.user.name})`,
+          ambassadorName: senderRoleLabel,
           ambassadorPhone: req.user.phone || '',
           loginEmail: ownerUser.email,
           temporaryPassword: autoPassword,
           isNewAccount
         });
       } catch (emailErr) {
-        console.error('[EMAIL] Failed to send owner credentials email on admin onboarding:', emailErr.message);
+        console.error('[EMAIL] Failed to send owner credentials email on onboarding:', emailErr.message);
       }
     }
 
     // Global audit log on successful creation
     logAudit(req, {
       category: 'VENUE',
-      action: isAdminOnboarding ? 'ADMIN_VENUE_CREATED' : 'VENUE_CREATED',
+      action: isAdminOnboarding ? 'ADMIN_VENUE_CREATED' : isCvpOnboarding ? 'CVP_VENUE_CREATED' : 'VENUE_CREATED',
       status: 'SUCCESS',
       targetType: 'Venue',
       targetId: venue._id,
@@ -487,6 +505,8 @@ exports.createVenue = async (req, res) => {
         ownerEmail: ownerUser?.email,
         ownerPhone: ownerUser?.phone,
         ambassadorId: venue.ambassador || null,
+        cityPartnerId: venue.cityPartner || null,
+        cityPartnerExecutiveId: venue.cityPartnerExecutive || null,
         city: venue.location?.city,
         area: venue.location?.area,
         listingSource: venue.listingSource,
@@ -512,8 +532,8 @@ exports.createVenue = async (req, res) => {
     console.log('   - Images saved:', venue.images?.length || 0);
     console.log('   - Bank details encrypted:', !!venue.bankDetails?.accountNumber);
     
-    // Notify Admin if ambassador submitted a remark on the venue
-    if (req.user.role === 'ambassador' && venue.ambassadorRemark && venue.ambassadorRemark.trim()) {
+    // Notify Admin if ambassador or CVP/executive submitted a remark on the venue
+    if ((req.user.role === 'ambassador' || isCvpOnboarding) && venue.ambassadorRemark && venue.ambassadorRemark.trim()) {
       try {
         const Notification = require('../models/Notification');
         if (!venue.ambassadorRemarkUpdatedAt) {
@@ -551,11 +571,13 @@ exports.createVenue = async (req, res) => {
       success: true,
       message: isAdminOnboarding
         ? 'Venue successfully created by Admin! Owner login credentials generated.'
-        : (req.user.role === 'ambassador'
-            ? 'Venue provisionally submitted! Owner credentials generated.'
-            : 'Venue submitted successfully. You will receive confirmation within 24-48 hours.'),
+        : isCvpOnboarding
+          ? 'Venue onboarded and submitted for Admin approval! Owner login credentials generated.'
+          : (req.user.role === 'ambassador'
+              ? 'Venue provisionally submitted! Owner credentials generated.'
+              : 'Venue submitted successfully. You will receive confirmation within 24-48 hours.'),
       venue,
-      ownerCredentials: (req.user.role === 'ambassador' || isAdminOnboarding) && ownerUser ? {
+      ownerCredentials: (req.user.role === 'ambassador' || isAdminOnboarding || isCvpOnboarding) && ownerUser ? {
         isNewAccount,
         loginId: ownerUser.email,
         email: ownerUser.email,

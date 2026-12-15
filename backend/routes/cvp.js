@@ -9,6 +9,8 @@ const { encrypt } = require('../utils/encryption');
 const { safeDecryptBankDetails } = require('../utils/encryption');
 const { CVP_TIERS, normalizeCvpCity, normalizeCvpState, getTierConfig, validateCityForTier, validateApplicantForTier } = require('../config/cvpTiers');
 const { getIstMonthKey, getIstMonthBounds } = require('../utils/cvpLedgerService');
+const { logAudit, extractClientIp } = require('../utils/auditLogger');
+const memoryCache = require('../utils/cache');
 const CityPartner = require('../models/CityPartner');
 const CityPartnerApplication = require('../models/CityPartnerApplication');
 const CityPartnerEnquiry = require('../models/CityPartnerEnquiry');
@@ -419,7 +421,7 @@ router.get('/dashboard', protect, authorize('city_partner', 'cvp_executive'), re
 
     const [partnerVenues, partnerServices] = await Promise.all([
       Venue.find(scope).select('_id businessName venueType status isVerified location.city cityPartnerExecutive createdAt').lean(),
-      VendorService.find(scope).select('_id title category status isVerified city cityPartnerExecutive createdAt').lean()
+      VendorService.find(scope).select('_id title category status isVerified city cityPartnerExecutive listedBy createdAt').lean()
     ]);
 
     const venueIds = partnerVenues.map((v) => v._id);
@@ -770,7 +772,7 @@ router.get('/vendors', protect, authorize('city_partner', 'cvp_executive'), reso
       VendorService.find(query)
         .populate('vendor', 'name email phone companyName')
         .populate('cityPartnerExecutive', 'name email role cvpTeamRole')
-        .select('title category companyName description officeAddress area city state pincode startingPrice minimumOrderPrice packages vendor cityPartnerExecutive status isVerified featuredImage images contactInfo slug createdAt')
+        .select('title category companyName description officeAddress area city state pincode startingPrice minimumOrderPrice packages vendor cityPartnerExecutive listedBy status isVerified featuredImage images contactInfo slug createdAt')
         .sort('-createdAt')
         .skip(skip)
         .limit(parsedLimit)
@@ -867,15 +869,69 @@ router.put('/vendors/:id', protect, authorize('city_partner', 'cvp_executive'), 
   }
 });
 
+// Check if vendor mobile or email already exists before onboarding
+router.get('/check-vendor-exists', protect, authorize('city_partner', 'cvp_executive'), async (req, res) => {
+  try {
+    const { mobile, email } = req.query;
+    const cleanMobile = (mobile || '').replace(/\D/g, '').slice(-10);
+    const cleanEmail = (email || '').trim().toLowerCase();
+
+    if (cleanMobile) {
+      const exists = await User.findOne({ phone: cleanMobile }).select('_id role');
+      if (exists && exists.role !== 'vendor') {
+        return res.json({
+          exists: true,
+          field: 'mobile',
+          message: `Account with mobile number ${cleanMobile} already exists under role "${exists.role}".`
+        });
+      }
+      if (exists) {
+        return res.json({
+          exists: true,
+          field: 'mobile',
+          isExistingVendor: true,
+          message: `Vendor account with mobile number ${cleanMobile} already exists.`
+        });
+      }
+    }
+
+    if (cleanEmail) {
+      const exists = await User.findOne({ email: cleanEmail }).select('_id role');
+      if (exists && exists.role !== 'vendor') {
+        return res.json({
+          exists: true,
+          field: 'email',
+          message: `Account with email address ${cleanEmail} already exists under role "${exists.role}".`
+        });
+      }
+      if (exists) {
+        return res.json({
+          exists: true,
+          field: 'email',
+          isExistingVendor: true,
+          message: `Vendor account with email address ${cleanEmail} already exists.`
+        });
+      }
+    }
+
+    return res.json({ exists: false });
+  } catch (e) {
+    res.status(500).json({ exists: false, error: e.message });
+  }
+});
+
 // CVP or CVP Executive onboards a new Vendor Service (attributes strictly to cityPartner + executive)
 router.post('/vendors', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
+  const clientIp = extractClientIp(req);
   try {
     const b = req.body || {};
     const vendorName = String(b.vendorName || b.contactInfo?.fullName || '').trim();
-    const vendorPhone = String(b.vendorPhone || b.contactInfo?.mobile || '').trim();
+    const rawPhone = String(b.vendorMobile || b.vendorPhone || b.contactInfo?.primaryMobile || b.contactInfo?.mobile || '').trim();
+    const vendorPhone = rawPhone.replace(/\D/g, '').slice(-10);
     const vendorEmail = String(b.vendorEmail || b.contactInfo?.email || '').trim().toLowerCase();
+    const vendorRole = ['owner', 'manager', 'representative'].includes(b.vendorRole) ? b.vendorRole : 'owner';
 
-    if (!b.title || !b.category || (!vendorPhone && !vendorEmail)) {
+    if (!b.title || !String(b.title).trim() || !b.category || (!vendorPhone && !vendorEmail)) {
       return res.status(400).json({
         success: false,
         message: 'Service title, category, and vendor mobile or email are required'
@@ -883,8 +939,34 @@ router.post('/vendors', protect, authorize('city_partner', 'cvp_executive'), res
     }
 
     let vendorUser = null;
-    if (vendorPhone) vendorUser = await User.findOne({ phone: vendorPhone, role: 'vendor' });
-    if (!vendorUser && vendorEmail) vendorUser = await User.findOne({ email: vendorEmail, role: 'vendor' });
+    if (vendorPhone) {
+      const existingByPhone = await User.findOne({ phone: vendorPhone });
+      if (existingByPhone) {
+        if (existingByPhone.role !== 'vendor') {
+          return res.status(400).json({
+            success: false,
+            message: `Mobile number ${vendorPhone} is already registered as "${existingByPhone.role}".`
+          });
+        }
+        vendorUser = existingByPhone;
+      }
+    }
+    if (!vendorUser && vendorEmail) {
+      const existingByEmail = await User.findOne({ email: vendorEmail });
+      if (existingByEmail) {
+        if (existingByEmail.role !== 'vendor') {
+          return res.status(400).json({
+            success: false,
+            message: `Email address ${vendorEmail} is already registered as "${existingByEmail.role}".`
+          });
+        }
+        vendorUser = existingByEmail;
+      }
+    }
+
+    const creatorRoleLabel = req.user.role === 'cvp_executive'
+      ? (req.user.cvpTeamRole || 'Venue Executive')
+      : 'City Partner';
 
     let isNewAccount = false;
     let tempPassword = '';
@@ -892,44 +974,153 @@ router.post('/vendors', protect, authorize('city_partner', 'cvp_executive'), res
       isNewAccount = true;
       tempPassword = `RM@${(vendorPhone || '8899').slice(-4)}${Math.floor(100 + Math.random() * 900)}`;
       vendorUser = await User.create({
-        name: vendorName || `${b.title} Vendor`,
+        name: vendorName || b.companyName?.trim() || `${String(b.title).trim()} Vendor`,
         phone: vendorPhone || undefined,
         email: vendorEmail || `vendor.${vendorPhone || Date.now()}@rentalmeet.com`,
         password: tempPassword,
         role: 'vendor',
-        companyName: b.companyName || b.title,
+        companyName: b.companyName?.trim() || String(b.title).trim(),
         vendorCategory: b.category,
         city: b.city || req.cvpPartner.city,
         state: b.state || req.cvpPartner.state,
+        isPhoneVerified: !!vendorPhone,
+        isEmailVerified: !!vendorEmail,
         isVerified: true,
-        isActive: true
+        isActive: true,
+        statusHistory: [{
+          action: 'ACCOUNT_AUTO_CREATED_ON_VENDOR_ONBOARD',
+          role: 'vendor',
+          isActive: true,
+          reason: `Auto-created during vendor service onboarding by ${creatorRoleLabel}: ${req.user.name} (${req.user.email || req.user.phone})`,
+          changedBy: {
+            userId: req.user._id,
+            name: req.user.name,
+            email: req.user.email,
+            role: req.user.role
+          },
+          ipAddress: clientIp,
+          timestamp: new Date()
+        }]
       });
     }
 
+    const listedByInfo = {
+      name: req.user.name,
+      role: req.user.role,
+      email: req.user.email,
+      phone: req.user.phone,
+      userId: req.user._id
+    };
+
+    const normalizeList = (val) => Array.isArray(val)
+      ? val.map((x) => String(x).trim()).filter(Boolean)
+      : (val ? String(val).split(',').map((x) => x.trim()).filter(Boolean) : []);
+
+    const cityVal = String(b.city || req.cvpPartner.city || '').trim();
+    const stateVal = String(b.state || req.cvpPartner.state || '').trim();
+
     const svc = await VendorService.create({
-      ...b,
       vendor: vendorUser._id,
-      city: b.city || req.cvpPartner.city,
-      state: b.state || req.cvpPartner.state,
+      title: String(b.title).trim(),
+      category: String(b.category).trim(),
+      companyName: String(b.companyName || vendorUser.companyName || vendorUser.name || b.title).trim(),
+      brandName: b.brandName?.trim() || undefined,
+      experienceYears: Number(b.experienceYears) || 0,
+      description: b.description?.trim() || undefined,
+      specialization: normalizeList(b.specialization),
+      tags: normalizeList(b.tags),
+      contactInfo: {
+        fullName: vendorName || vendorUser.name,
+        primaryMobile: vendorPhone || vendorUser.phone,
+        role: vendorRole
+      },
+      officeAddress: b.officeAddress?.trim() || undefined,
+      state: stateVal || undefined,
+      city: cityVal || undefined,
+      area: b.area?.trim() || undefined,
+      pincode: b.pincode?.trim() || undefined,
+      serviceableAreas: normalizeList(b.serviceableAreas).length > 0 ? normalizeList(b.serviceableAreas) : (cityVal ? [cityVal] : []),
+      website: b.website?.trim() || undefined,
+      instagram: b.instagram?.trim() || undefined,
+      facebook: b.facebook?.trim() || undefined,
+      startingPrice: Number(b.startingPrice) || 0,
+      minimumOrderPrice: Number(b.minimumOrderPrice) || Number(b.startingPrice) || 0,
+      packages: Array.isArray(b.packages) ? b.packages : [],
+      featuredImage: b.featuredImage || undefined,
+      images: Array.isArray(b.images) ? b.images : [],
+      videoLinks: Array.isArray(b.videoLinks) ? b.videoLinks : [],
+      advanceBooking: b.advanceBooking || '24h',
+      confirmationHours: Number(b.confirmationHours) || 3,
+      termsAccepted: true,
       listingSource: 'city_partner',
       cityPartner: req.cvpPartner._id,
       cityPartnerExecutive: req.user._id,
-      listedBy: {
-        name: req.user.name,
-        role: req.user.role,
-        email: req.user.email,
-        phone: req.user.phone,
-        userId: req.user._id
-      },
+      listedBy: listedByInfo,
       status: 'pending',
-      isActive: true
+      isActive: true,
+      statusHistory: [{
+        action: 'CVP_VENDOR_SUBMITTED',
+        status: 'pending',
+        isActive: true,
+        reason: `Onboarded by ${creatorRoleLabel}: ${req.user.name} (${req.user.email || req.user.phone})`,
+        changedBy: {
+          userId: req.user._id,
+          name: req.user.name,
+          email: req.user.email,
+          role: req.user.role
+        },
+        ipAddress: clientIp,
+        timestamp: new Date()
+      }]
+    });
+
+    memoryCache.del('services:categories');
+    memoryCache.delByPrefix('public:vendor-services:');
+
+    logAudit(req, {
+      category: 'VENDOR',
+      action: 'CVP_VENDOR_CREATED',
+      status: 'SUCCESS',
+      targetType: 'VendorService',
+      targetId: svc._id,
+      targetName: svc.title,
+      performedBy: {
+        userId: req.user._id,
+        name: req.user.name,
+        email: req.user.email,
+        role: req.user.role
+      },
+      newState: { status: svc.status, isActive: svc.isActive, category: svc.category },
+      details: {
+        vendorId: vendorUser._id,
+        vendorEmail: vendorUser.email,
+        vendorPhone: vendorUser.phone,
+        cityPartnerId: req.cvpPartner._id,
+        cityPartnerExecutiveId: req.user._id,
+        listedBy: listedByInfo,
+        city: svc.city,
+        state: svc.state
+      }
     });
 
     res.status(201).json({
       success: true,
       message: 'Vendor service onboarded and submitted for Admin approval!',
       service: svc,
-      vendorCredentials: isNewAccount ? { email: vendorUser.email, phone: vendorUser.phone, temporaryPassword: tempPassword } : null
+      vendorCredentials: isNewAccount ? {
+        isNewAccount: true,
+        loginId: vendorUser.email,
+        email: vendorUser.email,
+        phone: vendorUser.phone,
+        password: tempPassword,
+        temporaryPassword: tempPassword,
+        loginUrl: `${process.env.FRONTEND_URL || 'https://rentalmeet.com'}/login?role=vendor`
+      } : {
+        isNewAccount: false,
+        loginId: vendorUser.email,
+        email: vendorUser.email,
+        phone: vendorUser.phone
+      }
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

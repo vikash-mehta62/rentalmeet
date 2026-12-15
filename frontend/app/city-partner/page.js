@@ -157,8 +157,8 @@ export default function CityPartnerProgrammePage() {
               </p>
 
               <p className="text-sm sm:text-base text-slate-300 max-w-2xl leading-relaxed">
-                Represent RentalMeet exclusively in your city. Build your own team, expand the local venue &amp; service-vendor network, and earn{' '}
-                <strong className="text-white">30% of Booking Platform Fees + 20% of Paid Subscriptions</strong>.
+                Represent RentalMeet exclusively in your city. Build your own team, expand the local venue &amp; service-vendor network, and earn on{' '}
+                <strong className="text-white">Booking Platform Fees + Paid Subscriptions</strong>.
               </p>
 
               <div className="flex flex-wrap gap-2 pt-1 text-xs text-slate-300 font-semibold">
