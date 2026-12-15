@@ -21,6 +21,31 @@ const DEFAULT_VENUE_OWNER_COST_SLABS = [
 const DEFAULT_SERVICE_COST_SLABS = DEFAULT_VENUE_COST_SLABS.map((s) => ({ ...s }));
 const DEFAULT_SERVICE_VENDOR_COST_SLABS = DEFAULT_VENUE_OWNER_COST_SLABS.map((s) => ({ ...s }));
 
+const SLAB_ITEM_SCHEMA = [{
+  label:    { type: String, default: '' },
+  minCost:  { type: Number, default: 0 },
+  maxCost:  { type: Number, default: null },
+  feeType:  { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
+  feeValue: { type: Number, default: 5 },
+  cgst:     { type: Number, default: 9 },
+  sgst:     { type: Number, default: 9 },
+  isActive: { type: Boolean, default: true }
+}];
+
+const PARTNER_SLAB_ITEM_SCHEMA = [{
+  ...SLAB_ITEM_SCHEMA[0],
+  feeValue: { type: Number, default: 0 }
+}];
+
+const MULTIPLIER_RULE_FIELDS = {
+  enabled:         { type: Boolean, default: false },
+  thresholdAmount: { type: Number, default: 100000 },
+  stepAmount:      { type: Number, default: 1000 },
+  feePerStep:      { type: Number, default: 50 },
+  multiplier:      { type: Number, default: 1 },
+  maxCap:          { type: Number, default: null }
+};
+
 const platformSettingsSchema = new mongoose.Schema({
   // Venue GST Settings (for Venue Invoice)
   venueCGST: {
@@ -105,83 +130,33 @@ const platformSettingsSchema = new mongoose.Schema({
     type: Boolean,
     default: true
   },
-  venueCostSlabs: [{
-    label:    { type: String, default: '' },
-    minCost:  { type: Number, default: 0 },
-    maxCost:  { type: Number, default: null }, // null means above / infinity
-    feeType:  { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
-    feeValue: { type: Number, default: 5 },
-    cgst:     { type: Number, default: 9 },
-    sgst:     { type: Number, default: 9 },
-    isActive: { type: Boolean, default: true }
-  }],
+  venueCostSlabs: SLAB_ITEM_SCHEMA,
 
   // ── Venue Owner Cost Slabs (Deducted from Owner Wallet Payout) ──────────
   venueOwnerCostSlabsEnabled: {
     type: Boolean,
     default: true
   },
-  venueOwnerCostSlabs: [{
-    label:    { type: String, default: '' },
-    minCost:  { type: Number, default: 0 },
-    maxCost:  { type: Number, default: null },
-    feeType:  { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
-    feeValue: { type: Number, default: 0 },
-    cgst:     { type: Number, default: 9 },
-    sgst:     { type: Number, default: 9 },
-    isActive: { type: Boolean, default: true }
-  }],
+  venueOwnerCostSlabs: PARTNER_SLAB_ITEM_SCHEMA,
 
   // ── Custom High-Value / Threshold Multiplier Rule ───────────────────────
-  venueCustomMultiplierRule: {
-    enabled:         { type: Boolean, default: false },
-    thresholdAmount: { type: Number, default: 100000 },
-    stepAmount:      { type: Number, default: 1000 },
-    feePerStep:      { type: Number, default: 50 },
-    multiplier:      { type: Number, default: 1 },
-    maxCap:          { type: Number, default: null }
-  },
+  venueCustomMultiplierRule: MULTIPLIER_RULE_FIELDS,
 
   // ── Vendor Service Cost Slabs (Customer-side Platform Fee System) ───────
   serviceCostSlabsEnabled: {
     type: Boolean,
     default: true
   },
-  serviceCostSlabs: [{
-    label:    { type: String, default: '' },
-    minCost:  { type: Number, default: 0 },
-    maxCost:  { type: Number, default: null },
-    feeType:  { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
-    feeValue: { type: Number, default: 5 },
-    cgst:     { type: Number, default: 9 },
-    sgst:     { type: Number, default: 9 },
-    isActive: { type: Boolean, default: true }
-  }],
+  serviceCostSlabs: SLAB_ITEM_SCHEMA,
 
   // ── Vendor Service Deduction Slabs (Deducted from Vendor Wallet Payout) ─
   serviceVendorCostSlabsEnabled: {
     type: Boolean,
     default: true
   },
-  serviceVendorCostSlabs: [{
-    label:    { type: String, default: '' },
-    minCost:  { type: Number, default: 0 },
-    maxCost:  { type: Number, default: null },
-    feeType:  { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
-    feeValue: { type: Number, default: 0 },
-    cgst:     { type: Number, default: 9 },
-    sgst:     { type: Number, default: 9 },
-    isActive: { type: Boolean, default: true }
-  }],
+  serviceVendorCostSlabs: PARTNER_SLAB_ITEM_SCHEMA,
 
-  serviceCustomMultiplierRule: {
-    enabled:         { type: Boolean, default: false },
-    thresholdAmount: { type: Number, default: 100000 },
-    stepAmount:      { type: Number, default: 1000 },
-    feePerStep:      { type: Number, default: 50 },
-    multiplier:      { type: Number, default: 1 },
-    maxCap:          { type: Number, default: null }
-  },
+  serviceCustomMultiplierRule: MULTIPLIER_RULE_FIELDS,
   
   // Legacy fields (kept for backward compatibility)
   gstRate: {

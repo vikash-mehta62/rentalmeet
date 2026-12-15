@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuthStore } from '@/lib/store';
+import { getAccessibleNavigation } from '@/lib/permissions';
 import Link from 'next/link';
 import NotificationBell from '@/components/NotificationBell';
 import Image from 'next/image';
@@ -79,26 +80,7 @@ export default function AdminLayout({ children, title, subtitle }) {
     { name: 'Settings', href: '/admin/settings', icon: Settings, permission: 'settings', section: 'System' },
   ];
 
-  const filteredNavigation = user?.role === 'admin' 
-    ? navigation 
-    : navigation.filter(item => {
-        if (item.permission === 'addVenue') {
-          return typeof user?.permissions?.addVenue === 'boolean' ? user.permissions.addVenue : user?.permissions?.venues === true;
-        }
-        if (item.permission === 'addVendorService') {
-          return typeof user?.permissions?.addVendorService === 'boolean' ? user.permissions.addVendorService : user?.permissions?.vendorServices === true;
-        }
-        if (item.permission === 'offlineBookings') {
-          return typeof user?.permissions?.offlineBookings === 'boolean' ? user.permissions.offlineBookings : user?.permissions?.bookings === true;
-        }
-        if (item.permission === 'serviceSubscriptions') {
-          return typeof user?.permissions?.serviceSubscriptions === 'boolean' ? user.permissions.serviceSubscriptions : user?.permissions?.subscriptions === true;
-        }
-        if (item.permission === 'emailMarketing') {
-          return typeof user?.permissions?.emailMarketing === 'boolean' ? user.permissions.emailMarketing : user?.permissions?.notifications === true;
-        }
-        return Boolean(user?.permissions?.[item.permission]);
-      });
+  const filteredNavigation = getAccessibleNavigation(user, navigation);
 
   const sectionOrder = ['Overview', 'Venues', 'Services', 'System'];
   const groupedNavigation = sectionOrder

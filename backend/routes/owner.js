@@ -1511,215 +1511,26 @@ router.get('/customers', async (req, res) => {
 router.post('/push-notifications', async (req, res) => {
   try {
     const { title, body, targetAudience = 'all_customers', venueId, actionLink, imageUrl } = req.body;
-    const subInfo = await getEffectiveEntitySubscription({
-      userId: req.user._id,
-      role: 'owner',
-      venueId: venueId || null
-    });
-    const monthlyLimit = Number(subInfo?.details?.limits?.monthlyPushNotifications ?? 0);
-    if (!subInfo?.details?.limits?.pushNotifications || monthlyLimit <= 0) {
-      return res.status(403).json({
-        success: false,
-        requiresUpgrade: true,
-        currentPlan: subInfo?.plan || 'free',
-        requiredPlan: 'monthly',
-        message: 'Push Notifications are unlocked on Paid Plans (Monthly ₹499 onwards: 100–500/month). Please upgrade this venue plan.'
-      });
-    }
-
-    if (!title || !body) {
-      return res.status(400).json({ success: false, message: 'Title and message body are required' });
-    }
-
-    const OfflineBooking = require('../models/OfflineBooking');
-    const MediaEngagement = require('../models/MediaEngagement');
-    const User = require('../models/User');
-
+    const { handlePartnerPushBroadcast } = require('../utils/partnerBroadcastHelper');
     const venues = await Venue.find({ owner: req.user._id });
-    const targetVenueIds = venueId ? [venueId] : venues.map(v => v._id);
-
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-
-    const customerIdSet = new Set();
-    const addIds = (ids = []) => {
-      for (const id of ids) {
-        if (id) customerIdSet.add(String(id));
-      }
-    };
-
-    if (targetAudience === 'active_bookings') {
-      const [onlineUpcoming, offlineUpcoming] = await Promise.all([
-        Booking.find({
-          venue: { $in: targetVenueIds },
-          status: { $in: ['pending', 'confirmed'] },
-          $or: [{ endDate: { $gte: startOfToday } }, { bookingDate: { $gte: startOfToday } }]
-        }).distinct('customer'),
-        OfflineBooking.find({
-          targetType: 'venue',
-          venue: { $in: targetVenueIds },
-          bookingStatus: { $in: ['Tentative', 'Confirmed'] },
-          eventDate: { $gte: startOfToday }
-        }).distinct('customer')
-      ]);
-      addIds(onlineUpcoming);
-      addIds(offlineUpcoming);
-    } else if (targetAudience === 'followers') {
-      const followerIds = await MediaEngagement.find({
-        type: 'follow',
-        $or: [{ owner: req.user._id }, { venue: { $in: targetVenueIds } }]
-      }).distinct('user');
-      addIds(followerIds);
-    } else {
-      // 'all_customers' (Online + Offline + Followers + Venue-registered customers)
-      const [onlineCustomers, offlineCustomers, registeredCustomers, followerIds] = await Promise.all([
-        Booking.find({ venue: { $in: targetVenueIds } }).distinct('customer'),
-        OfflineBooking.find({ targetType: 'venue', venue: { $in: targetVenueIds } }).distinct('customer'),
-        User.find({ registeredByVenue: { $in: targetVenueIds }, role: 'customer' }).distinct('_id'),
-        MediaEngagement.find({
-          type: 'follow',
-          $or: [{ owner: req.user._id }, { venue: { $in: targetVenueIds } }]
-        }).distinct('user')
-      ]);
-      addIds(onlineCustomers);
-      addIds(offlineCustomers);
-      addIds(registeredCustomers);
-      addIds(followerIds);
-    }
-
-    const validCustomerIds = Array.from(customerIdSet);
-    if (validCustomerIds.length === 0) {
-      return res.status(400).json({
-        success: false,
-        noRecipients: true,
-        message: 'No eligible customers found for this venue and selected audience yet. Customers are added automatically from online bookings, offline bookings, or venue followers.'
-      });
-    }
-
-    const Notification = require('../models/Notification');
-    const { monthStart, monthEnd } = getIstMonthBounds();
-    const sentHistory = await Notification.find({
-      userId: req.user._id,
-      role: 'owner_sent_history',
-      createdAt: { $gte: monthStart, $lt: monthEnd },
-      ...(venueId ? { 'data.venueId': String(venueId) } : {})
-    }).select('data.deliveredCount').lean();
-    const usedThisMonth = (sentHistory || []).reduce((sum, n) => sum + Number(n?.data?.deliveredCount ?? 1), 0);
-    const chargeCount = Math.max(1, validCustomerIds.length);
-    if (usedThisMonth >= monthlyLimit || usedThisMonth + chargeCount > monthlyLimit) {
-      return res.status(403).json({
-        success: false,
-        limitReached: true,
-        requiresUpgrade: true,
-        currentPlan: subInfo?.plan || 'monthly',
-        monthlyLimit,
-        usedThisMonth,
-        remainingThisMonth: Math.max(0, monthlyLimit - usedThisMonth),
-        message: `Monthly Push Notification quota reached (${usedThisMonth}/${monthlyLimit} used this month on ${subInfo.details.name}). Upgrade to a higher plan for up to 500/month.`
-      });
-    }
-
-    const Device = require('../models/Device');
-    const firebase = require('../config/firebase');
-    const pushService = require('../utils/pushNotificationService');
-
     const selectedVenueObj = venueId
       ? venues.find((v) => String(v._id) === String(venueId))
       : null;
 
-    // Create notifications for all target customers
-    if (validCustomerIds.length > 0) {
-      const notifsToInsert = validCustomerIds.map(userId => ({
-        title: title.trim(),
-        body: body.trim(),
-        imageUrl: imageUrl || '',
-        userId: userId,
-        role: 'user',
-        type: 'owner_broadcast',
-        data: {
-          link: actionLink || '/venues',
-          ownerId: req.user._id,
-          venueId: venueId ? String(venueId) : null
-        }
-      }));
-      await Notification.insertMany(notifsToInsert, { ordered: false }).catch(() => {});
-    }
-
-    // Attempt real FCM push to customers' registered devices if tokens exist
-    let pushResult = { success: false, successCount: 0, failureCount: 0, reason: 'No target customers or tokens' };
-    if (validCustomerIds.length > 0) {
-      const devices = await Device.find({ userId: { $in: validCustomerIds } });
-      const tokens = devices.map(d => d.fcmToken).filter(Boolean);
-      if (tokens.length > 0) {
-        pushResult = await firebase.sendToTokens(tokens, {
-          title: title.trim(),
-          body: body.trim(),
-          imageUrl: imageUrl || '',
-          data: {
-            link: actionLink || '/venues',
-            ownerId: String(req.user._id),
-            venueId: venueId ? String(venueId) : ''
-          }
-        }).catch((e) => ({ success: false, successCount: 0, failureCount: 0, error: e.message }));
-      } else {
-        pushResult = { success: false, successCount: 0, failureCount: 0, reason: 'No tokens found' };
-      }
-    }
-
-    // Save owner record in Notification with role 'owner_sent_history' so owner can view history
-    const historyDoc = await Notification.create({
-      title: title.trim(),
-      body: body.trim(),
-      imageUrl: imageUrl || '',
-      userId: req.user._id,
-      role: 'owner_sent_history',
-      type: 'owner_broadcast',
-      data: {
-        targetAudience,
-        deliveredCount: validCustomerIds.length,
-        successCount: pushResult.successCount || 0,
-        failureCount: pushResult.failureCount || 0,
-        venueId: venueId ? String(venueId) : null,
-        venueName: selectedVenueObj?.businessName || '',
-        actionLink: actionLink || ''
-      }
-    });
-
-    await pushService.recordPushLog({
-      title: title.trim(),
-      body: body.trim(),
-      imageUrl: imageUrl || '',
-      link: actionLink || '/venues',
-      sender: req.user._id,
-      senderName: req.user.name || req.user.email || 'Venue Owner',
-      senderEmail: req.user.email || '',
-      senderRole: 'owner',
-      source: 'owner_broadcast',
-      targetType: targetAudience,
-      targetValue: selectedVenueObj?.businessName || targetAudience,
-      targetRole: 'customer',
-      venue: venueId || null,
-      venueName: selectedVenueObj?.businessName || '',
-      recipientCount: validCustomerIds.length,
-      pushResult,
-      hasInApp: validCustomerIds.length > 0,
-      legacyNotificationId: historyDoc._id,
-      data: {
-        targetAudience,
-        deliveredCount: validCustomerIds.length,
-        venueId: venueId ? String(venueId) : null
-      }
-    });
-
-    res.json({
-      success: true,
-      message: `Notification sent to ${validCustomerIds.length} customer(s) (${pushResult.successCount || 0} FCM device push, ${validCustomerIds.length} in-app)!`,
-      deliveredCount: validCustomerIds.length,
-      fcmSuccessCount: pushResult.successCount || 0,
-      fcmFailureCount: pushResult.failureCount || 0,
-      usedThisMonth: usedThisMonth + chargeCount,
-      monthlyLimit,
-      notification: historyDoc
+    return await handlePartnerPushBroadcast({
+      req,
+      res,
+      role: 'owner',
+      entities: venues,
+      entityId: venueId,
+      entityName: selectedVenueObj?.businessName || '',
+      targetAudience,
+      title,
+      body,
+      actionLink,
+      imageUrl,
+      getEffectiveEntitySubscription,
+      getIstMonthBounds
     });
   } catch (error) {
     console.error('Owner push notification error:', error);

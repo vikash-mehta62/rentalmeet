@@ -1127,203 +1127,26 @@ router.put('/enquiries/:id/status', checkVendorPermission('enquiries'), async (r
 router.post('/push-notifications', checkVendorPermission('notifications'), async (req, res) => {
   try {
     const { title, body, targetAudience = 'all_customers', serviceId, actionLink, imageUrl } = req.body;
-    const subInfo = await getEffectiveEntitySubscription({
-      userId: req.user.id,
-      role: 'vendor',
-      serviceId: serviceId || null
-    });
-    const monthlyLimit = Number(subInfo?.details?.limits?.monthlyPushNotifications ?? 0);
-    if (!subInfo?.details?.limits?.pushNotifications || monthlyLimit <= 0) {
-      return res.status(403).json({
-        success: false,
-        requiresUpgrade: true,
-        currentPlan: subInfo?.plan || 'free',
-        requiredPlan: 'monthly',
-        message: 'Push Notifications are unlocked on Paid Plans (Monthly ₹499 onwards: 100–500/month). Please upgrade this service plan.'
-      });
-    }
-    if (!title || !body) {
-      return res.status(400).json({ success: false, message: 'Title and message body are required' });
-    }
-
-    const ServiceBooking = require('../models/ServiceBooking');
-    const OfflineBooking = require('../models/OfflineBooking');
-    const MediaEngagement = require('../models/MediaEngagement');
-    const Notification = require('../models/Notification');
-    const Device = require('../models/Device');
-    const firebase = require('../config/firebase');
-    const pushService = require('../utils/pushNotificationService');
-
+    const { handlePartnerPushBroadcast } = require('../utils/partnerBroadcastHelper');
     const services = await VendorService.find({ vendor: req.user.id });
-    const targetServiceIds = serviceId ? [serviceId] : services.map(s => s._id);
-
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-
-    const customerIdSet = new Set();
-    const addIds = (ids = []) => {
-      for (const id of ids) {
-        if (id) customerIdSet.add(String(id));
-      }
-    };
-
-    if (targetAudience === 'active_bookings') {
-      const [onlineUpcoming, offlineUpcoming] = await Promise.all([
-        ServiceBooking.find({
-          service: { $in: targetServiceIds },
-          status: { $in: ['pending', 'confirmed'] },
-          eventDate: { $gte: startOfToday }
-        }).distinct('customer'),
-        OfflineBooking.find({
-          targetType: 'service',
-          service: { $in: targetServiceIds },
-          bookingStatus: { $in: ['Tentative', 'Confirmed'] },
-          eventDate: { $gte: startOfToday }
-        }).distinct('customer')
-      ]);
-      addIds(onlineUpcoming);
-      addIds(offlineUpcoming);
-    } else if (targetAudience === 'followers') {
-      const followerIds = await MediaEngagement.find({
-        type: 'follow',
-        $or: [{ owner: req.user._id }, { venue: { $in: targetServiceIds } }]
-      }).distinct('user');
-      addIds(followerIds);
-    } else {
-      const [onlineCustomers, offlineCustomers, followerIds] = await Promise.all([
-        ServiceBooking.find({ service: { $in: targetServiceIds } }).distinct('customer'),
-        OfflineBooking.find({ targetType: 'service', service: { $in: targetServiceIds } }).distinct('customer'),
-        MediaEngagement.find({
-          type: 'follow',
-          $or: [{ owner: req.user._id }, { venue: { $in: targetServiceIds } }]
-        }).distinct('user')
-      ]);
-      addIds(onlineCustomers);
-      addIds(offlineCustomers);
-      addIds(followerIds);
-    }
-
-    const validCustomerIds = Array.from(customerIdSet);
-    if (validCustomerIds.length === 0) {
-      return res.status(400).json({
-        success: false,
-        noRecipients: true,
-        message: 'No eligible customers found for this service and audience yet.'
-      });
-    }
-
-    const { monthStart, monthEnd } = getIstMonthBounds();
-    const sentHistory = await Notification.find({
-      userId: req.user._id,
-      role: 'vendor_sent_history',
-      createdAt: { $gte: monthStart, $lt: monthEnd },
-      ...(serviceId ? { 'data.serviceId': String(serviceId) } : {})
-    }).select('data.deliveredCount').lean();
-    const usedThisMonth = (sentHistory || []).reduce((sum, n) => sum + Number(n?.data?.deliveredCount ?? 1), 0);
-    const chargeCount = Math.max(1, validCustomerIds.length);
-    if (usedThisMonth >= monthlyLimit || usedThisMonth + chargeCount > monthlyLimit) {
-      return res.status(403).json({
-        success: false,
-        limitReached: true,
-        requiresUpgrade: true,
-        currentPlan: subInfo?.plan || 'monthly',
-        monthlyLimit,
-        usedThisMonth,
-        remainingThisMonth: Math.max(0, monthlyLimit - usedThisMonth),
-        message: `Monthly Push Notification quota reached (${usedThisMonth}/${monthlyLimit} used this month on ${subInfo.details.name}).`
-      });
-    }
-
     const selectedServiceObj = serviceId
-      ? services.find(s => String(s._id) === String(serviceId))
+      ? services.find((s) => String(s._id) === String(serviceId))
       : null;
 
-    if (validCustomerIds.length > 0) {
-      const notifs = validCustomerIds.map(uid => ({
-        title: title.trim(),
-        body: body.trim(),
-        imageUrl: imageUrl || '',
-        userId: uid,
-        role: 'user',
-        type: 'vendor_broadcast',
-        data: {
-          link: actionLink || '/services',
-          vendorId: req.user._id,
-          serviceId: serviceId ? String(serviceId) : null
-        }
-      }));
-      await Notification.insertMany(notifs, { ordered: false }).catch(() => {});
-    }
-
-    let pushResult = { success: false, successCount: 0, failureCount: 0, reason: 'No target customers or tokens' };
-    if (validCustomerIds.length > 0) {
-      const devices = await Device.find({ userId: { $in: validCustomerIds } });
-      const tokens = devices.map(d => d.fcmToken).filter(Boolean);
-      if (tokens.length > 0) {
-        pushResult = await firebase.sendToTokens(tokens, {
-          title: title.trim(),
-          body: body.trim(),
-          imageUrl: imageUrl || '',
-          data: {
-            link: actionLink || '/services',
-            vendorId: String(req.user._id),
-            serviceId: serviceId ? String(serviceId) : ''
-          }
-        }).catch((e) => ({ success: false, successCount: 0, failureCount: 0, error: e.message }));
-      }
-    }
-
-    const historyDoc = await Notification.create({
-      title: title.trim(),
-      body: body.trim(),
-      imageUrl: imageUrl || '',
-      userId: req.user._id,
-      role: 'vendor_sent_history',
-      type: 'vendor_broadcast',
-      data: {
-        targetAudience,
-        deliveredCount: validCustomerIds.length,
-        successCount: pushResult.successCount || 0,
-        failureCount: pushResult.failureCount || 0,
-        serviceId: serviceId ? String(serviceId) : null,
-        serviceName: selectedServiceObj?.title || '',
-        actionLink: actionLink || ''
-      }
-    });
-
-    await pushService.recordPushLog({
-      title: title.trim(),
-      body: body.trim(),
-      imageUrl: imageUrl || '',
-      link: actionLink || '/services',
-      sender: req.user._id,
-      senderName: req.user.name || req.user.email || 'Vendor',
-      senderEmail: req.user.email || '',
-      senderRole: 'vendor',
-      source: 'vendor_broadcast',
-      targetType: targetAudience,
-      targetValue: selectedServiceObj?.title || targetAudience,
-      targetRole: 'customer',
-      recipientCount: validCustomerIds.length,
-      pushResult,
-      hasInApp: validCustomerIds.length > 0,
-      legacyNotificationId: historyDoc._id,
-      data: {
-        targetAudience,
-        deliveredCount: validCustomerIds.length,
-        serviceId: serviceId ? String(serviceId) : null
-      }
-    }).catch(() => {});
-
-    res.json({
-      success: true,
-      message: `Notification sent to ${validCustomerIds.length} customer(s) (${pushResult.successCount || 0} FCM device push, ${validCustomerIds.length} in-app)!`,
-      deliveredCount: validCustomerIds.length,
-      fcmSuccessCount: pushResult.successCount || 0,
-      fcmFailureCount: pushResult.failureCount || 0,
-      usedThisMonth: usedThisMonth + chargeCount,
-      monthlyLimit,
-      notification: historyDoc
+    return await handlePartnerPushBroadcast({
+      req,
+      res,
+      role: 'vendor',
+      entities: services,
+      entityId: serviceId,
+      entityName: selectedServiceObj?.title || '',
+      targetAudience,
+      title,
+      body,
+      actionLink,
+      imageUrl,
+      getEffectiveEntitySubscription,
+      getIstMonthBounds
     });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });

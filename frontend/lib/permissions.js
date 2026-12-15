@@ -1,19 +1,16 @@
+const PERMISSION_FALLBACKS = {
+  addVenue: 'venues',
+  addVendorService: 'vendorServices',
+  offlineBookings: 'bookings',
+  serviceSubscriptions: 'subscriptions',
+  emailMarketing: 'notifications'
+};
+
 // Check if user has permission to access a specific page
 const evalSinglePerm = (perms, perm) => {
-  if (perm === 'addVenue') {
-    return typeof perms?.addVenue === 'boolean' ? perms.addVenue : perms?.venues === true;
-  }
-  if (perm === 'addVendorService') {
-    return typeof perms?.addVendorService === 'boolean' ? perms.addVendorService : perms?.vendorServices === true;
-  }
-  if (perm === 'offlineBookings') {
-    return typeof perms?.offlineBookings === 'boolean' ? perms.offlineBookings : perms?.bookings === true;
-  }
-  if (perm === 'serviceSubscriptions') {
-    return typeof perms?.serviceSubscriptions === 'boolean' ? perms.serviceSubscriptions : perms?.subscriptions === true;
-  }
-  if (perm === 'emailMarketing') {
-    return typeof perms?.emailMarketing === 'boolean' ? perms.emailMarketing : perms?.notifications === true;
+  const fallback = PERMISSION_FALLBACKS[perm];
+  if (fallback && typeof perms?.[perm] !== 'boolean') {
+    return perms?.[fallback] === true;
   }
   return perms?.[perm] === true;
 };
