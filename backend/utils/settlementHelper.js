@@ -40,15 +40,9 @@ const calculateServicePayout = (booking) => {
   const serviceCGST = pricing.serviceCGST || pricing.serviceCgst || (pricing.cgstPct ? Math.round(subtotal * pricing.cgstPct / 100) : 0);
   const serviceSGST = pricing.serviceSGST || pricing.serviceSgst || (pricing.sgstPct ? Math.round(subtotal * pricing.sgstPct / 100) : 0);
   const serviceTotal = subtotal + serviceCGST + serviceSGST;
+  const vendorFeeTotal = Number(pricing.vendorPlatformFee || 0) + Number(pricing.vendorPlatformFeeGST || 0);
   const discount = booking.coupon?.discountAmount || pricing.discount || 0;
-  // phase2 work: check for coupon sponsorship type
-  // const isVendorSponsored = booking.coupon?.isVendorSponsored || false;
-  // if (isVendorSponsored) {
-  //   return Math.round(Math.max(0, serviceTotal - discount));
-  // } else {
-  //   return Math.round(serviceTotal);
-  // }
-  return Math.round(Math.max(0, serviceTotal - discount));
+  return Math.round(Math.max(0, serviceTotal - vendorFeeTotal - discount));
 };
 
 exports.settleBooking = async (bookingId, bookingType, manualOptions = null) => {

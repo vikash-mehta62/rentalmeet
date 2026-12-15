@@ -842,13 +842,17 @@ async function computeVendorWallet(vendorId) {
   let pendingCount = 0;
   let completedCount = 0;
   let totalPlatformFeeDeducted = 0;
+  let totalVendorFeeDeducted = 0;
 
   for (const b of paidBookings) {
     const total = Number(b.pricing?.total ?? b.amount ?? 0);
     const fee = Number(b.pricing?.platformFee ?? 0);
     const feeGst = Number(b.pricing?.platformFeeGST ?? 0);
-    const netEarning = Math.max(total - fee - feeGst, 0);
+    const vendorFee = Number(b.pricing?.vendorPlatformFee ?? 0);
+    const vendorFeeGst = Number(b.pricing?.vendorPlatformFeeGST ?? 0);
+    const netEarning = Math.max(total - fee - feeGst - vendorFee - vendorFeeGst, 0);
     totalPlatformFeeDeducted += (fee + feeGst);
+    totalVendorFeeDeducted += (vendorFee + vendorFeeGst);
 
     if (b.status === 'completed') {
       completedBalance += netEarning;
@@ -886,9 +890,13 @@ async function computeVendorWallet(vendorId) {
       reservedAmount,
       totalWithdrawn,
       totalPlatformFeeDeducted: Math.round(totalPlatformFeeDeducted),
+      totalVendorFeeDeducted: Math.round(totalVendorFeeDeducted),
       pendingCount,
       completedCount
     },
+    serviceVendorCostSlabs: (platformSettings?.serviceVendorCostSlabsEnabled !== false)
+      ? (platformSettings?.serviceVendorCostSlabs || []).filter((s) => s && s.isActive !== false)
+      : [],
     serviceFeeConfig: {
       defaultFeePct: Number(platformSettings?.servicePlatformFee ?? 5),
       cgst: Number(platformSettings?.servicePlatformCGST ?? 9),
@@ -1139,6 +1147,8 @@ router.post('/push-notifications', checkVendorPermission('notifications'), async
     }
 
     const ServiceBooking = require('../models/ServiceBooking');
+    const OfflineBooking = require('../models/OfflineBooking');
+    const MediaEngagement = require('../models/MediaEngagement');
     const Notification = require('../models/Notification');
     const Device = require('../models/Device');
     const firebase = require('../config/firebase');
@@ -1146,8 +1156,61 @@ router.post('/push-notifications', checkVendorPermission('notifications'), async
 
     const services = await VendorService.find({ vendor: req.user.id });
     const targetServiceIds = serviceId ? [serviceId] : services.map(s => s._id);
-    const customers = await ServiceBooking.find({ service: { $in: targetServiceIds } }).distinct('customer');
-    const validCustomerIds = customers.filter(Boolean);
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const customerIdSet = new Set();
+    const addIds = (ids = []) => {
+      for (const id of ids) {
+        if (id) customerIdSet.add(String(id));
+      }
+    };
+
+    if (targetAudience === 'active_bookings') {
+      const [onlineUpcoming, offlineUpcoming] = await Promise.all([
+        ServiceBooking.find({
+          service: { $in: targetServiceIds },
+          status: { $in: ['pending', 'confirmed'] },
+          eventDate: { $gte: startOfToday }
+        }).distinct('customer'),
+        OfflineBooking.find({
+          targetType: 'service',
+          service: { $in: targetServiceIds },
+          bookingStatus: { $in: ['Tentative', 'Confirmed'] },
+          eventDate: { $gte: startOfToday }
+        }).distinct('customer')
+      ]);
+      addIds(onlineUpcoming);
+      addIds(offlineUpcoming);
+    } else if (targetAudience === 'followers') {
+      const followerIds = await MediaEngagement.find({
+        type: 'follow',
+        $or: [{ owner: req.user._id }, { venue: { $in: targetServiceIds } }]
+      }).distinct('user');
+      addIds(followerIds);
+    } else {
+      const [onlineCustomers, offlineCustomers, followerIds] = await Promise.all([
+        ServiceBooking.find({ service: { $in: targetServiceIds } }).distinct('customer'),
+        OfflineBooking.find({ targetType: 'service', service: { $in: targetServiceIds } }).distinct('customer'),
+        MediaEngagement.find({
+          type: 'follow',
+          $or: [{ owner: req.user._id }, { venue: { $in: targetServiceIds } }]
+        }).distinct('user')
+      ]);
+      addIds(onlineCustomers);
+      addIds(offlineCustomers);
+      addIds(followerIds);
+    }
+
+    const validCustomerIds = Array.from(customerIdSet);
+    if (validCustomerIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        noRecipients: true,
+        message: 'No eligible customers found for this service and audience yet.'
+      });
+    }
 
     const { monthStart, monthEnd } = getIstMonthBounds();
     const sentHistory = await Notification.find({
@@ -1254,8 +1317,10 @@ router.post('/push-notifications', checkVendorPermission('notifications'), async
 
     res.json({
       success: true,
-      message: `Notification sent successfully to ${validCustomerIds.length} customer(s)!`,
+      message: `Notification sent to ${validCustomerIds.length} customer(s) (${pushResult.successCount || 0} FCM device push, ${validCustomerIds.length} in-app)!`,
       deliveredCount: validCustomerIds.length,
+      fcmSuccessCount: pushResult.successCount || 0,
+      fcmFailureCount: pushResult.failureCount || 0,
       usedThisMonth: usedThisMonth + chargeCount,
       monthlyLimit,
       notification: historyDoc

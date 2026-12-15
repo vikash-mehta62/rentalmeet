@@ -202,8 +202,14 @@ export default function VendorPushNotificationsPage() {
                   <div key={h._id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
                     <div className="text-xs font-bold text-slate-900">{h.title}</div>
                     <div className="text-[11px] text-slate-600">{h.body}</div>
-                    <div className="text-[10px] text-slate-400 flex justify-between pt-1">
-                      <span>Delivered: {h.data?.deliveredCount ?? 0}</span>
+                    <div className="text-[10px] text-slate-500 flex items-center justify-between pt-1">
+                      <span>
+                        Delivered: {h.data?.deliveredCount ?? 0}
+                        {Number(h.data?.successCount || 0) > 0 ? ` (${h.data.successCount} FCM)` : ''}
+                      </span>
+                      <span className={`px-1.5 py-0.5 rounded font-bold ${Number(h.data?.deliveredCount || 0) > 0 ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
+                        {Number(h.data?.deliveredCount || 0) > 0 ? 'Delivered' : 'No Recipients'}
+                      </span>
                       <span>{new Date(h.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}</span>
                     </div>
                   </div>

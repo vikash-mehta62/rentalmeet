@@ -117,7 +117,7 @@ export default function CvpEarningsPage() {
                   <th className="px-4 py-3">Type</th>
                   <th className="px-4 py-3">Details / Executive</th>
                   <th className="px-4 py-3">Status / UTR</th>
-                  <th className="px-4 py-3">Base Fee</th>
+                  <th className="px-4 py-3">Platform Fee</th>
                   <th className="px-4 py-3">Share</th>
                   <th className="px-4 py-3 text-right">Amount</th>
                 </tr>

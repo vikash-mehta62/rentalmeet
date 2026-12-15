@@ -180,11 +180,24 @@ exports.checkPermission = (permission) => {
     if (req.user.role === 'subadmin') {
       const perms = req.user.permissions || {};
       const required = Array.isArray(permission) ? permission : [permission];
-      const hasPerm = required.some((perm) => (
-        perm === 'addVenue'
-          ? (typeof perms.addVenue === 'boolean' ? perms.addVenue : perms.venues === true)
-          : perms[perm] === true
-      ));
+      const hasPerm = required.some((perm) => {
+        if (perm === 'addVenue') {
+          return typeof perms.addVenue === 'boolean' ? perms.addVenue : perms.venues === true;
+        }
+        if (perm === 'addVendorService') {
+          return typeof perms.addVendorService === 'boolean' ? perms.addVendorService : perms.vendorServices === true;
+        }
+        if (perm === 'offlineBookings') {
+          return typeof perms.offlineBookings === 'boolean' ? perms.offlineBookings : perms.bookings === true;
+        }
+        if (perm === 'serviceSubscriptions') {
+          return typeof perms.serviceSubscriptions === 'boolean' ? perms.serviceSubscriptions : perms.subscriptions === true;
+        }
+        if (perm === 'emailMarketing') {
+          return typeof perms.emailMarketing === 'boolean' ? perms.emailMarketing : perms.notifications === true;
+        }
+        return perms[perm] === true;
+      });
 
       if (!hasPerm) {
         return res.status(403).json({

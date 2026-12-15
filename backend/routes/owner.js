@@ -1531,12 +1531,70 @@ router.post('/push-notifications', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Title and message body are required' });
     }
 
+    const OfflineBooking = require('../models/OfflineBooking');
+    const MediaEngagement = require('../models/MediaEngagement');
+    const User = require('../models/User');
+
     const venues = await Venue.find({ owner: req.user._id });
     const targetVenueIds = venueId ? [venueId] : venues.map(v => v._id);
 
-    // Find customer users who booked these venues
-    const bookings = await Booking.find({ venue: { $in: targetVenueIds } }).distinct('customer');
-    const validCustomerIds = bookings.filter(Boolean);
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const customerIdSet = new Set();
+    const addIds = (ids = []) => {
+      for (const id of ids) {
+        if (id) customerIdSet.add(String(id));
+      }
+    };
+
+    if (targetAudience === 'active_bookings') {
+      const [onlineUpcoming, offlineUpcoming] = await Promise.all([
+        Booking.find({
+          venue: { $in: targetVenueIds },
+          status: { $in: ['pending', 'confirmed'] },
+          $or: [{ endDate: { $gte: startOfToday } }, { bookingDate: { $gte: startOfToday } }]
+        }).distinct('customer'),
+        OfflineBooking.find({
+          targetType: 'venue',
+          venue: { $in: targetVenueIds },
+          bookingStatus: { $in: ['Tentative', 'Confirmed'] },
+          eventDate: { $gte: startOfToday }
+        }).distinct('customer')
+      ]);
+      addIds(onlineUpcoming);
+      addIds(offlineUpcoming);
+    } else if (targetAudience === 'followers') {
+      const followerIds = await MediaEngagement.find({
+        type: 'follow',
+        $or: [{ owner: req.user._id }, { venue: { $in: targetVenueIds } }]
+      }).distinct('user');
+      addIds(followerIds);
+    } else {
+      // 'all_customers' (Online + Offline + Followers + Venue-registered customers)
+      const [onlineCustomers, offlineCustomers, registeredCustomers, followerIds] = await Promise.all([
+        Booking.find({ venue: { $in: targetVenueIds } }).distinct('customer'),
+        OfflineBooking.find({ targetType: 'venue', venue: { $in: targetVenueIds } }).distinct('customer'),
+        User.find({ registeredByVenue: { $in: targetVenueIds }, role: 'customer' }).distinct('_id'),
+        MediaEngagement.find({
+          type: 'follow',
+          $or: [{ owner: req.user._id }, { venue: { $in: targetVenueIds } }]
+        }).distinct('user')
+      ]);
+      addIds(onlineCustomers);
+      addIds(offlineCustomers);
+      addIds(registeredCustomers);
+      addIds(followerIds);
+    }
+
+    const validCustomerIds = Array.from(customerIdSet);
+    if (validCustomerIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        noRecipients: true,
+        message: 'No eligible customers found for this venue and selected audience yet. Customers are added automatically from online bookings, offline bookings, or venue followers.'
+      });
+    }
 
     const Notification = require('../models/Notification');
     const { monthStart, monthEnd } = getIstMonthBounds();
@@ -1655,8 +1713,10 @@ router.post('/push-notifications', async (req, res) => {
 
     res.json({
       success: true,
-      message: `Notification sent successfully to ${validCustomerIds.length} customer(s)!`,
+      message: `Notification sent to ${validCustomerIds.length} customer(s) (${pushResult.successCount || 0} FCM device push, ${validCustomerIds.length} in-app)!`,
       deliveredCount: validCustomerIds.length,
+      fcmSuccessCount: pushResult.successCount || 0,
+      fcmFailureCount: pushResult.failureCount || 0,
       usedThisMonth: usedThisMonth + chargeCount,
       monthlyLimit,
       notification: historyDoc

@@ -2026,6 +2026,8 @@ export default function AdminVenueQuickEditModal({
                                       className="flex-1 px-1.5 py-1 text-[11px] border border-gray-300 rounded-lg bg-white font-medium"
                                     >
                                       <option value="Fixed">Fixed</option>
+                                      <option value="Per Use">Per Use</option>
+                                      <option value="Per Unit">Per Unit</option>
                                       <option value="Per Hour">Per Hour</option>
                                       <option value="Per Person">Per Person</option>
                                     </select>

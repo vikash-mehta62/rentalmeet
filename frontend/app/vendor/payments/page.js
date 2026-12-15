@@ -224,6 +224,7 @@ export default function VendorPayments() {
     sgst: 9,
     categoryRates: []
   });
+  const [serviceVendorCostSlabs, setServiceVendorCostSlabs] = useState([]);
   const [withdrawals, setWithdrawals] = useState([]);
   const [withdrawModal, setWithdrawModal] = useState({
     open: false,
@@ -248,6 +249,7 @@ export default function VendorPayments() {
       if (data.success) {
         if (data.wallet) setWallet(data.wallet);
         if (data.serviceFeeConfig) setServiceFeeConfig(data.serviceFeeConfig);
+        if (Array.isArray(data.serviceVendorCostSlabs)) setServiceVendorCostSlabs(data.serviceVendorCostSlabs);
         setWithdrawals(data.withdrawals || []);
         if (data.bankDetails) {
           const rawAcct = String(data.bankDetails.accountType || '').trim();
@@ -410,19 +412,34 @@ export default function VendorPayments() {
 
           <div className="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-bold text-amber-300">Active Service Platform Fee (Deducted from Wallet):</span>
-              <span className="px-2 py-0.5 rounded-lg bg-white/10 text-slate-100 text-[11px] font-semibold">
-                Default: {Number(serviceFeeConfig.defaultFeePct ?? 5)}% + {Number(serviceFeeConfig.cgst ?? 9) + Number(serviceFeeConfig.sgst ?? 9)}% GST
-              </span>
-              {(serviceFeeConfig.categoryRates || []).map((c, idx) => (
-                <span key={idx} className="px-2 py-0.5 rounded-lg bg-white/10 text-slate-100 text-[11px] font-semibold">
-                  {c.category}: {Number(c.platformFee ?? serviceFeeConfig.defaultFeePct ?? 5)}%
-                </span>
-              ))}
+              {serviceVendorCostSlabs.length > 0 ? (
+                <>
+                  <span className="font-bold text-amber-300">Active Service Fee Slabs (Deducted from Wallet):</span>
+                  {[...serviceVendorCostSlabs]
+                    .sort((a, b) => Number(a.minCost || 0) - Number(b.minCost || 0))
+                    .map((s, idx) => (
+                      <span key={idx} className="px-2 py-0.5 rounded-lg bg-white/10 text-slate-100 text-[11px] font-semibold">
+                        {s.label || `₹${Number(s.minCost || 0).toLocaleString('en-IN')}+`}: {s.feeType === 'fixed' ? `₹${Number(s.feeValue || 0).toLocaleString('en-IN')}` : `${Number(s.feeValue || 0)}%`}
+                      </span>
+                    ))}
+                </>
+              ) : (
+                <>
+                  <span className="font-bold text-amber-300">Active Service Platform Fee (Deducted from Wallet):</span>
+                  <span className="px-2 py-0.5 rounded-lg bg-white/10 text-slate-100 text-[11px] font-semibold">
+                    Default: {Number(serviceFeeConfig.defaultFeePct ?? 5)}% + {Number(serviceFeeConfig.cgst ?? 9) + Number(serviceFeeConfig.sgst ?? 9)}% GST
+                  </span>
+                  {(serviceFeeConfig.categoryRates || []).map((c, idx) => (
+                    <span key={idx} className="px-2 py-0.5 rounded-lg bg-white/10 text-slate-100 text-[11px] font-semibold">
+                      {c.category}: {Number(c.platformFee ?? serviceFeeConfig.defaultFeePct ?? 5)}%
+                    </span>
+                  ))}
+                </>
+              )}
             </div>
-            {wallet.totalPlatformFeeDeducted > 0 && (
+            {(wallet.totalVendorFeeDeducted > 0 || wallet.totalPlatformFeeDeducted > 0) && (
               <span className="text-rose-200 font-bold">
-                Total Fee Deducted: ₹{Number(wallet.totalPlatformFeeDeducted || 0).toLocaleString('en-IN')}
+                Total Fee Deducted: ₹{Number((wallet.totalVendorFeeDeducted > 0 ? wallet.totalVendorFeeDeducted : wallet.totalPlatformFeeDeducted) || 0).toLocaleString('en-IN')}
               </span>
             )}
           </div>

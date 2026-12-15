@@ -9,6 +9,7 @@ import {
   FileText, Printer, ArrowRight, CreditCard, Check, AlertTriangle, History, X
 } from 'lucide-react';
 import AdminLayout from '@/components/admin/AdminLayout';
+import PermissionGuard from '@/components/admin/PermissionGuard';
 import StateCityFilter from '@/components/common/StateCityFilter';
 import { getMergedVenueTypeOptions, matchesVenueTypeFilter, useVenueTypes } from '@/lib/venueCategories';
 import toast from 'react-hot-toast';
@@ -219,6 +220,7 @@ export default function AdminOfflineBookingsPage() {
 
   return (
     <AdminLayout title="Venue Offline Bookings" subtitle="Admin overview of direct & walk-in bookings across all venues">
+      <PermissionGuard permission="offlineBookings">
       <style jsx global>{`
         @media print {
           body * {
@@ -932,6 +934,7 @@ export default function AdminOfflineBookingsPage() {
         </div>
       )}
 
+      </PermissionGuard>
     </AdminLayout>
   );
 }

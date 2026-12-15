@@ -180,6 +180,7 @@ const userSchema = new mongoose.Schema({
     addVenue:             { type: Boolean, default: false },
     venueTypes:           { type: Boolean, default: false },
     bookings:             { type: Boolean, default: false },
+    offlineBookings:      { type: Boolean, default: false },
     payments:             { type: Boolean, default: false },
     coupons:              { type: Boolean, default: false },
     quotations:           { type: Boolean, default: false },
@@ -191,6 +192,7 @@ const userSchema = new mongoose.Schema({
     vendorPayments:       { type: Boolean, default: false },
     vendorCoupons:        { type: Boolean, default: false },
     serviceBookings:      { type: Boolean, default: false },
+    serviceSubscriptions: { type: Boolean, default: false },
     serviceQuotations:    { type: Boolean, default: false },
     // System section
     heroSlides:           { type: Boolean, default: false },
@@ -207,6 +209,7 @@ const userSchema = new mongoose.Schema({
     chatbot:              { type: Boolean, default: false },
     settings:             { type: Boolean, default: false },
     notifications:        { type: Boolean, default: false },
+    emailMarketing:       { type: Boolean, default: false },
     analytics:            { type: Boolean, default: false },
     authImages:           { type: Boolean, default: false },
     ambassadors:          { type: Boolean, default: false },

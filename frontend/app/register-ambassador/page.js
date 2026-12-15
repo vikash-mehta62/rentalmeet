@@ -153,6 +153,34 @@ export default function RegisterAmbassadorPage() {
     [selectedStateCode]
   );
 
+  // Prefill basic contact fields when redirected from /ambassador-program quick form
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const qs = new URLSearchParams(window.location.search);
+    const qName = qs.get('name')?.trim();
+    const qPhone = qs.get('phone')?.trim();
+    const qEmail = qs.get('email')?.trim();
+    const qState = qs.get('state')?.trim();
+    const qCity = qs.get('city')?.trim();
+    if (!qName && !qPhone && !qEmail && !qState && !qCity) return;
+
+    let matchedIso = '';
+    if (qState) {
+      const st = stateOptions.find((s) => s.name.toLowerCase() === qState.toLowerCase());
+      if (st) matchedIso = st.isoCode;
+    }
+    if (matchedIso) setSelectedStateCode(matchedIso);
+
+    setFormData((prev) => ({
+      ...prev,
+      ...(qName ? { name: qName } : {}),
+      ...(qPhone ? { phone: qPhone } : {}),
+      ...(qEmail ? { email: qEmail } : {}),
+      ...(qState ? { state: qState, stateCoverage: prev.stateCoverage || qState } : {}),
+      ...(qCity ? { city: qCity, cityCoverage: prev.cityCoverage || qCity } : {})
+    }));
+  }, [stateOptions]);
+
   // Verify referral code on change
   useEffect(() => {
     const code = String(formData.referralCode || '').trim().toUpperCase();

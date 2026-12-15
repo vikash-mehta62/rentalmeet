@@ -57,7 +57,8 @@ router.get('/certificate/:subscriptionId', protect, async (req, res) => {
     const sub = await Subscription.findById(req.params.subscriptionId).populate('owner', 'name email phone').lean();
     if (!sub) return res.status(404).json({ success: false, message: 'Subscription not found' });
     const isAdmin = ['admin', 'subadmin'].includes(req.user.role);
-    const isOwner = String(sub.owner?._id || sub.owner) === String(req.user._id);
+    const subOwnerId = String(sub.owner?._id || sub.owner);
+    const isOwner = subOwnerId === String(req.user._id) || (req.user.staffOwner && subOwnerId === String(req.user.staffOwner));
     if (!isAdmin && !isOwner) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     const ownerId = sub.owner?._id || sub.owner;
@@ -105,7 +106,8 @@ router.get('/subscription/:id/invoice', protect, async (req, res) => {
     ]);
     if (!sub) return res.status(404).json({ success: false, message: 'Subscription not found' });
     const isAdmin = ['admin', 'subadmin'].includes(req.user.role);
-    const isOwner = String(sub.owner?._id || sub.owner) === String(req.user._id);
+    const subOwnerId = String(sub.owner?._id || sub.owner);
+    const isOwner = subOwnerId === String(req.user._id) || (req.user.staffOwner && subOwnerId === String(req.user.staffOwner));
     if (!isAdmin && !isOwner) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     const buf = await generateSubscriptionInvoicePdf({ subscription: sub, owner: sub.owner }, settings);

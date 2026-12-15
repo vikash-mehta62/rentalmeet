@@ -18,6 +18,9 @@ const DEFAULT_VENUE_OWNER_COST_SLABS = [
   { label: '₹1,00,000 and above', minCost: 100001, maxCost: null, feeType: 'percentage', feeValue: 0, cgst: 9, sgst: 9 }
 ];
 
+const DEFAULT_SERVICE_COST_SLABS = DEFAULT_VENUE_COST_SLABS.map((s) => ({ ...s }));
+const DEFAULT_SERVICE_VENDOR_COST_SLABS = DEFAULT_VENUE_OWNER_COST_SLABS.map((s) => ({ ...s }));
+
 const platformSettingsSchema = new mongoose.Schema({
   // Venue GST Settings (for Venue Invoice)
   venueCGST: {
@@ -138,6 +141,47 @@ const platformSettingsSchema = new mongoose.Schema({
     multiplier:      { type: Number, default: 1 },
     maxCap:          { type: Number, default: null }
   },
+
+  // ── Vendor Service Cost Slabs (Customer-side Platform Fee System) ───────
+  serviceCostSlabsEnabled: {
+    type: Boolean,
+    default: true
+  },
+  serviceCostSlabs: [{
+    label:    { type: String, default: '' },
+    minCost:  { type: Number, default: 0 },
+    maxCost:  { type: Number, default: null },
+    feeType:  { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
+    feeValue: { type: Number, default: 5 },
+    cgst:     { type: Number, default: 9 },
+    sgst:     { type: Number, default: 9 },
+    isActive: { type: Boolean, default: true }
+  }],
+
+  // ── Vendor Service Deduction Slabs (Deducted from Vendor Wallet Payout) ─
+  serviceVendorCostSlabsEnabled: {
+    type: Boolean,
+    default: true
+  },
+  serviceVendorCostSlabs: [{
+    label:    { type: String, default: '' },
+    minCost:  { type: Number, default: 0 },
+    maxCost:  { type: Number, default: null },
+    feeType:  { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
+    feeValue: { type: Number, default: 0 },
+    cgst:     { type: Number, default: 9 },
+    sgst:     { type: Number, default: 9 },
+    isActive: { type: Boolean, default: true }
+  }],
+
+  serviceCustomMultiplierRule: {
+    enabled:         { type: Boolean, default: false },
+    thresholdAmount: { type: Number, default: 100000 },
+    stepAmount:      { type: Number, default: 1000 },
+    feePerStep:      { type: Number, default: 50 },
+    multiplier:      { type: Number, default: 1 },
+    maxCap:          { type: Number, default: null }
+  },
   
   // Legacy fields (kept for backward compatibility)
   gstRate: {
@@ -191,7 +235,9 @@ platformSettingsSchema.statics.getSettings = async function() {
       serviceCGST: 9, serviceSGST: 9, serviceHSN: '',
       servicePlatformFee: 5, servicePlatformCGST: 9, servicePlatformSGST: 9, serviceCategoryRates: [],
       venueCostSlabs: DEFAULT_VENUE_COST_SLABS,
-      venueOwnerCostSlabs: DEFAULT_VENUE_OWNER_COST_SLABS
+      venueOwnerCostSlabs: DEFAULT_VENUE_OWNER_COST_SLABS,
+      serviceCostSlabs: DEFAULT_SERVICE_COST_SLABS,
+      serviceVendorCostSlabs: DEFAULT_SERVICE_VENDOR_COST_SLABS
     });
   } else {
     let changed = false;
@@ -203,6 +249,14 @@ platformSettingsSchema.statics.getSettings = async function() {
       settings.venueOwnerCostSlabs = DEFAULT_VENUE_OWNER_COST_SLABS;
       changed = true;
     }
+    if (!settings.serviceCostSlabs || settings.serviceCostSlabs.length === 0) {
+      settings.serviceCostSlabs = DEFAULT_SERVICE_COST_SLABS;
+      changed = true;
+    }
+    if (!settings.serviceVendorCostSlabs || settings.serviceVendorCostSlabs.length === 0) {
+      settings.serviceVendorCostSlabs = DEFAULT_SERVICE_VENDOR_COST_SLABS;
+      changed = true;
+    }
     if (changed) await settings.save();
   }
   return settings;
@@ -210,5 +264,7 @@ platformSettingsSchema.statics.getSettings = async function() {
 
 platformSettingsSchema.statics.DEFAULT_VENUE_COST_SLABS = DEFAULT_VENUE_COST_SLABS;
 platformSettingsSchema.statics.DEFAULT_VENUE_OWNER_COST_SLABS = DEFAULT_VENUE_OWNER_COST_SLABS;
+platformSettingsSchema.statics.DEFAULT_SERVICE_COST_SLABS = DEFAULT_SERVICE_COST_SLABS;
+platformSettingsSchema.statics.DEFAULT_SERVICE_VENDOR_COST_SLABS = DEFAULT_SERVICE_VENDOR_COST_SLABS;
 
 module.exports = mongoose.model('PlatformSettings', platformSettingsSchema);

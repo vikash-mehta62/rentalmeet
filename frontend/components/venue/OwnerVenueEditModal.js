@@ -1924,6 +1924,7 @@ export default function OwnerVenueEditModal({
                                     >
                                       <option value="Fixed">Fixed</option>
                                       <option value="Per Use">Per Use</option>
+                                      <option value="Per Unit">Per Unit</option>
                                     </select>
                                   </div>
                                 )}

@@ -448,6 +448,7 @@ export default function Step3Amenities() {
                                 >
                                   <option value="Fixed">Fixed</option>
                                   <option value="Per Use">Per Use</option>
+                                  <option value="Per Unit">Per Unit</option>
                                 </select>
                                 <span className="text-xs text-gray-600 ml-1">Max:</span>
                                 <input

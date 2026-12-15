@@ -494,7 +494,7 @@ export default function AdminAddVendorServicePage() {
 
   return (
     <AdminLayout title="+ Add Service" subtitle="Onboard and verify a new vendor service instantly">
-      <PermissionGuard permission="vendorServices">
+      <PermissionGuard permission="addVendorService">
         <div className="max-w-5xl mx-auto pb-16">
 
           {/* Top Bar with Back Link */}

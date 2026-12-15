@@ -1037,6 +1037,12 @@ exports.getPlatformSettings = async (req, res) => {
     if (!settingsObj.venueOwnerCostSlabs || settingsObj.venueOwnerCostSlabs.length === 0) {
       settingsObj.venueOwnerCostSlabs = PlatformSettings.DEFAULT_VENUE_OWNER_COST_SLABS;
     }
+    if (!settingsObj.serviceCostSlabs || settingsObj.serviceCostSlabs.length === 0) {
+      settingsObj.serviceCostSlabs = PlatformSettings.DEFAULT_SERVICE_COST_SLABS;
+    }
+    if (!settingsObj.serviceVendorCostSlabs || settingsObj.serviceVendorCostSlabs.length === 0) {
+      settingsObj.serviceVendorCostSlabs = PlatformSettings.DEFAULT_SERVICE_VENDOR_COST_SLABS;
+    }
     
     res.json({
       success: true,
@@ -1063,7 +1069,9 @@ exports.updatePlatformSettings = async (req, res) => {
       venueCostSlabsEnabled, venueOwnerCostSlabsEnabled,
       venueCostSlabs, venueOwnerCostSlabs, venueCustomMultiplierRule,
       // Service fields
-      serviceCGST, serviceSGST, serviceHSN, servicePlatformFee, servicePlatformCGST, servicePlatformSGST, serviceCategoryRates
+      serviceCGST, serviceSGST, serviceHSN, servicePlatformFee, servicePlatformCGST, servicePlatformSGST, serviceCategoryRates,
+      serviceCostSlabsEnabled, serviceVendorCostSlabsEnabled,
+      serviceCostSlabs, serviceVendorCostSlabs, serviceCustomMultiplierRule
     } = req.body;
     const parseBoolFlag = (v) => v === true || v === 'true';
     
@@ -1095,6 +1103,11 @@ exports.updatePlatformSettings = async (req, res) => {
       if (venueCostSlabs !== undefined) settings.venueCostSlabs = typeof venueCostSlabs === 'string' ? JSON.parse(venueCostSlabs) : venueCostSlabs;
       if (venueOwnerCostSlabs !== undefined) settings.venueOwnerCostSlabs = typeof venueOwnerCostSlabs === 'string' ? JSON.parse(venueOwnerCostSlabs) : venueOwnerCostSlabs;
       if (venueCustomMultiplierRule !== undefined) settings.venueCustomMultiplierRule = typeof venueCustomMultiplierRule === 'string' ? JSON.parse(venueCustomMultiplierRule) : venueCustomMultiplierRule;
+      if (serviceCostSlabsEnabled !== undefined) settings.serviceCostSlabsEnabled = parseBoolFlag(serviceCostSlabsEnabled);
+      if (serviceVendorCostSlabsEnabled !== undefined) settings.serviceVendorCostSlabsEnabled = parseBoolFlag(serviceVendorCostSlabsEnabled);
+      if (serviceCostSlabs !== undefined) settings.serviceCostSlabs = typeof serviceCostSlabs === 'string' ? JSON.parse(serviceCostSlabs) : serviceCostSlabs;
+      if (serviceVendorCostSlabs !== undefined) settings.serviceVendorCostSlabs = typeof serviceVendorCostSlabs === 'string' ? JSON.parse(serviceVendorCostSlabs) : serviceVendorCostSlabs;
+      if (serviceCustomMultiplierRule !== undefined) settings.serviceCustomMultiplierRule = typeof serviceCustomMultiplierRule === 'string' ? JSON.parse(serviceCustomMultiplierRule) : serviceCustomMultiplierRule;
       
       if (req.files) {
         if (req.files.gstInvoiceSignature?.[0]) {
@@ -1124,6 +1137,11 @@ exports.updatePlatformSettings = async (req, res) => {
         venueCostSlabs: venueCostSlabs ? (typeof venueCostSlabs === 'string' ? JSON.parse(venueCostSlabs) : venueCostSlabs) : PlatformSettings.DEFAULT_VENUE_COST_SLABS,
         venueOwnerCostSlabs: venueOwnerCostSlabs ? (typeof venueOwnerCostSlabs === 'string' ? JSON.parse(venueOwnerCostSlabs) : venueOwnerCostSlabs) : PlatformSettings.DEFAULT_VENUE_OWNER_COST_SLABS,
         venueCustomMultiplierRule: venueCustomMultiplierRule ? (typeof venueCustomMultiplierRule === 'string' ? JSON.parse(venueCustomMultiplierRule) : venueCustomMultiplierRule) : undefined,
+        serviceCostSlabsEnabled: serviceCostSlabsEnabled !== undefined ? parseBoolFlag(serviceCostSlabsEnabled) : true,
+        serviceVendorCostSlabsEnabled: serviceVendorCostSlabsEnabled !== undefined ? parseBoolFlag(serviceVendorCostSlabsEnabled) : true,
+        serviceCostSlabs: serviceCostSlabs ? (typeof serviceCostSlabs === 'string' ? JSON.parse(serviceCostSlabs) : serviceCostSlabs) : PlatformSettings.DEFAULT_SERVICE_COST_SLABS,
+        serviceVendorCostSlabs: serviceVendorCostSlabs ? (typeof serviceVendorCostSlabs === 'string' ? JSON.parse(serviceVendorCostSlabs) : serviceVendorCostSlabs) : PlatformSettings.DEFAULT_SERVICE_VENDOR_COST_SLABS,
+        serviceCustomMultiplierRule: serviceCustomMultiplierRule ? (typeof serviceCustomMultiplierRule === 'string' ? JSON.parse(serviceCustomMultiplierRule) : serviceCustomMultiplierRule) : undefined,
         updatedBy: req.user.id
       };
       if (req.files) {

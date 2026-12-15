@@ -270,16 +270,48 @@ export default function ServiceDetailPage() {
   );
   const cgstPct = vendorHasGST ? (catRate?.cgst ?? platformSettings?.serviceCGST ?? 9) : 0;
   const sgstPct = vendorHasGST ? (catRate?.sgst ?? platformSettings?.serviceSGST ?? 9) : 0;
-  const platformFeePct = catRate?.platformFee ?? platformSettings?.servicePlatformFee ?? 5;
-  const platformCgstPct = catRate?.platformCGST ?? platformSettings?.servicePlatformCGST ?? platformSettings?.platformCGST ?? 9;
-  const platformSgstPct = catRate?.platformSGST ?? platformSettings?.servicePlatformSGST ?? platformSettings?.platformSGST ?? 9;
+
+  const slabsEnabled = platformSettings?.serviceCostSlabsEnabled !== false;
+  const sortedSvcSlabs = [...(platformSettings?.serviceCostSlabs || [])]
+    .filter((s) => s && s.isActive !== false)
+    .sort((a, b) => Number(a.minCost || 0) - Number(b.minCost || 0));
+  const matchedSvcSlab = slabsEnabled
+    ? sortedSvcSlabs.find((s) => {
+        const min = Number(s.minCost || 0);
+        const hasMax = s.maxCost !== null && s.maxCost !== undefined && s.maxCost !== '' && Number(s.maxCost) > 0;
+        const max = hasMax ? Number(s.maxCost) : Infinity;
+        return subtotal >= min && subtotal <= max;
+      })
+    : null;
+
+  const platformFeeType = matchedSvcSlab?.feeType === 'fixed' ? 'fixed' : 'percentage';
+  const platformFeeValue = matchedSvcSlab
+    ? Number(matchedSvcSlab.feeValue ?? 0)
+    : Number(catRate?.platformFee ?? platformSettings?.servicePlatformFee ?? 5);
+  const platformFeePct = platformFeeType === 'percentage' ? platformFeeValue : 0;
+  const platformCgstPct = Number(
+    matchedSvcSlab?.cgst ?? catRate?.platformCGST ?? platformSettings?.servicePlatformCGST ?? platformSettings?.platformCGST ?? 9
+  );
+  const platformSgstPct = Number(
+    matchedSvcSlab?.sgst ?? catRate?.platformSGST ?? platformSettings?.servicePlatformSGST ?? platformSettings?.platformSGST ?? 9
+  );
 
   const serviceCgst = Math.round(subtotal * cgstPct / 100);
   const serviceSgst = Math.round(subtotal * sgstPct / 100);
-  const platformFee = Math.round(subtotal * platformFeePct / 100);
-  const platformFeeGst = Math.round(platformFee * (platformCgstPct + platformSgstPct) / 100);
+  const basePlatformFee = platformFeeType === 'fixed' ? platformFeeValue : (subtotal * platformFeeValue) / 100;
+  let extraPlatformFee = 0;
+  const multRule = platformSettings?.serviceCustomMultiplierRule;
+  if (slabsEnabled && multRule?.enabled && subtotal > Number(multRule.thresholdAmount || 0) && Number(multRule.stepAmount || 0) > 0) {
+    const steps = Math.ceil((subtotal - Number(multRule.thresholdAmount || 0)) / Number(multRule.stepAmount || 1000));
+    extraPlatformFee = steps * Number(multRule.feePerStep || 0) * Number(multRule.multiplier || 1);
+    if (multRule.maxCap && Number(multRule.maxCap) > 0) {
+      extraPlatformFee = Math.min(extraPlatformFee, Number(multRule.maxCap));
+    }
+  }
+  const platformFee = subtotal > 0 ? Math.round(Math.max(0, basePlatformFee + extraPlatformFee)) : 0;
   const platformFeeCgst = Math.round(platformFee * platformCgstPct / 100);
-  const platformFeeSgst = platformFeeGst - platformFeeCgst;
+  const platformFeeSgst = Math.round(platformFee * platformSgstPct / 100);
+  const platformFeeGst = platformFeeCgst + platformFeeSgst;
   const total = subtotal + serviceCgst + serviceSgst + platformFee + platformFeeGst;
   const hasItems = subtotal > 0;
   const setQty = (i, delta) => {
@@ -872,7 +904,10 @@ export default function ServiceDetailPage() {
                         <div className="flex justify-between text-gray-500"><span>Service GST:</span><span className="text-gray-400">₹0 (Unregistered)</span></div>
                       )}
                       <div className="flex justify-between text-gray-600"><span>SGST ({sgstPct}%)</span><span>₹{serviceSgst.toLocaleString()}</span></div>
-                      <div className="flex justify-between text-gray-600"><span>Platform Fee ({platformFeePct}%)</span><span>₹{platformFee.toLocaleString()}</span></div>
+                      <div className="flex justify-between text-gray-600">
+                        <span>Platform Fee ({platformFeeType === 'fixed' ? `Fixed ₹${platformFeeValue}` : `${platformFeePct}%`})</span>
+                        <span>₹{platformFee.toLocaleString()}</span>
+                      </div>
                       <div className="flex justify-between text-gray-600"><span>Platform CGST ({platformCgstPct}%)</span><span>₹{platformFeeCgst.toLocaleString()}</span></div>
                       <div className="flex justify-between text-gray-600"><span>Platform SGST ({platformSgstPct}%)</span><span>₹{platformFeeSgst.toLocaleString()}</span></div>
                       {couponApplied && (

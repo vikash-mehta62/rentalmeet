@@ -445,7 +445,7 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
           : 'Monitor venue owner memberships, assign plans & configure venue subscription tiers'
       }
     >
-      <PermissionGuard permission="subscriptions">
+      <PermissionGuard permission={isVendor ? 'serviceSubscriptions' : 'subscriptions'}>
       <div className="space-y-6 pb-12">
 
         {/* Feedback Alert */}

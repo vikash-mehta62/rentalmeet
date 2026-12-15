@@ -117,7 +117,7 @@ router.put('/subadmins/:id/status', protect, authorize('admin'), checkPermission
 
 // Venue routes
 // Admin: Get ALL venues (all statuses) — protected, with pagination + search + filter
-router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission('venues'), async (req, res) => {
+router.get('/venues', protect, authorize('admin', 'subadmin'), checkPermission(['venues', 'offlineBookings', 'bookings']), async (req, res) => {
   try {
     const Venue = require('../models/Venue');
     const Booking = require('../models/Booking');
@@ -2454,7 +2454,7 @@ router.get('/vendor-services', protect, authorize('admin', 'subadmin'), checkPer
 });
 
 // Get list of vendors for dropdown in Admin Add Vendor Service
-router.get('/vendors-list', protect, authorize('admin', 'subadmin'), checkPermission('vendorServices'), async (req, res) => {
+router.get('/vendors-list', protect, authorize('admin', 'subadmin'), checkPermission(['vendorServices', 'addVendorService']), async (req, res) => {
   try {
     const User = require('../models/User');
     const vendors = await User.find({ role: 'vendor', isActive: { $ne: false } })
@@ -2503,7 +2503,7 @@ router.get('/check-vendor-exists', protect, authorize('admin', 'subadmin'), asyn
 });
 
 // Admin Add New Vendor Service (with instant approval and listedBy tracking)
-router.post('/vendor-services', protect, authorize('admin', 'subadmin'), checkPermission('vendorServices'), async (req, res) => {
+router.post('/vendor-services', protect, authorize('admin', 'subadmin'), checkPermission(['vendorServices', 'addVendorService']), async (req, res) => {
   const clientIp = extractClientIp(req);
   try {
     const User = require('../models/User');
@@ -3365,7 +3365,7 @@ router.get('/subscriptions/revenue-summary', protect, authorize('admin', 'subadm
 // ==================== SUBSCRIPTIONS (ADMIN) ====================
 // @desc    Get all owner subscriptions & stats
 // @route   GET /api/admin/subscriptions
-router.get('/subscriptions', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
+router.get('/subscriptions', protect, authorize('admin', 'subadmin'), checkPermission(['subscriptions', 'serviceSubscriptions']), async (req, res) => {
   try {
     const Subscription = require('../models/Subscription');
     const { normalizePlanKey } = require('../config/subscriptionPlans');
@@ -3441,7 +3441,7 @@ router.get('/subscriptions', protect, authorize('admin', 'subadmin'), checkPermi
 
 // @desc    Get all venue owners & vendors with their venue/service lists for subscription assignment
 // @route   GET /api/admin/subscription-owners
-router.get('/subscription-owners', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
+router.get('/subscription-owners', protect, authorize('admin', 'subadmin'), checkPermission(['subscriptions', 'serviceSubscriptions']), async (req, res) => {
   try {
     const User = require('../models/User');
     const Venue = require('../models/Venue');
@@ -3688,7 +3688,7 @@ router.put('/withdrawals/:id', protect, authorize('admin', 'subadmin'), checkPer
 
 // @desc    Admin manually assigns or modifies a subscription
 // @route   POST /api/admin/subscriptions/assign
-router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
+router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), checkPermission(['subscriptions', 'serviceSubscriptions']), async (req, res) => {
   try {
     const Subscription = require('../models/Subscription');
     const SubscriptionPlan = require('../models/SubscriptionPlan');
@@ -3846,7 +3846,7 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
 
 // @desc    Admin cancels / stops an active subscription with reason
 // @route   PUT /api/admin/subscriptions/:id/cancel
-router.put('/subscriptions/:id/cancel', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
+router.put('/subscriptions/:id/cancel', protect, authorize('admin', 'subadmin'), checkPermission(['subscriptions', 'serviceSubscriptions']), async (req, res) => {
   try {
     const Subscription = require('../models/Subscription');
     const reason = String(req.body?.reason || '').trim();
@@ -3888,7 +3888,7 @@ const resolveAdminPlanRole = (req) => {
 
 // @desc    Get all subscription plans for admin configuration (scoped by owner/venue vs vendor/service)
 // @route   GET /api/admin/subscription-plans
-router.get('/subscription-plans', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
+router.get('/subscription-plans', protect, authorize('admin', 'subadmin'), checkPermission(['subscriptions', 'serviceSubscriptions']), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     const role = resolveAdminPlanRole(req);
@@ -3902,7 +3902,7 @@ router.get('/subscription-plans', protect, authorize('admin', 'subadmin'), check
 
 // @desc    Create a new subscription plan
 // @route   POST /api/admin/subscription-plans
-router.post('/subscription-plans', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
+router.post('/subscription-plans', protect, authorize('admin', 'subadmin'), checkPermission(['subscriptions', 'serviceSubscriptions']), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     const role = resolveAdminPlanRole(req);
@@ -3983,7 +3983,7 @@ router.post('/subscription-plans', protect, authorize('admin', 'subadmin'), chec
 
 // @desc    Update a subscription plan (values, description, services, limits)
 // @route   PUT /api/admin/subscription-plans/:id
-router.put('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
+router.put('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), checkPermission(['subscriptions', 'serviceSubscriptions']), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     const role = (req.query?.role || req.body?.subscriberRole || req.body?.role) ? resolveAdminPlanRole(req) : null;
@@ -4080,7 +4080,7 @@ router.put('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), c
 
 // @desc    Delete a subscription plan
 // @route   DELETE /api/admin/subscription-plans/:id
-router.delete('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
+router.delete('/subscription-plans/:id', protect, authorize('admin', 'subadmin'), checkPermission(['subscriptions', 'serviceSubscriptions']), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     const role = (req.query?.role || req.body?.subscriberRole) ? resolveAdminPlanRole(req) : null;
@@ -4102,7 +4102,7 @@ router.delete('/subscription-plans/:id', protect, authorize('admin', 'subadmin')
 
 // @desc    Reset all subscription plans to default from Plans.docx configuration (scoped by role)
 // @route   POST /api/admin/subscription-plans/reset-defaults
-router.post('/subscription-plans/reset-defaults', protect, authorize('admin', 'subadmin'), checkPermission('subscriptions'), async (req, res) => {
+router.post('/subscription-plans/reset-defaults', protect, authorize('admin', 'subadmin'), checkPermission(['subscriptions', 'serviceSubscriptions']), async (req, res) => {
   try {
     const SubscriptionPlan = require('../models/SubscriptionPlan');
     const role = resolveAdminPlanRole(req);

@@ -47,7 +47,7 @@ export default function AdminLayout({ children, title, subtitle }) {
     { name: '+ Add New Venue', href: '/admin/venues/add', icon: PlusCircle, permission: 'addVenue', section: 'Venues' },
     { name: 'Venue Types', href: '/admin/venue-types', icon: Grid3x3, permission: 'venueTypes', section: 'Venues' },
     { name: 'Venue Online Bookings', href: '/admin/bookings', icon: BookOpen, permission: 'bookings', section: 'Venues' },
-    { name: 'Venue Offline Bookings', href: '/admin/offline-bookings', icon: ClipboardList, permission: 'bookings', section: 'Venues' },
+    { name: 'Venue Offline Bookings', href: '/admin/offline-bookings', icon: ClipboardList, permission: 'offlineBookings', section: 'Venues' },
     { name: 'Venue Payments', href: '/admin/payments', icon: IndianRupee, permission: 'payments', section: 'Venues' },
     { name: 'Venue Coupons', href: '/admin/coupons', icon: Tag, permission: 'coupons', section: 'Venues' },
     { name: 'Venue Quotations', href: '/admin/quotation-downloads', icon: FileText, permission: 'quotations', section: 'Venues' },
@@ -59,7 +59,7 @@ export default function AdminLayout({ children, title, subtitle }) {
     { name: 'Service Payments', href: '/admin/vendor-payments', icon: IndianRupee, permission: 'vendorPayments', section: 'Services' },
     { name: 'Service Coupons', href: '/admin/vendor-coupons', icon: Tag, permission: 'vendorCoupons', section: 'Services' },
     { name: 'Service Bookings', href: '/admin/service-bookings', icon: Package, permission: 'serviceBookings', section: 'Services' },
-    { name: 'Service Subscriptions', href: '/admin/service-subscriptions', icon: Crown, permission: 'subscriptions', section: 'Services' },
+    { name: 'Service Subscriptions', href: '/admin/service-subscriptions', icon: Crown, permission: 'serviceSubscriptions', section: 'Services' },
     { name: 'Service Quotations', href: '/admin/service-quotation-downloads', icon: Package, permission: 'serviceQuotations', section: 'Services' },
 
     { name: 'Users', href: '/admin/users', icon: Users, permission: 'users', section: 'System' },
@@ -75,7 +75,7 @@ export default function AdminLayout({ children, title, subtitle }) {
     { name: 'Reviews', href: '/admin/reviews', icon: MessageSquare, permission: 'reviews', section: 'System' },
     { name: 'Platform Fee', href: '/admin/platform-settings', icon: Settings, permission: 'platformSettings', section: 'System' },
     { name: 'Push Notifications', href: '/admin/push-notifications', icon: Bell, permission: 'notifications', section: 'System' },
-    { name: 'Email Marketing', href: '/admin/email-marketing', icon: Mail, permission: 'notifications', section: 'System' },
+    { name: 'Email Marketing', href: '/admin/email-marketing', icon: Mail, permission: 'emailMarketing', section: 'System' },
     { name: 'Settings', href: '/admin/settings', icon: Settings, permission: 'settings', section: 'System' },
   ];
 
@@ -83,16 +83,19 @@ export default function AdminLayout({ children, title, subtitle }) {
     ? navigation 
     : navigation.filter(item => {
         if (item.permission === 'addVenue') {
-          if (typeof user?.permissions?.addVenue === 'boolean') {
-            return user.permissions.addVenue;
-          }
-          return user?.permissions?.venues === true;
+          return typeof user?.permissions?.addVenue === 'boolean' ? user.permissions.addVenue : user?.permissions?.venues === true;
         }
         if (item.permission === 'addVendorService') {
-          if (typeof user?.permissions?.addVendorService === 'boolean') {
-            return user.permissions.addVendorService;
-          }
-          return user?.permissions?.vendorServices === true;
+          return typeof user?.permissions?.addVendorService === 'boolean' ? user.permissions.addVendorService : user?.permissions?.vendorServices === true;
+        }
+        if (item.permission === 'offlineBookings') {
+          return typeof user?.permissions?.offlineBookings === 'boolean' ? user.permissions.offlineBookings : user?.permissions?.bookings === true;
+        }
+        if (item.permission === 'serviceSubscriptions') {
+          return typeof user?.permissions?.serviceSubscriptions === 'boolean' ? user.permissions.serviceSubscriptions : user?.permissions?.subscriptions === true;
+        }
+        if (item.permission === 'emailMarketing') {
+          return typeof user?.permissions?.emailMarketing === 'boolean' ? user.permissions.emailMarketing : user?.permissions?.notifications === true;
         }
         return Boolean(user?.permissions?.[item.permission]);
       });

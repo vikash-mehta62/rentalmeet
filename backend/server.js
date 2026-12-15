@@ -93,8 +93,8 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'Range'],
-  exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Range', 'x-client-platform'],
+  exposedHeaders: ['Content-Range', 'Accept-Ranges', 'Content-Length', 'Content-Disposition'],
 }));
 
 // Gzip / deflate response compression for all JSON & text payloads >= 1KB
@@ -217,6 +217,11 @@ app.get('/api/service-platform-settings', async (req, res) => {
         servicePlatformCGST: settings.servicePlatformCGST ?? settings.platformCGST,
         servicePlatformSGST: settings.servicePlatformSGST ?? settings.platformSGST,
         serviceCategoryRates: settings.serviceCategoryRates || [],
+        serviceCostSlabsEnabled: settings.serviceCostSlabsEnabled !== false,
+        serviceCostSlabs: settings.serviceCostSlabs?.length ? settings.serviceCostSlabs : PlatformSettings.DEFAULT_SERVICE_COST_SLABS,
+        serviceVendorCostSlabsEnabled: settings.serviceVendorCostSlabsEnabled !== false,
+        serviceVendorCostSlabs: settings.serviceVendorCostSlabs?.length ? settings.serviceVendorCostSlabs : PlatformSettings.DEFAULT_SERVICE_VENDOR_COST_SLABS,
+        serviceCustomMultiplierRule: settings.serviceCustomMultiplierRule || { enabled: false },
         // keep legacy fields for backward compat
         platformCGST: settings.platformCGST,
         platformSGST: settings.platformSGST,
@@ -597,19 +602,26 @@ app.post('/api/service-bookings', async (req, res) => {
 
     const vendorGST = (svc.businessDocs?.gst || vendorUser?.gstNumber || vendorUser?.businessInfo?.gstNumber || svc.gstNumber || '').trim().toUpperCase();
     const vendorHasGST = Boolean(vendorGST || svc.hasGST || vendorUser?.businessInfo?.hasGST);
-    const catRate = (platformSettings?.serviceCategoryRates || []).find((r) => r.category === svc.category);
-
-    const safeCgstPct = vendorHasGST ? Number(catRate?.cgst ?? platformSettings?.serviceCGST ?? 9) : 0;
-    const safeSgstPct = vendorHasGST ? Number(catRate?.sgst ?? platformSettings?.serviceSGST ?? 9) : 0;
-    const platformFeePct = Number(catRate?.platformFee ?? platformSettings?.servicePlatformFee ?? 5);
-    const platformCgstPct = Number(catRate?.platformCGST ?? platformSettings?.servicePlatformCGST ?? platformSettings?.platformCGST ?? 9);
-    const platformSgstPct = Number(catRate?.platformSGST ?? platformSettings?.servicePlatformSGST ?? platformSettings?.platformSGST ?? 9);
-
-    const safeServiceCGST = Math.round((subtotal * safeCgstPct) / 100);
-    const safeServiceSGST = Math.round((subtotal * safeSgstPct) / 100);
-    const serverPlatformFee = Math.round((subtotal * platformFeePct) / 100);
-    const serverPlatformFeeGST = Math.round((serverPlatformFee * (platformCgstPct + platformSgstPct)) / 100);
-    const serverTotal = subtotal + safeServiceCGST + safeServiceSGST + serverPlatformFee + serverPlatformFeeGST;
+    const { calculateServicePricing } = require('./utils/servicePricing');
+    const calc = calculateServicePricing({
+      subtotal,
+      service: svc,
+      vendorHasGST,
+      platformSettings
+    });
+    const safeCgstPct = calc.safeCgstPct;
+    const safeSgstPct = calc.safeSgstPct;
+    const safeServiceCGST = calc.safeServiceCGST;
+    const safeServiceSGST = calc.safeServiceSGST;
+    const platformFeePct = calc.platformFeePct;
+    const platformCgstPct = calc.platformCgstPct;
+    const platformSgstPct = calc.platformSgstPct;
+    const serverPlatformFee = calc.platformFee;
+    const serverPlatformFeeCGST = calc.platformFeeCGST;
+    const serverPlatformFeeSGST = calc.platformFeeSGST;
+    const serverPlatformFeeGST = calc.platformFeeGST;
+    const serverTotal = calc.serverTotal;
+    const vendorFeeCalc = calc.vendorFee || {};
 
     // Coupon validation
     let appliedCoupon = null;
@@ -711,20 +723,30 @@ app.post('/api/service-bookings', async (req, res) => {
       items: sanitizedItems,
       pricing: {
         subtotal,
-        cgstPct:         safeCgstPct,
-        sgstPct:         safeSgstPct,
-        serviceCGST:     safeServiceCGST,
-        serviceCgst:     safeServiceCGST,
-        serviceSGST:     safeServiceSGST,
-        serviceSgst:     safeServiceSGST,
+        cgstPct:             safeCgstPct,
+        sgstPct:             safeSgstPct,
+        serviceCGST:         safeServiceCGST,
+        serviceCgst:         safeServiceCGST,
+        serviceSGST:         safeServiceSGST,
+        serviceSgst:         safeServiceSGST,
+        platformFeeType:     calc.feeType,
+        platformFeeValue:    calc.feeValue,
         platformFeePct,
-        platformFee:     serverPlatformFee,
+        platformFee:         serverPlatformFee,
         platformCgstPct,
         platformSgstPct,
-        platformFeeGST:  serverPlatformFeeGST,
-        platformFeeGst:  serverPlatformFeeGST,
-        discount:        discountAmount,
-        total:           finalTotal
+        platformFeeCGST:     serverPlatformFeeCGST,
+        platformFeeSGST:     serverPlatformFeeSGST,
+        platformFeeGST:      serverPlatformFeeGST,
+        platformFeeGst:      serverPlatformFeeGST,
+        platformFeeSlabLabel: calc.slabLabel,
+        vendorFeeType:       vendorFeeCalc.feeType || 'percentage',
+        vendorFeeValue:      Number(vendorFeeCalc.feeValue || 0),
+        vendorPlatformFee:   Number(vendorFeeCalc.vendorPlatformFee || 0),
+        vendorPlatformFeeGST: Number(vendorFeeCalc.vendorPlatformFeeGST || 0),
+        vendorFeeSlabLabel:  vendorFeeCalc.slabLabel || '',
+        discount:            discountAmount,
+        total:               finalTotal
       },
       coupon: appliedCoupon ? { 
         couponId: appliedCoupon._id, 

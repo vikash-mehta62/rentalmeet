@@ -31,7 +31,7 @@ const jetbrainsMono = JetBrains_Mono({
 })
 
 export const metadata = {
-  title: 'RentalMeet | Book Conference Halls, Meeting Rooms & Event Venues Across India',
+  title: 'RentalMeet - Venue Booking App',
   description: 'Find and book conference halls, meeting rooms, training rooms, hotels, and event venues across India with RentalMeet. Compare venues, check availability, and book instantly.',
   keywords: 'Venue Booking Platform India, Conference Hall Booking, Meeting Room Booking, Event Venue Booking, Corporate Event Venues, Training Room Rental, Business Meeting Venues, Hotel Conference Halls, Venue Booking App',
   verification: {
@@ -55,7 +55,7 @@ export const metadata = {
     ],
   },
   openGraph: {
-    title: 'RentalMeet | Book Conference Halls, Meeting Rooms & Event Venues Across India',
+    title: 'RentalMeet - Venue Booking App',
     description: 'Find and book conference halls, meeting rooms, training rooms, hotels, and event venues across India with RentalMeet. Compare venues, check availability, and book instantly.',
     url: 'https://rentalmeet.com',
     siteName: 'RentalMeet',
@@ -64,7 +64,7 @@ export const metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'RentalMeet | Book Conference Halls, Meeting Rooms & Event Venues Across India',
+    title: 'RentalMeet - Venue Booking App',
     description: 'Find and book conference halls, meeting rooms, training rooms, hotels, and event venues across India with RentalMeet. Compare venues, check availability, and book instantly.',
     images: ['/android-chrome-512x512.png'],
   },

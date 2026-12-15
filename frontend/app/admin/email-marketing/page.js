@@ -254,7 +254,7 @@ export default function AdminEmailMarketingPage() {
 
   return (
     <AdminLayout title="Email Marketing" subtitle="Target existing users by role, upload CSV lists, or add external contacts manually">
-      <PermissionGuard permission="notifications">
+      <PermissionGuard permission="emailMarketing">
         <div className="space-y-6">
 
           {/* Summary Row */}

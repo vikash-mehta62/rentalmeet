@@ -30,7 +30,8 @@ const requireEmailMarketingPerm = (req, res, next) => {
   if (req.user?.role === 'admin') return next();
   if (req.user?.role === 'subadmin') {
     const perms = req.user.permissions || {};
-    if (perms.emailMarketing === true || perms.notifications === true) return next();
+    const hasEmailPerm = typeof perms.emailMarketing === 'boolean' ? perms.emailMarketing : perms.notifications === true;
+    if (hasEmailPerm) return next();
   }
   return res.status(403).json({ success: false, message: "You don't have permission to access email marketing" });
 };

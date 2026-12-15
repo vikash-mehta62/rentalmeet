@@ -412,6 +412,9 @@ export default function OwnerPushNotificationsPage() {
                       </td>
                       <td className="py-3 px-4 text-center font-bold text-emerald-600">
                         {h.data?.deliveredCount || 0}
+                        {Number(h.data?.deliveredCount || 0) > 0 && (
+                          <span className="block text-[10px] text-slate-500 font-medium">In-App</span>
+                        )}
                         {Number(h.data?.successCount || 0) > 0 && (
                           <span className="block text-[10px] text-green-600 font-semibold">✓ {h.data.successCount} FCM</span>
                         )}
@@ -425,9 +428,15 @@ export default function OwnerPushNotificationsPage() {
                         })}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-50 text-green-600 border border-green-200">
-                          Delivered
-                        </span>
+                        {Number(h.data?.deliveredCount || 0) > 0 ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-50 text-green-600 border border-green-200">
+                            Delivered
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                            No Recipients
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}

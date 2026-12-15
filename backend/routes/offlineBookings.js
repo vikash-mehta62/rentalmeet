@@ -22,7 +22,7 @@ router.use((req, res, next) => {
     });
   }
   if (req.user?.role === 'subadmin') {
-    return checkPermission('bookings')(req, res, next);
+    return checkPermission('offlineBookings')(req, res, next);
   }
   if (req.isOwnerStaff) {
     return checkOwnerPermission('offlineBookings')(req, res, next);
