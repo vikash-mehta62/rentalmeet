@@ -31,9 +31,12 @@ const jetbrainsMono = JetBrains_Mono({
 })
 
 export const metadata = {
+  metadataBase: new URL('https://rentalmeet.com'),
+  applicationName: 'RentalMeet',
   title: 'RentalMeet - Venue Booking App',
   description: 'Find and book conference halls, meeting rooms, training rooms, hotels, and event venues across India with RentalMeet. Compare venues, check availability, and book instantly.',
   keywords: 'Venue Booking Platform India, Conference Hall Booking, Meeting Room Booking, Event Venue Booking, Corporate Event Venues, Training Room Rental, Business Meeting Venues, Hotel Conference Halls, Venue Booking App',
+  manifest: '/site.webmanifest',
   verification: {
     google: 'uTqA47_wan_8NNEFA6uAII7f8cPyO4ry1L8FezkrbuE',
     other: {

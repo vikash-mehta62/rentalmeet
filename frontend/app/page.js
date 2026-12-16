@@ -1,64 +1,51 @@
-'use client';
+import HomeClient from '@/components/HomeClient';
 
-import Navbar from '@/components/Navbar';
-import HeroSection from '@/components/HeroSection';
-import SearchFilter from '@/components/SearchFilter';
-import FeaturedVenues from '@/components/FeaturedVenues';
-import PremiumServicesSection from '@/components/PremiumServicesSection';
-import FacilitiesSection from '@/components/FacilitiesSection';
-import WhyChooseRentalMeet from '@/components/WhyChooseRentalMeet';
-import TestimonialsSection from '@/components/TestimonialsSection';
-import CTASection from '@/components/CTASection';
-import LatestBlogsSection from '@/components/LatestBlogsSection';
-import Footer from '@/components/Footer';
-import HomePopupModal from '@/components/HomePopupModal';
+export const metadata = {
+  alternates: {
+    canonical: 'https://rentalmeet.com',
+  },
+};
+
+const organizationSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'Organization',
+  '@id': 'https://rentalmeet.com/#organization',
+  name: 'RentalMeet',
+  alternateName: ['RentalMeet.com', 'Rental Meet'],
+  url: 'https://rentalmeet.com',
+  logo: 'https://rentalmeet.com/logo.png',
+  email: 'booking@rentalmeet.com',
+  description:
+    'Find and book conference halls, meeting rooms, training rooms, hotels, and event venues across India with RentalMeet.',
+};
+
+const websiteSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'WebSite',
+  '@id': 'https://rentalmeet.com/#website',
+  name: 'RentalMeet',
+  alternateName: ['RentalMeet.com', 'Rental Meet'],
+  url: 'https://rentalmeet.com/',
+  description:
+    'Venue booking platform across India for conference halls, meeting rooms, banquet halls, wedding venues, and event spaces.',
+  publisher: {
+    '@id': 'https://rentalmeet.com/#organization',
+  },
+  inLanguage: 'en-IN',
+};
 
 export default function Home() {
   return (
-    <div className="min-h-screen bg-[#FDFDFD] dark:bg-slate-950">
-      {/* Home Announcement / Promotional Popup Modal */}
-      <HomePopupModal />
-
-      {/* Navbar yahan transparent handle hoga */}
-      <Navbar />
-
-      <main>
-        {/* Hero Section: No padding-top so image goes behind navbar */}
-        <section className="relative">
-          <HeroSection />
-        </section>
-
-        {/* Search Filter - floating over bottom of full-size Hero Section */}
-        <section className="relative z-30 -mt-20 sm:-mt-24 md:-mt-28 px-4 sm:px-6">
-          <div className="max-w-7xl mx-auto">
-            <SearchFilter />
-          </div>
-        </section>
-
-        {/* Featured Venues Section */}
-        <FeaturedVenues />
-
-        {/* Premium Services Section */}
-        <PremiumServicesSection />
-
-        {/* Facilities Section */}
-        <FacilitiesSection />
-
-        {/* Why Choose RentalMeet Section */}
-        <WhyChooseRentalMeet />
-
-        {/* Testimonials Section */}
-        <TestimonialsSection />
-
-        {/* Latest Blog Posts */}
-        <LatestBlogsSection />
-
-        {/* CTA Section */}
-        <CTASection />
-      </main>
-
-      {/* Footer */}
-      <Footer />
-    </div>
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationSchema) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }}
+      />
+      <HomeClient />
+    </>
   );
 }
