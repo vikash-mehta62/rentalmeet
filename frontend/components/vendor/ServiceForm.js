@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import StateCitySelect from './StateCitySelect';
 import { serviceCategories } from '@/data/serviceData';
+import { COMMON_SERVICE_PACKAGE_UNITS } from '@/lib/vendorUnits';
 
 const STEPS = [
   { id: 1, label: 'Contact',      icon: User },
@@ -316,7 +317,10 @@ export default function ServiceForm({ serviceId }) {
     finally { setSubmitting(false); }
   };
 
-  const units = CATEGORY_UNITS[biz.category] || CATEGORY_UNITS['Other'];
+  const units = Array.from(new Set([
+    ...(CATEGORY_UNITS[biz.category] || CATEGORY_UNITS['Other']),
+    ...COMMON_SERVICE_PACKAGE_UNITS
+  ]));
   const updatePkg = (i, f, v) => setPricing(p => { const pkgs = [...p.packages]; pkgs[i] = { ...pkgs[i], [f]: v }; return { ...p, packages: pkgs }; });
   const updateAvail = (i, f, v) => setAvail(p => { const a = [...p]; a[i] = { ...a[i], [f]: v }; return a; });
 

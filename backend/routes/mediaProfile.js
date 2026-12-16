@@ -26,6 +26,7 @@ const {
   toggleSavePost,
   recordPostView,
   toggleFollowVenue,
+  toggleFollowService,
   getOwnerMediaAnalytics,
   reportMediaPost,
   streamMediaPost
@@ -64,6 +65,7 @@ router.post('/posts/:postId/comments/:commentId/like', protect, toggleCommentLik
 router.post('/posts/:postId/comments/:commentId/replies/:replyId/like', protect, toggleReplyLike);
 router.post('/posts/:postId/save', protect, toggleSavePost);
 router.post('/venue/:venueId/follow', protect, toggleFollowVenue);
+router.post('/service/:serviceId/follow', protect, toggleFollowService);
 
 // Owner & Vendor endpoints
 router.post('/posts', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkMediaPerm, resolveMediaScope, createMediaPost);

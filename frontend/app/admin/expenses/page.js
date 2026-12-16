@@ -406,6 +406,10 @@ export default function AdminExpensesPage() {
           url = `${process.env.NEXT_PUBLIC_API_URL}/admin/service-bookings/${payLiabilityModal.sourceId}/settle`;
           method = 'POST';
           payload = { method: 'manual', transactionId: payTxnRef.trim() || `MANUAL-${Date.now()}`, remarks: payRemark.trim() || 'Settled via Finance Liabilities' };
+        } else if (sourceType === 'cvp_settlement') {
+          url = `${process.env.NEXT_PUBLIC_API_URL}/cvp/admin/payouts/${payLiabilityModal.sourceId}/settle`;
+          method = 'POST';
+          payload = { transactionRef: payTxnRef.trim() || `UTR-${Date.now()}` };
         }
         const res = await fetch(url, {
           method,
@@ -1077,6 +1081,7 @@ export default function AdminExpensesPage() {
                     ['ambassador_payout', 'Ambassador Settlements'],
                     ['venue_settlement', 'Venue Settlements'],
                     ['service_settlement', 'Vendor Settlements'],
+                    ['cvp_settlement', 'CVP Settlements'],
                     ['withdrawal_request', 'Withdrawals'],
                     ['manual', 'Manual & GST'],
                   ].map(([k, label]) => (
@@ -1127,6 +1132,7 @@ export default function AdminExpensesPage() {
                                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${
                                   l.sourceType === 'ambassador_payout' ? 'bg-purple-100 text-purple-700'
                                   : l.sourceType === 'venue_settlement' ? 'bg-blue-100 text-blue-700'
+                                  : l.sourceType === 'cvp_settlement' ? 'bg-amber-100 text-amber-800'
                                   : l.sourceType === 'service_settlement' || l.sourceType === 'withdrawal_request' ? 'bg-indigo-100 text-indigo-700'
                                   : 'bg-gray-100 text-gray-700'
                                 }`}>

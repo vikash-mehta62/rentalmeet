@@ -8,6 +8,7 @@ import { uploadToStorage } from '@/lib/storage';
 import toast from 'react-hot-toast';
 import { State, City } from 'country-state-city';
 import PhoneOtpVerifier from '@/components/common/PhoneOtpVerifier';
+import { COMMON_SERVICE_PACKAGE_UNITS } from '@/lib/vendorUnits';
 import {
   Package,
   User,
@@ -1005,14 +1006,11 @@ export default function AddVendorServiceForm({ portalMode = 'admin' }) {
                     <select
                       value={pkg.unit}
                       onChange={e => handleUpdatePackage(idx, 'unit', e.target.value)}
-                      className="w-28 px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium outline-none"
+                      className="w-32 px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium outline-none"
                     >
-                      <option value="Per Event">Per Event</option>
-                      <option value="Per Day">Per Day</option>
-                      <option value="Per Plate">Per Plate</option>
-                      <option value="Per Person">Per Person</option>
-                      <option value="Per Hour">Per Hour</option>
-                      <option value="Per Unit">Per Unit</option>
+                      {COMMON_SERVICE_PACKAGE_UNITS.map((u) => (
+                        <option key={u} value={u}>{u}</option>
+                      ))}
                     </select>
                     <button
                       type="button"

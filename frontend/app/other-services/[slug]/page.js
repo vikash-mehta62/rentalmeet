@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
@@ -9,12 +10,13 @@ import { useAuthStore } from '@/lib/store';
 import { trackCustomEvent } from '@/lib/analytics';
 import { useFavorites } from '@/lib/favorites';
 import { shareItem } from '@/lib/share';
+import { normalizeExternalUrl } from '@/lib/socialUrl';
 import ServiceQuotationModal from '@/components/service/ServiceQuotationModal';
 import {
   ArrowLeft, MapPin, BadgeCheck, Package, FileText,
   Plus, Minus, Download, ChevronLeft, ChevronRight,
   Clock, Globe, Instagram, Facebook, Star, X, CheckCircle2, Share2,
-  PauseCircle, Info, Briefcase,
+  PauseCircle, Info, Briefcase, Camera, ExternalLink,
   Heart
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -162,6 +164,7 @@ export default function ServiceDetailPage() {
   const [svc, setSvc] = useState(null);
   const [loading, setLoading] = useState(true);
   const [platformSettings, setPlatformSettings] = useState(null);
+  const [currentPhotoIdx, setCurrentPhotoIdx] = useState(0);
 
   // Selection state
   const [selectedDate, setSelectedDate] = useState('');
@@ -254,6 +257,17 @@ export default function ServiceDetailPage() {
 
   const cat = categoryIconMap[svc.category];
   const Icon = cat?.icon ?? Package;
+
+  const allPhotos = Array.from(new Set([svc.featuredImage, ...(svc.images || [])].filter(Boolean)));
+  const activePhotoIdx = currentPhotoIdx < allPhotos.length ? currentPhotoIdx : 0;
+  const activePhoto = allPhotos[activePhotoIdx] || null;
+  const prevPhoto = () => setCurrentPhotoIdx((prev) => (prev - 1 + allPhotos.length) % allPhotos.length);
+  const nextPhoto = () => setCurrentPhotoIdx((prev) => (prev + 1) % allPhotos.length);
+
+  const websiteHref = normalizeExternalUrl(svc.website, 'website');
+  const instagramHref = normalizeExternalUrl(svc.instagram, 'instagram');
+  const facebookHref = normalizeExternalUrl(svc.facebook, 'facebook');
+  const socialPageHref = `/other-services/${svc.slug || svc._id}/media`;
 
   const packages = (svc.packages || []).filter(p => p.name);
   const subtotal = packages.reduce((sum, pkg, i) => sum + (pkg.price || 0) * (quantities[i] || 0), 0);
@@ -644,15 +658,74 @@ export default function ServiceDetailPage() {
             {/* LEFT — Service Info */}
             <div className="lg:col-span-2 space-y-5">
 
-              {/* Hero Image */}
-              <div className="relative aspect-video rounded-2xl overflow-hidden shadow-lg bg-gray-200">
-                {svc.featuredImage
-                  ? <img src={svc.featuredImage} alt={svc.title} className="w-full h-full object-cover" />
-                  : <div className="w-full h-full flex items-center justify-center"><Package className="w-20 h-20 text-gray-300" /></div>
-                }
-                {!svc.isActive && (
-                  <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
-                    <span className="bg-red-600 text-white font-bold px-4 py-2 rounded-full text-sm">Currently Unavailable</span>
+              {/* Hero Image Slider */}
+              <div className="bg-white rounded-2xl overflow-hidden shadow-lg border border-gray-100">
+                <div className="relative aspect-video bg-gray-900 group overflow-hidden">
+                  {activePhoto
+                    ? <img src={activePhoto} alt={`${svc.title} photo ${activePhotoIdx + 1}`} className="w-full h-full object-cover transition-all duration-300" />
+                    : <div className="w-full h-full flex items-center justify-center bg-gray-200"><Package className="w-20 h-20 text-gray-300" /></div>
+                  }
+
+                  {allPhotos.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={prevPhoto}
+                        aria-label="Previous photo"
+                        className="absolute left-3 top-1/2 -translate-y-1/2 bg-white/90 hover:bg-white text-gray-900 p-2 rounded-full shadow-lg sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200 z-10 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-5 h-5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={nextPhoto}
+                        aria-label="Next photo"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 bg-white/90 hover:bg-white text-gray-900 p-2 rounded-full shadow-lg sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200 z-10 cursor-pointer"
+                      >
+                        <ChevronRight className="w-5 h-5" />
+                      </button>
+                      <div className="absolute top-3 right-3 px-3 py-1 bg-black/70 backdrop-blur-sm text-white rounded-full text-xs font-semibold z-10">
+                        {activePhotoIdx + 1} / {allPhotos.length}
+                      </div>
+                      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-xs z-10">
+                        {allPhotos.map((_, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setCurrentPhotoIdx(idx)}
+                            aria-label={`View slide ${idx + 1}`}
+                            className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                              idx === activePhotoIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/55 hover:bg-white/80'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </>
+                  )}
+
+                  {!svc.isActive && (
+                    <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-20">
+                      <span className="bg-red-600 text-white font-bold px-4 py-2 rounded-full text-sm">Currently Unavailable</span>
+                    </div>
+                  )}
+                </div>
+
+                {allPhotos.length > 1 && (
+                  <div className="bg-gray-50 p-2.5 flex gap-2 overflow-x-auto scrollbar-hide">
+                    {allPhotos.map((imgUrl, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setCurrentPhotoIdx(idx)}
+                        className={`relative w-20 h-14 rounded-lg overflow-hidden shrink-0 border-2 transition-all cursor-pointer ${
+                          idx === activePhotoIdx
+                            ? 'border-primary-500 ring-2 ring-primary-200'
+                            : 'border-transparent opacity-75 hover:opacity-100'
+                        }`}
+                      >
+                        <img src={imgUrl} alt="" className="w-full h-full object-cover" />
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
@@ -724,10 +797,16 @@ export default function ServiceDetailPage() {
                   </div>
                 )}
                 {/* Social links */}
-                <div className="flex gap-3 mt-4 pt-4 border-t border-gray-100">
-                  {svc.website && <a href={svc.website} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs text-gray-500 hover:text-primary-600"><Globe className="w-3.5 h-3.5" />Website</a>}
-                  {svc.instagram && <a href={`https://instagram.com/${svc.instagram}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs text-gray-500 hover:text-pink-600"><Instagram className="w-3.5 h-3.5" />Instagram</a>}
-                  {svc.facebook && <a href={`https://facebook.com/${svc.facebook}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs text-gray-500 hover:text-blue-600"><Facebook className="w-3.5 h-3.5" />Facebook</a>}
+                <div className="flex flex-wrap items-center gap-2.5 mt-4 pt-4 border-t border-gray-100">
+                  <Link
+                    href={socialPageHref}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-primary-50 text-primary-700 border border-primary-200 text-xs font-bold hover:bg-primary-100 transition-colors"
+                  >
+                    <Camera className="w-3.5 h-3.5" /> Social Page
+                  </Link>
+                  {websiteHref && <a href={websiteHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gray-100 text-xs font-semibold text-gray-700 hover:text-primary-600"><Globe className="w-3.5 h-3.5" />Website</a>}
+                  {instagramHref && <a href={instagramHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-50 text-xs font-semibold text-pink-700 hover:bg-pink-100"><Instagram className="w-3.5 h-3.5" />Instagram</a>}
+                  {facebookHref && <a href={facebookHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100"><Facebook className="w-3.5 h-3.5" />Facebook</a>}
                 </div>
               </div>
 
@@ -986,6 +1065,60 @@ export default function ServiceDetailPage() {
                     <Share2 className="w-4 h-4" />
                     Share
                   </button>
+                </div>
+
+                {/* Social Page & Social Links Area */}
+                <div className="rounded-2xl border border-gray-200 bg-white p-3.5 shadow-xs space-y-2.5">
+                  <Link
+                    href={socialPageHref}
+                    className="w-full py-2.5 px-4 rounded-xl border border-primary-300 bg-gradient-to-r from-amber-50 to-orange-50 hover:from-amber-100 hover:to-orange-100 text-slate-900 text-sm font-bold flex items-center justify-between transition-all active:scale-[0.99]"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Camera className="w-4 h-4 text-primary-600" />
+                      <span>Social Page</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-primary-700 inline-flex items-center gap-1">
+                      Reels &amp; Feed <ExternalLink className="w-3 h-3" />
+                    </span>
+                  </Link>
+
+                  {(websiteHref || instagramHref || facebookHref) && (
+                    <div className="flex flex-wrap gap-2 pt-0.5">
+                      {websiteHref && (
+                        <a
+                          href={websiteHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex-1 min-w-[90px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors"
+                        >
+                          <Globe className="w-3.5 h-3.5 text-primary-600" />
+                          <span>Website</span>
+                        </a>
+                      )}
+                      {instagramHref && (
+                        <a
+                          href={instagramHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex-1 min-w-[90px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-pink-50 hover:bg-pink-100 border border-pink-200 text-pink-700 text-xs font-semibold transition-colors"
+                        >
+                          <Instagram className="w-3.5 h-3.5" />
+                          <span>Instagram</span>
+                        </a>
+                      )}
+                      {facebookHref && (
+                        <a
+                          href={facebookHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex-1 min-w-[90px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-xs font-semibold transition-colors"
+                        >
+                          <Facebook className="w-3.5 h-3.5" />
+                          <span>Facebook</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {visibleCoupons.length > 0 && (

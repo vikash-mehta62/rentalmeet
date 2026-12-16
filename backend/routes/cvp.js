@@ -2247,7 +2247,7 @@ router.get('/admin/partners/:id/details', protect, authorize('admin', 'subadmin'
 });
 
 // List all CVP Payout Requests for Admin
-router.get('/admin/payouts', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+router.get('/admin/payouts', protect, authorize('admin', 'subadmin'), checkPermission(['cityPartners', 'expenses']), async (req, res) => {
   try {
     const { status = 'all', partnerId = '' } = req.query;
     const query = { direction: 'debit', sourceType: 'payout_debit' };
@@ -2323,7 +2323,7 @@ router.put('/admin/partners/:id/status', protect, authorize('admin', 'subadmin')
   }
 });
 
-router.post('/admin/payouts/:ledgerId/settle', protect, authorize('admin', 'subadmin'), checkPermission('cityPartners'), async (req, res) => {
+router.post('/admin/payouts/:ledgerId/settle', protect, authorize('admin', 'subadmin'), checkPermission(['cityPartners', 'expenses']), async (req, res) => {
   try {
     const { transactionRef = '' } = req.body;
     const entry = await CityPartnerLedger.findOne({ _id: req.params.ledgerId, direction: 'debit', status: 'requested' });

@@ -798,6 +798,8 @@ router.get('/liabilities', protect, authorize('admin'), checkPermission('expense
     require('../models/Venue');
     const ServiceBooking = require('../models/ServiceBooking');
     require('../models/VendorService');
+    const CityPartnerLedger = require('../models/CityPartnerLedger');
+    require('../models/CityPartner');
     const { dateFilter, fyYear, from, to, type = 'all', statusFilter = 'all' } = req.query;
 
     let dateRange = null;
@@ -809,7 +811,7 @@ router.get('/liabilities', protect, authorize('admin'), checkPermission('expense
     }
     const createdMatch = dateRange ? { createdAt: dateRange } : {};
 
-    const [manualLiabs, ambPayouts, wdRequests, venueBookings, svcBookings] = await Promise.all([
+    const [manualLiabs, ambPayouts, wdRequests, venueBookings, svcBookings, cvpPayouts] = await Promise.all([
       Liability.find(createdMatch).populate('createdBy', 'name email role').sort('-createdAt').lean(),
       AmbassadorPayout.find({ ...createdMatch, status: { $ne: 'rejected' } })
         .populate('ambassador', 'name email phone referralCode')
@@ -838,6 +840,11 @@ router.get('/liabilities', protect, authorize('admin'), checkPermission('expense
       })
         .populate('service', 'title category city')
         .populate('vendor', 'name email phone companyName')
+        .sort('-createdAt')
+        .lean(),
+      CityPartnerLedger.find({ ...createdMatch, direction: 'debit', sourceType: 'payout_debit', status: { $ne: 'cancelled' } })
+        .populate('cityPartner', 'partnerId city state')
+        .populate('partnerUser', 'name email phone')
         .sort('-createdAt')
         .lean(),
     ]);
@@ -947,7 +954,30 @@ router.get('/liabilities', protect, authorize('admin'), checkPermission('expense
       })
       .filter(Boolean);
 
-    let allLiabilities = [...manualRows, ...ambRows, ...wdRows, ...venueRows, ...svcRows]
+    const cvpRows = cvpPayouts.map((p) => {
+      const isPaid = p.status === 'paid';
+      const amt = Number(p.amount || 0);
+      const citySuffix = p.cityPartner?.city ? ` (${p.cityPartner.city})` : '';
+      return {
+        _id: `cvp_${p._id}`,
+        sourceId: String(p._id),
+        sourceType: 'cvp_settlement',
+        sourceCategory: 'CVP Settlement',
+        sourceStatus: p.status,
+        title: `CVP Settlement — ${p.partnerUser?.name || p.cityPartner?.partnerId || 'City Partner'}${citySuffix}`,
+        totalAmount: amt,
+        paidAmount: isPaid ? amt : 0,
+        payByDate: p.payoutPaidAt || p.createdAt,
+        createdAt: p.createdAt,
+        remark: [
+          p.cityPartner?.partnerId || '',
+          p.payoutTransactionRef ? `Txn: ${p.payoutTransactionRef}` : (isPaid ? 'Paid' : 'Requested payout'),
+          p.description || '',
+        ].filter(Boolean).join(' · '),
+      };
+    });
+
+    let allLiabilities = [...manualRows, ...ambRows, ...wdRows, ...venueRows, ...svcRows, ...cvpRows]
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
     if (type && type !== 'all') {
@@ -963,8 +993,8 @@ router.get('/liabilities', protect, authorize('admin'), checkPermission('expense
     const totalPaid = Math.round(allLiabilities.reduce((s, l) => s + (l.paidAmount || 0), 0) * 100) / 100;
     const totalPending = Math.round((totalAmount - totalPaid) * 100) / 100;
 
-    // Platform direct liabilities (Manual + GST + Ambassador Payouts) for Revenue P&L without double-counting escrow owner payouts
-    const directItems = [...manualRows, ...ambRows];
+    // Platform direct liabilities (Manual + GST + Ambassador Payouts + CVP Payouts) for Revenue P&L without double-counting escrow owner payouts
+    const directItems = [...manualRows, ...ambRows, ...cvpRows];
     const directAmount = Math.round(directItems.reduce((s, l) => s + (l.totalAmount || 0), 0) * 100) / 100;
     const directPaid = Math.round(directItems.reduce((s, l) => s + (l.paidAmount || 0), 0) * 100) / 100;
 

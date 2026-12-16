@@ -773,6 +773,41 @@ exports.recordPostView = async (req, res) => {
   }
 };
 
+const toggleFollowEntity = async ({ res, userId, targetKey, entityId, ownerId, canViewStats }) => {
+  const existingFollow = await MediaEngagement.findOne({
+    type: 'follow',
+    user: userId,
+    [targetKey]: entityId
+  });
+
+  let isFollowing = false;
+  if (existingFollow) {
+    await MediaEngagement.findByIdAndDelete(existingFollow._id);
+  } else {
+    await MediaEngagement.create({
+      type: 'follow',
+      user: userId,
+      [targetKey]: entityId,
+      owner: ownerId
+    });
+    isFollowing = true;
+  }
+
+  let totalFollowers;
+  if (canViewStats) {
+    totalFollowers = await MediaEngagement.countDocuments({
+      [targetKey]: entityId,
+      type: 'follow'
+    });
+  }
+
+  return res.json({
+    success: true,
+    isFollowing,
+    ...(canViewStats ? { followersCount: totalFollowers } : {})
+  });
+};
+
 // @desc    Toggle Follow Venue
 // @route   POST /api/media-profile/venue/:venueId/follow
 // @access  Private (Logged-in User / Customer)
@@ -782,43 +817,43 @@ exports.toggleFollowVenue = async (req, res) => {
     if (!venue) {
       return res.status(404).json({ success: false, message: 'Venue not found' });
     }
-
-    const existingFollow = await MediaEngagement.findOne({
-      type: 'follow',
-      user: req.user._id,
-      venue: venue._id
-    });
-
-    let isFollowing = false;
-    if (existingFollow) {
-      await MediaEngagement.findByIdAndDelete(existingFollow._id);
-      isFollowing = false;
-    } else {
-      await MediaEngagement.create({
-        type: 'follow',
-        user: req.user._id,
-        venue: venue._id,
-        owner: venue.owner
-      });
-      isFollowing = true;
-    }
-
-    const canViewStats = canViewVenuePrivateStats(req, venue);
-    let totalFollowers;
-    if (canViewStats) {
-      totalFollowers = await MediaEngagement.countDocuments({
-        venue: venue._id,
-        type: 'follow'
-      });
-    }
-
-    res.json({
-      success: true,
-      isFollowing,
-      ...(canViewStats ? { followersCount: totalFollowers } : {})
+    return await toggleFollowEntity({
+      res,
+      userId: req.user._id,
+      targetKey: 'venue',
+      entityId: venue._id,
+      ownerId: venue.owner,
+      canViewStats: canViewVenuePrivateStats(req, venue)
     });
   } catch (error) {
     console.error('Toggle follow error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Toggle Follow Vendor Service
+// @route   POST /api/media-profile/service/:serviceId/follow
+// @access  Private
+exports.toggleFollowService = async (req, res) => {
+  try {
+    const service = await VendorService.findById(req.params.serviceId);
+    if (!service) {
+      return res.status(404).json({ success: false, message: 'Service not found' });
+    }
+    const vendorId = service.vendor?._id || service.vendor;
+    const canViewStats = Boolean(
+      req.user && (['admin', 'subadmin'].includes(req.user.role) || (vendorId && String(req.user._id) === String(vendorId)))
+    );
+    return await toggleFollowEntity({
+      res,
+      userId: req.user._id,
+      targetKey: 'service',
+      entityId: service._id,
+      ownerId: vendorId,
+      canViewStats
+    });
+  } catch (error) {
+    console.error('Toggle service follow error:', error);
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -912,6 +947,15 @@ exports.getServiceMediaProfile = async (req, res) => {
     const canViewStats = Boolean(
       req.user && (['admin', 'subadmin'].includes(req.user.role) || (vendorId && String(req.user._id) === String(vendorId)))
     );
+    let isFollowing = false;
+    if (req.user) {
+      const followRecord = await MediaEngagement.findOne({
+        type: 'follow',
+        user: req.user._id,
+        service: service._id
+      });
+      isFollowing = Boolean(followRecord);
+    }
     const fallbackBio = `Welcome to ${service.title}! Providing top-tier ${service.category || 'event'} services across ${service.city || 'India'}.`;
     const photo = service.featuredImage || service.images?.[0] || null;
     res.json({
@@ -923,6 +967,7 @@ exports.getServiceMediaProfile = async (req, res) => {
         businessName: service.title,
         companyName: service.companyName,
         category: service.category,
+        venueType: service.category ? [service.category] : [],
         location: { city: service.city, state: service.state, address: service.officeAddress || service.address },
         coverImage: photo,
         profilePhoto: photo,
@@ -931,6 +976,16 @@ exports.getServiceMediaProfile = async (req, res) => {
         isTrusted: Boolean(subInfo.details?.limits?.trustedBadge),
         subscriptionPlan: subInfo.details?.badge || 'Starter Free',
         subscriptionPlanId: subInfo.plan || 'free',
+        isFollowing,
+        socialLinks: {
+          website: service.website || '',
+          instagram: service.instagram || '',
+          facebook: service.facebook || ''
+        },
+        owner: {
+          id: vendorId,
+          name: service.vendor?.name || service.companyName || service.title
+        },
         canViewStats,
         stats: canViewStats
           ? {
@@ -973,6 +1028,13 @@ exports.getServicePosts = async (req, res) => {
     const filter = { service: service._id, status: 'published' };
     if (tab === 'videos') filter.mediaType = 'video';
     else if (tab === 'photos') filter.mediaType = 'photo';
+    else if (tab === 'saved') {
+      if (!req.user) {
+        return res.json({ success: true, posts: [], total: 0, page: parseInt(page), pages: 0 });
+      }
+      const saved = await MediaEngagement.find({ user: req.user._id, type: 'save' }).select('post').lean();
+      filter._id = { $in: saved.map((s) => s.post) };
+    }
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [posts, total] = await Promise.all([
       MediaPost.find(filter).sort({ createdAt: -1 }).skip(skip).limit(parseInt(limit)).lean(),
