@@ -207,7 +207,7 @@ export default function ServiceForm({ serviceId }) {
       const s = d.service;
       update({
         contact: s.contactInfo || DEFAULT_STATE.contact,
-        biz: { title:s.title||'', category:s.category||'', companyName:s.companyName||'', brandName:s.brandName||'', experienceYears:s.experienceYears||'', description:s.description||'', specialization: Array.isArray(s.specialization) ? s.specialization : (s.specialization ? [s.specialization] : []), specializationInput:'', tags:(s.tags||[]).join(', ') },
+        biz: { title:s.title||s.companyName||'', category:s.category||'', companyName:s.companyName||s.title||'', brandName:s.brandName||'', experienceYears:s.experienceYears||'', description:s.description||'', specialization: Array.isArray(s.specialization) ? s.specialization : (s.specialization ? [s.specialization] : []), specializationInput:'', tags:(s.tags||[]).join(', ') },
         addr: { officeAddress:s.officeAddress||'', state:s.state ? { label:s.state, value:s.state, name:s.state } : null, city:s.city ? { label:s.city, value:s.city, name:s.city } : null, area:s.area||'', village:s.village||'', pincode:s.pincode||'', serviceableAreas:(s.serviceableAreas||[]).join(', '), website:s.website||'', instagram:s.instagram||'', facebook:s.facebook||'' },
         pricing: { startingPrice:s.startingPrice||'', minimumOrderPrice:s.minimumOrderPrice||'', packages:s.packages?.length ? s.packages : DEFAULT_STATE.pricing.packages },
         portfolio: { featuredImage:s.featuredImage||'', images:s.images||[], videoLinks:[...(s.videoLinks||[]),...Array(3).fill('')].slice(0,3), previousWorkLinks:[...(s.previousWorkLinks||[]),...Array(3).fill('')].slice(0,3) },
@@ -240,9 +240,8 @@ export default function ServiceForm({ serviceId }) {
   const validateStep = () => {
     if (step === 1 && !contact.fullName) { toast.error('Full name is required'); return false; }
     if (step === 1 && !contact.primaryMobile) { toast.error('Primary mobile is required'); return false; }
-    if (step === 2 && !biz.title) { toast.error('Service title is required'); return false; }
+    if (step === 2 && !String(biz.title || biz.companyName || '').trim()) { toast.error('Service Name / Company Name / Business Name is required'); return false; }
     if (step === 2 && !biz.category) { toast.error('Category is required'); return false; }
-    if (step === 2 && !biz.companyName) { toast.error('Company name is required'); return false; }
     if (step === 3 && !addr.city) { toast.error('City is required'); return false; }
     if (step === 3 && !addr.state) { toast.error('State is required'); return false; }
     if (step === 4 && !pricing.startingPrice) { toast.error('Starting price is required'); return false; }
@@ -266,7 +265,7 @@ export default function ServiceForm({ serviceId }) {
 
   const buildPayload = () => ({
     contactInfo: contact,
-    title: biz.title, category: biz.category, companyName: biz.companyName,
+    title: (biz.title || biz.companyName || '').trim(), category: biz.category, companyName: (biz.title || biz.companyName || '').trim(),
     brandName: biz.brandName, experienceYears: biz.experienceYears ? Number(biz.experienceYears) : undefined,
     description: biz.description, specialization: biz.specialization,
     tags: biz.tags.split(',').map(t => t.trim()).filter(Boolean),
@@ -357,8 +356,7 @@ export default function ServiceForm({ serviceId }) {
 
           {step===2 && <div className="space-y-4">
             <h2 className="text-base font-bold text-gray-800 mb-2">Business Information</h2>
-            <div><label className={lbl}>Service Title{req}</label><input className={inp} value={biz.title} onChange={e=>setBiz(p=>({...p,title:e.target.value}))} placeholder="e.g. Royal Wedding Photography" /></div>
-            <div><label className={lbl}>Business / Company Name{req}</label><input className={inp} value={biz.companyName} onChange={e=>setBiz(p=>({...p,companyName:e.target.value}))} /></div>
+            <div><label className={lbl}>Service Name / Company Name / Business Name{req}</label><input className={inp} value={biz.title} onChange={e=>setBiz(p=>({...p,title:e.target.value,companyName:e.target.value}))} placeholder="e.g. Royal Wedding Photography / LensCraft Studios" /></div>
             <div><label className={lbl}>Brand Name (if different)</label><input className={inp} value={biz.brandName} onChange={e=>setBiz(p=>({...p,brandName:e.target.value}))} /></div>
             <div className="grid grid-cols-2 gap-3">
               <div><label className={lbl}>Category{req}</label><select className={inp} value={biz.category} onChange={e=>setBiz(p=>({...p,category:e.target.value}))}><option value="">Select</option>{serviceCategories.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></div>

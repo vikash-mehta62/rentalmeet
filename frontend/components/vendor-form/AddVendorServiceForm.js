@@ -376,15 +376,11 @@ export default function AddVendorServiceForm({ portalMode = 'admin' }) {
     }
 
     if (!formData.title.trim()) {
-      toast.error('Service Title is required');
+      toast.error('Service Name / Company Name / Business Name is required');
       return false;
     }
     if (!formData.category) {
       toast.error('Please select a Service Category');
-      return false;
-    }
-    if (!formData.companyName.trim()) {
-      toast.error('Company / Business Name is required');
       return false;
     }
     if (!formData.startingPrice || Number(formData.startingPrice) <= 0) {
@@ -422,7 +418,7 @@ export default function AddVendorServiceForm({ portalMode = 'admin' }) {
 
         title: formData.title.trim(),
         category: formData.category,
-        companyName: formData.companyName.trim(),
+        companyName: (formData.companyName || formData.title).trim(),
         brandName: formData.brandName.trim() || undefined,
         experienceYears: Number(formData.experienceYears) || 0,
         description: formData.description.trim(),
@@ -682,80 +678,69 @@ export default function AddVendorServiceForm({ portalMode = 'admin' }) {
                 <div className="w-9 h-9 rounded-xl bg-primary-50 text-primary-600 flex items-center justify-center font-bold">2</div>
                 <div>
                   <h2 className="text-base font-bold text-slate-900">Service Profile & Offering</h2>
-                  <p className="text-xs text-slate-500">Service title, category, company branding, and experience</p>
+                  <p className="text-xs text-slate-500">Service / business name, category, branding, and experience</p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Service Title <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Candid Wedding Photography & 4K Teaser Films"
-                    value={formData.title}
-                    onChange={e => setFormData({ ...formData, title: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 outline-none font-medium"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Category <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    value={formData.category}
-                    onChange={e => setFormData({ ...formData, category: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-primary-500 outline-none"
-                  >
-                    {SERVICE_CATEGORIES.map(c => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Company / Business Name <span className="text-red-500">*</span>
+                    Service Name / Company Name / Business Name <span className="text-red-500">*</span>
                   </label>
                   <div className="relative">
                     <Building2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
-                      placeholder="e.g. LensCraft Studios"
-                      value={formData.companyName}
-                      onChange={e => setFormData({ ...formData, companyName: e.target.value })}
-                      className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+                      placeholder="e.g. LensCraft Studios / Candid Wedding Photography"
+                      value={formData.title}
+                      onChange={e => setFormData({ ...formData, title: e.target.value, companyName: e.target.value })}
+                      className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 outline-none font-medium"
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Brand Name (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. LensCraft Weddings"
-                    value={formData.brandName}
-                    onChange={e => setFormData({ ...formData, brandName: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 outline-none"
-                  />
-                </div>
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                      Category <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      value={formData.category}
+                      onChange={e => setFormData({ ...formData, category: e.target.value })}
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-primary-500 outline-none"
+                    >
+                      {SERVICE_CATEGORIES.map(c => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Experience (Years)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="e.g. 8"
-                    value={formData.experienceYears}
-                    onChange={e => setFormData({ ...formData, experienceYears: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 outline-none"
-                  />
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                      Brand Name (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. LensCraft Weddings"
+                      value={formData.brandName}
+                      onChange={e => setFormData({ ...formData, brandName: e.target.value })}
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                      Experience (Years)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="e.g. 8"
+                      value={formData.experienceYears}
+                      onChange={e => setFormData({ ...formData, experienceYears: e.target.value })}
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-primary-500 outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div className="sm:col-span-2">
