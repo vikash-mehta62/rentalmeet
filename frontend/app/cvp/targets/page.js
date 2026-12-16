@@ -5,9 +5,9 @@ import CvpLayout from '@/components/cvp/CvpLayout';
 import { useAuthStore } from '@/lib/store';
 import toast from 'react-hot-toast';
 import {
-  Trophy, Building2, Briefcase, CalendarCheck2, IndianRupee,
-  BarChart3, Gift, Target, Medal, Award, Star, CheckCircle2,
-  Calendar, ArrowRight, X, Users, Crown
+  Trophy, Building2, Briefcase, CalendarCheck2, Activity,
+  BarChart3, Target, Award, CheckCircle2,
+  Calendar, ArrowRight, X, Users, Crown, Sparkles
 } from 'lucide-react';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
@@ -17,13 +17,19 @@ function MultiLinePerformanceChart({ series = [] }) {
   const points = series.length > 0
     ? series
     : [
-        { label: 'Week 1', venues: 0, vendors: 0, subscriptions: 0 },
-        { label: 'Week 2', venues: 0, vendors: 0, subscriptions: 0 },
-        { label: 'Week 3', venues: 0, vendors: 0, subscriptions: 0 },
-        { label: 'Week 4', venues: 0, vendors: 0, subscriptions: 0 }
+        { label: 'Week 1', venues: 0, vendors: 0, venueSubscriptions: 0, vendorSubscriptions: 0 },
+        { label: 'Week 2', venues: 0, vendors: 0, venueSubscriptions: 0, vendorSubscriptions: 0 },
+        { label: 'Week 3', venues: 0, vendors: 0, venueSubscriptions: 0, vendorSubscriptions: 0 },
+        { label: 'Week 4', venues: 0, vendors: 0, venueSubscriptions: 0, vendorSubscriptions: 0 }
       ];
 
-  const rawMax = Math.max(10, ...points.flatMap((p) => [p.venues || 0, p.vendors || 0, p.subscriptions || 0]));
+  const getVSub = (p) => Number(p.venueSubscriptions ?? p.subscriptions ?? 0);
+  const getSSub = (p) => Number(p.vendorSubscriptions ?? 0);
+
+  const rawMax = Math.max(
+    10,
+    ...points.flatMap((p) => [p.venues || 0, p.vendors || 0, getVSub(p), getSSub(p)])
+  );
   const step = rawMax <= 10 ? 2 : rawMax <= 50 ? 10 : rawMax <= 100 ? 20 : Math.ceil(rawMax / 5 / 10) * 10;
   const maxVal = step * 5;
   const yTicks = [0, step, step * 2, step * 3, step * 4, maxVal];
@@ -40,7 +46,7 @@ function MultiLinePerformanceChart({ series = [] }) {
   const xPos = (i) => (points.length <= 1 ? padL + plotW / 2 : padL + (i / (points.length - 1)) * plotW);
   const yPos = (v) => padT + plotH - (Math.min(maxVal, Math.max(0, v)) / maxVal) * plotH;
 
-  const buildPolyline = (key) => points.map((p, i) => `${xPos(i)},${yPos(p[key] || 0)}`).join(' ');
+  const buildPolyline = (getter) => points.map((p, i) => `${xPos(i)},${yPos(getter(p))}`).join(' ');
 
   return (
     <div className="relative">
@@ -64,9 +70,10 @@ function MultiLinePerformanceChart({ series = [] }) {
           <line x1={padL} y1={H - padB} x2={W - padR} y2={H - padB} stroke="#cbd5e1" strokeWidth="1.2" />
 
           {/* Series Polylines */}
-          <polyline fill="none" stroke="#F59F0A" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={buildPolyline('venues')} />
-          <polyline fill="none" stroke="#7c3aed" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={buildPolyline('vendors')} />
-          <polyline fill="none" stroke="#10b981" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={buildPolyline('subscriptions')} />
+          <polyline fill="none" stroke="#F59F0A" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={buildPolyline((p) => p.venues || 0)} />
+          <polyline fill="none" stroke="#7c3aed" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={buildPolyline((p) => p.vendors || 0)} />
+          <polyline fill="none" stroke="#10b981" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={buildPolyline(getVSub)} />
+          <polyline fill="none" stroke="#0284c7" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={buildPolyline(getSSub)} />
 
           {/* Data Nodes + X labels */}
           {points.map((p, i) => {
@@ -84,7 +91,8 @@ function MultiLinePerformanceChart({ series = [] }) {
                 )}
                 <circle cx={x} cy={yPos(p.venues || 0)} r={active ? 5 : 3.5} fill="#F59F0A" stroke="#ffffff" strokeWidth="1.5" />
                 <circle cx={x} cy={yPos(p.vendors || 0)} r={active ? 5 : 3.5} fill="#7c3aed" stroke="#ffffff" strokeWidth="1.5" />
-                <circle cx={x} cy={yPos(p.subscriptions || 0)} r={active ? 5 : 3.5} fill="#10b981" stroke="#ffffff" strokeWidth="1.5" />
+                <circle cx={x} cy={yPos(getVSub(p))} r={active ? 5 : 3.5} fill="#10b981" stroke="#ffffff" strokeWidth="1.5" />
+                <circle cx={x} cy={yPos(getSSub(p))} r={active ? 5 : 3.5} fill="#0284c7" stroke="#ffffff" strokeWidth="1.5" />
                 <text x={x} y={H - 10} textAnchor="middle" fontSize="11" fill="#475569" fontWeight="700">
                   {p.label}
                 </text>
@@ -99,7 +107,8 @@ function MultiLinePerformanceChart({ series = [] }) {
           <span className="font-bold text-amber-300">{points[hoveredIdx].label}:</span>
           <span>Venues: <strong>{points[hoveredIdx].venues}</strong></span>
           <span>Vendors: <strong>{points[hoveredIdx].vendors}</strong></span>
-          <span>Subscriptions: <strong>{points[hoveredIdx].subscriptions}</strong></span>
+          <span>Venue Subs: <strong>{getVSub(points[hoveredIdx])}</strong></span>
+          <span>Vendor Subs: <strong>{getSSub(points[hoveredIdx])}</strong></span>
         </div>
       )}
     </div>
@@ -124,10 +133,10 @@ export default function CvpTargetsPage() {
       if (json.success) {
         setData(json);
       } else {
-        toast.error(json.message || 'Failed to load targets & rewards');
+        toast.error(json.message || 'Failed to load targets & performance');
       }
     } catch {
-      toast.error('Network error loading targets & rewards');
+      toast.error('Network error loading targets & performance');
     } finally {
       setLoading(false);
     }
@@ -138,36 +147,89 @@ export default function CvpTargetsPage() {
   const s = data?.summary || {
     venues: { achieved: 0, target: 250, pct: 0 },
     vendors: { achieved: 0, target: 250, pct: 0 },
-    subscriptions: { achieved: 0, target: 180, pct: 0 },
-    rewardsEarned: 0
+    venueSubscriptions: { achieved: 0, target: 90, pct: 0 },
+    vendorSubscriptions: { achieved: 0, target: 90, pct: 0 }
   };
 
-  const rewardsProgram = data?.rewardsProgram || [
-    { key: 'target_achievement', title: 'Target Achievement Bonus', subtitle: 'Complete monthly targets', rewardLabel: '₹5,000', unlocked: false, tone: 'gold' },
-    { key: 'top_performer', title: 'Top Performer Bonus', subtitle: 'Get highest bookings in your region', rewardLabel: '₹7,500', unlocked: false, tone: 'silver' },
-    { key: 'growth_champion', title: 'Growth Champion Award', subtitle: 'Grow 50% more than last month', rewardLabel: '₹10,000', unlocked: false, tone: 'bronze' },
-    { key: 'special_recognition', title: 'Special Recognition', subtitle: 'For outstanding contribution', rewardLabel: 'Certificate + Reward', unlocked: false, tone: 'star' }
-  ];
+  const vSub = s.venueSubscriptions || { achieved: 0, target: 90, pct: 0 };
+  const sSub = s.vendorSubscriptions || { achieved: 0, target: 90, pct: 0 };
+
+  const today = data?.todayActivity || {
+    venuesListedToday: 0,
+    vendorsListedToday: 0,
+    venueSubsToday: 0,
+    vendorSubsToday: 0,
+    subscriptionsToday: 0,
+    bookingsToday: 0,
+    bookingsInRange: 0,
+    liveVenues: 0,
+    liveVendors: 0
+  };
 
   const targetsStatus = data?.targetsStatus || [
     { key: 'venues', label: 'Venue Listing', target: 250, achieved: 0, pct: 0, status: 'In Progress' },
     { key: 'vendors', label: 'Vendor Listing', target: 250, achieved: 0, pct: 0, status: 'In Progress' },
-    { key: 'subscriptions', label: 'Subscription', target: 180, achieved: 0, pct: 0, status: 'In Progress' }
+    { key: 'venueSubscriptions', label: 'Venue Subscription', target: 90, achieved: 0, pct: 0, status: 'In Progress' },
+    { key: 'vendorSubscriptions', label: 'Vendor Subscription', target: 90, achieved: 0, pct: 0, status: 'In Progress' }
   ];
 
   const leaderboard = data?.leaderboard || [];
+  const topLeader = leaderboard[0];
 
   const barColors = {
     venues: 'bg-primary-500',
     vendors: 'bg-purple-600',
-    subscriptions: 'bg-emerald-500'
+    venueSubscriptions: 'bg-emerald-500',
+    vendorSubscriptions: 'bg-sky-600'
   };
 
   const targetRowIcons = {
     venues: { icon: Building2, cls: 'text-primary-600 bg-primary-50' },
     vendors: { icon: Users, cls: 'text-purple-600 bg-purple-50' },
-    subscriptions: { icon: Crown, cls: 'text-emerald-600 bg-emerald-50' }
+    venueSubscriptions: { icon: Crown, cls: 'text-emerald-600 bg-emerald-50' },
+    vendorSubscriptions: { icon: Sparkles, cls: 'text-sky-600 bg-sky-50' }
   };
+
+  const dailyFeedItems = [
+    {
+      key: 'todayVenues',
+      title: 'Today Venue Listing',
+      subtitle: `Approved & live in territory: ${today.liveVenues || 0}`,
+      countLabel: `${today.venuesListedToday || 0} Listed`,
+      icon: Building2,
+      iconCls: 'bg-amber-100 text-amber-700 border-amber-200',
+      pillCls: 'bg-amber-50 text-amber-800 border border-amber-200'
+    },
+    {
+      key: 'todayVendors',
+      title: 'Today Vendor Listing',
+      subtitle: `Approved & live in territory: ${today.liveVendors || 0}`,
+      countLabel: `${today.vendorsListedToday || 0} Listed`,
+      icon: Briefcase,
+      iconCls: 'bg-purple-100 text-purple-700 border-purple-200',
+      pillCls: 'bg-purple-50 text-purple-800 border border-purple-200'
+    },
+    {
+      key: 'todaySubs',
+      title: 'Today Paid Subscriptions',
+      subtitle: `Venues: ${today.venueSubsToday || 0} • Vendors: ${today.vendorSubsToday || 0}`,
+      countLabel: `${today.subscriptionsToday || 0} Active`,
+      icon: CalendarCheck2,
+      iconCls: 'bg-emerald-100 text-emerald-700 border-emerald-200',
+      pillCls: 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+    },
+    {
+      key: 'topPerformer',
+      title: 'Leaderboard Top Performer',
+      subtitle: topLeader
+        ? `${topLeader.name} (${topLeader.venuesCount || 0} Venues, ${topLeader.vendorsCount || 0} Vendors)`
+        : `${today.bookingsInRange || 0} paid bookings this period`,
+      countLabel: topLeader ? `Score ${topLeader.score}` : `${today.bookingsInRange || 0} Bookings`,
+      icon: Trophy,
+      iconCls: 'bg-sky-100 text-sky-700 border-sky-200',
+      pillCls: 'bg-sky-50 text-sky-800 border border-sky-200'
+    }
+  ];
 
   return (
     <CvpLayout partnerInfo={data?.partner}>
@@ -179,8 +241,8 @@ export default function CvpTargetsPage() {
               <Trophy className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Target &amp; Rewards</h2>
-              <p className="text-xs sm:text-sm text-slate-500">Achieve your targets and earn exciting rewards</p>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Targets &amp; Leaderboard</h2>
+              <p className="text-xs sm:text-sm text-slate-500">Track monthly targets, daily listings, and city leaderboard rankings</p>
             </div>
           </div>
 
@@ -199,7 +261,7 @@ export default function CvpTargetsPage() {
           </div>
         </div>
 
-        {/* 4 Pastel Progress KPI Cards */}
+        {/* 4 Separated Target Progress KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Venue Target */}
           <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-amber-50 to-orange-50/80 border border-amber-200/80 flex items-center gap-3.5 shadow-2xs">
@@ -241,42 +303,48 @@ export default function CvpTargetsPage() {
             </div>
           </div>
 
-          {/* Subscription Target */}
+          {/* Venue Subscription Target */}
           <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-emerald-50 to-teal-50/70 border border-emerald-200/80 flex items-center gap-3.5 shadow-2xs">
             <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-              <CalendarCheck2 className="w-6 h-6" />
+              <Crown className="w-6 h-6" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-bold text-slate-700">Subscription Target</p>
+              <p className="text-xs font-bold text-slate-700">Venue Subscription</p>
               <p className="mt-0.5 flex items-baseline gap-1">
-                <span className="text-2xl font-black text-slate-900">{s.subscriptions.achieved}</span>
-                <span className="text-xs font-bold text-slate-500">/ {s.subscriptions.target}</span>
+                <span className="text-2xl font-black text-slate-900">{vSub.achieved}</span>
+                <span className="text-xs font-bold text-slate-500">/ {vSub.target}</span>
               </p>
               <div className="flex items-center gap-2 mt-2">
                 <div className="flex-1 h-2 rounded-full bg-emerald-200/70 overflow-hidden">
-                  <div className="h-full bg-emerald-600 rounded-full transition-all duration-500" style={{ width: `${s.subscriptions.pct}%` }} />
+                  <div className="h-full bg-emerald-600 rounded-full transition-all duration-500" style={{ width: `${vSub.pct}%` }} />
                 </div>
-                <span className="text-xs font-black text-slate-800">{s.subscriptions.pct}%</span>
+                <span className="text-xs font-black text-slate-800">{vSub.pct}%</span>
               </div>
             </div>
           </div>
 
-          {/* Rewards Earned */}
-          <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-amber-50 to-orange-50/80 border border-amber-200/80 flex items-center gap-3.5 shadow-2xs">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0">
-              <IndianRupee className="w-6 h-6" />
+          {/* Vendor Subscription Target */}
+          <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-sky-50 to-indigo-50/70 border border-sky-200/80 flex items-center gap-3.5 shadow-2xs">
+            <div className="w-12 h-12 rounded-2xl bg-sky-600 text-white flex items-center justify-center shrink-0">
+              <Sparkles className="w-6 h-6" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-bold text-slate-700">Rewards Earned</p>
-              <p className="text-2xl font-black text-slate-900 mt-0.5">
-                ₹{Number(s.rewardsEarned || 0).toLocaleString('en-IN')}
+              <p className="text-xs font-bold text-slate-700">Vendor Subscription</p>
+              <p className="mt-0.5 flex items-baseline gap-1">
+                <span className="text-2xl font-black text-slate-900">{sSub.achieved}</span>
+                <span className="text-xs font-bold text-slate-500">/ {sSub.target}</span>
               </p>
-              <p className="text-[11px] font-semibold text-slate-500 mt-1">{data?.periodLabel || 'This Month'}</p>
+              <div className="flex items-center gap-2 mt-2">
+                <div className="flex-1 h-2 rounded-full bg-sky-200/70 overflow-hidden">
+                  <div className="h-full bg-sky-600 rounded-full transition-all duration-500" style={{ width: `${sSub.pct}%` }} />
+                </div>
+                <span className="text-xs font-black text-slate-800">{sSub.pct}%</span>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Middle Section: Performance Overview Chart + Rewards Program */}
+        {/* Middle Section: Performance Overview Chart + Today's Listings & Live Activity */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Performance Overview */}
           <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
@@ -285,10 +353,11 @@ export default function CvpTargetsPage() {
                 <BarChart3 className="w-4 h-4 text-primary-600" />
                 <span>Performance Overview</span>
               </h3>
-              <div className="flex items-center gap-3 text-[11px] font-bold text-slate-600">
+              <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold text-slate-600">
                 <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-primary-500" /> Venues</span>
                 <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-purple-600" /> Vendors</span>
-                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Subscriptions</span>
+                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Venue Subs</span>
+                <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-sky-600" /> Vendor Subs</span>
               </div>
             </div>
             {loading ? (
@@ -298,43 +367,37 @@ export default function CvpTargetsPage() {
             )}
           </div>
 
-          {/* Rewards Program */}
+          {/* Today's Listings & Live Activity */}
           <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3.5">
-            <div>
-              <h3 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2">
-                <Gift className="w-4 h-4 text-purple-600" />
-                <span>Rewards Program</span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">Your achievements unlock bigger rewards!</p>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-primary-600" />
+                  <span>Today&apos;s Listings &amp; Live Activity</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">Real-time territory activity for today &amp; active pool</p>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                Live
+              </span>
             </div>
 
             <div className="divide-y divide-slate-100">
-              {rewardsProgram.map((r) => {
-                const isStar = r.tone === 'star';
-                const iconWrap =
-                  r.tone === 'gold' ? 'bg-amber-100 text-amber-600 border-amber-200' :
-                  r.tone === 'silver' ? 'bg-slate-100 text-slate-600 border-slate-200' :
-                  r.tone === 'bronze' ? 'bg-orange-100 text-orange-600 border-orange-200' :
-                  'bg-yellow-100 text-amber-500 border-amber-200';
-                const pillCls = isStar
-                  ? 'bg-purple-50 text-purple-700 border border-purple-200'
-                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200';
+              {dailyFeedItems.map((item) => {
+                const Icon = item.icon;
                 return (
-                  <div key={r.key} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
+                  <div key={item.key} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className={`w-9 h-9 rounded-full border flex items-center justify-center shrink-0 ${iconWrap}`}>
-                        {isStar ? <Star className="w-4 h-4 fill-current" /> : <Medal className="w-4 h-4" />}
+                      <div className={`w-9 h-9 rounded-full border flex items-center justify-center shrink-0 ${item.iconCls}`}>
+                        <Icon className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-xs sm:text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
-                          <span>{r.title}</span>
-                          {r.unlocked && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
-                        </p>
-                        <p className="text-[11px] text-slate-500 truncate">{r.subtitle}</p>
+                        <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">{item.title}</p>
+                        <p className="text-[11px] text-slate-500 truncate">{item.subtitle}</p>
                       </div>
                     </div>
-                    <span className={`px-3 py-1 rounded-xl text-xs font-black whitespace-nowrap shrink-0 ${pillCls}`}>
-                      {r.rewardLabel}
+                    <span className={`px-3 py-1 rounded-xl text-xs font-black whitespace-nowrap shrink-0 ${item.pillCls}`}>
+                      {item.countLabel}
                     </span>
                   </div>
                 );
@@ -358,7 +421,7 @@ export default function CvpTargetsPage() {
                 <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                   <tr>
                     <th className="px-3.5 py-2.5">Target Type</th>
-                    <th className="px-3.5 py-2.5 text-center">Monthly Target</th>
+                    <th className="px-3.5 py-2.5 text-center">Target</th>
                     <th className="px-3.5 py-2.5 text-center">Achieved</th>
                     <th className="px-3.5 py-2.5">Status</th>
                     <th className="px-3.5 py-2.5">Progress</th>
@@ -460,7 +523,7 @@ export default function CvpTargetsPage() {
                   <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                     <tr>
                       <th className="px-3 py-2">Rank</th>
-                      <th className="px-3 py-2">Partner Name</th>
+                      <th className="px-3 py-2">Partner / Member</th>
                       <th className="px-3 py-2">City / Territory</th>
                       <th className="px-3 py-2 text-right">Score</th>
                     </tr>

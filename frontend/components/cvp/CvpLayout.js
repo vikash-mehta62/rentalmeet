@@ -17,13 +17,13 @@ const PRINCIPAL_NAV = [
   { href: '/cvp/map', label: 'Nearby Map', icon: MapIcon },
   { href: '/cvp/bookings', label: 'Booking Analytics', icon: BarChart3 },
   { href: '/cvp/earnings', label: 'Earnings & Payouts', icon: Wallet },
-  { href: '/cvp/targets', label: 'Target & Rewards', icon: Award },
+  { href: '/cvp/targets', label: 'Targets & Leaderboard', icon: Award },
 ];
 
 const EXECUTIVE_NAV = [
   { href: '/cvp/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/cvp/venues', label: 'Venue Page', icon: Building2 },
-  { href: '/cvp/vendors', label: 'Vendor Page', icon: Briefcase },
+  { href: '/cvp/venues', label: 'Venue Management', icon: Building2 },
+  { href: '/cvp/vendors', label: 'Vendor Management', icon: Briefcase },
   { href: '/cvp/map', label: 'Nearby Map', icon: MapIcon },
 ];
 
@@ -84,7 +84,7 @@ export default function CvpLayout({ children, partnerInfo = null }) {
               onError={(e) => { e.target.style.display = 'none'; }}
             />
             <span className="text-[10px] text-primary-600 font-bold uppercase tracking-wider mt-1">
-              {isPrincipal ? 'City Venue Partner' : 'Executive Field Portal'}
+              {isPrincipal ? 'City Venue Partner' : 'CVP-Team Portal'}
             </span>
           </Link>
           <button onClick={() => setMobileOpen(false)} className="lg:hidden p-1.5 rounded-lg text-gray-400 hover:bg-gray-100">
@@ -145,7 +145,7 @@ export default function CvpLayout({ children, partnerInfo = null }) {
             </button>
             <div className="min-w-0">
               <h1 className="text-base sm:text-lg font-black text-gray-900 truncate">
-                {isPrincipal ? 'City Venue Partner Portal' : 'Executive Field Portal'}
+                {isPrincipal ? 'City Venue Partner Portal' : 'CVP-Team Portal'}
               </h1>
               <p className="text-xs text-gray-500 flex items-center gap-1.5 truncate">
                 <MapPin className="w-3.5 h-3.5 text-primary-500 shrink-0" />

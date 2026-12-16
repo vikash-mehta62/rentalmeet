@@ -7,6 +7,7 @@ import { useAuthStore } from '@/lib/store';
 import { uploadToStorage } from '@/lib/storage';
 import toast from 'react-hot-toast';
 import { State, City } from 'country-state-city';
+import PhoneOtpVerifier from '@/components/common/PhoneOtpVerifier';
 import {
   Package,
   User,
@@ -108,6 +109,7 @@ export default function AddVendorServiceForm({ portalMode = 'admin' }) {
   const [uploadingGallery, setUploadingGallery] = useState(false);
   const [detectingLocation, setDetectingLocation] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [isPhoneVerified, setIsPhoneVerified] = useState(false);
   const [existingAccountError, setExistingAccountError] = useState({ mobile: '', email: '' });
 
   // Real-time check if vendor mobile already exists
@@ -416,6 +418,7 @@ export default function AddVendorServiceForm({ portalMode = 'admin' }) {
         vendorName: formData.vendorName.trim(),
         vendorMobile: formData.vendorMobile.trim(),
         vendorEmail: formData.vendorEmail.trim().toLowerCase(),
+        ...(isCvp ? { isPhoneVerified } : {}),
 
         title: formData.title.trim(),
         category: formData.category,
@@ -599,7 +602,7 @@ export default function AddVendorServiceForm({ portalMode = 'admin' }) {
               */}
 
               {/* Vendor Fields (Always shown, matching Admin Add Venue style) */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className={`grid grid-cols-1 gap-4 ${isCvp ? 'md:grid-cols-2' : 'sm:grid-cols-3'}`}>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                     Vendor Full Name <span className="text-red-500">*</span>
@@ -616,28 +619,24 @@ export default function AddVendorServiceForm({ portalMode = 'admin' }) {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Vendor Mobile (10 digits) <span className="text-red-500">*</span>
-                  </label>
-                  <div className="relative">
-                    <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="tel"
-                      maxLength={10}
-                      placeholder="e.g. 9876543210"
-                      value={formData.vendorMobile}
-                      onChange={e => {
-                        const val = e.target.value.replace(/\D/g, '');
-                        setFormData({ ...formData, vendorMobile: val });
-                        if (existingAccountError.mobile) setExistingAccountError(prev => ({ ...prev, mobile: '' }));
-                      }}
-                      onBlur={e => checkMobileExists(e.target.value)}
-                      className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-sm focus:ring-2 focus:ring-primary-500 outline-none font-mono ${
-                        existingAccountError.mobile ? 'border-red-400 bg-red-50/20' : 'border-slate-200'
-                      }`}
-                    />
-                  </div>
+                <div className={isCvp ? 'md:col-span-2 order-3' : ''}>
+                  <PhoneOtpVerifier
+                    label="Vendor Mobile (10 digits)"
+                    required
+                    phone={formData.vendorMobile}
+                    onPhoneChange={(val) => {
+                      setFormData({ ...formData, vendorMobile: val });
+                      if (existingAccountError.mobile) setExistingAccountError(prev => ({ ...prev, mobile: '' }));
+                    }}
+                    onBlurPhone={checkMobileExists}
+                    nameForOtp={formData.vendorName || formData.title || 'Vendor'}
+                    purpose="vendor_verification"
+                    isVerified={isPhoneVerified}
+                    onVerifiedChange={setIsPhoneVerified}
+                    placeholder="e.g. 9876543210"
+                    showOtp={isCvp}
+                    hasError={Boolean(existingAccountError.mobile)}
+                  />
                   {existingAccountError.mobile && (
                     <p className="text-[11px] text-red-600 font-semibold mt-1 flex items-center gap-1">
                       <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> {existingAccountError.mobile}

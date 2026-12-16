@@ -328,7 +328,7 @@ exports.sendEmailOtp = async (req, res) => {
     }
 
     // Check if user already exists for this role (only for new self-registration)
-    if (purpose !== 'owner_verification') {
+    if (!['owner_verification', 'vendor_verification'].includes(purpose)) {
       const { role } = req.body;
       const targetRole = role ? role.toLowerCase().trim() : 'customer';
       const userExists = await User.findOne({ email: email.toLowerCase().trim(), role: targetRole });
@@ -433,7 +433,7 @@ exports.sendPhoneOtp = async (req, res) => {
     }
 
     // Check if user already exists for this role (only for new self-registration)
-    if (purpose !== 'owner_verification') {
+    if (!['owner_verification', 'vendor_verification'].includes(purpose)) {
       const { role } = req.body;
       const targetRole = role ? role.toLowerCase().trim() : 'customer';
       const userExists = await User.findOne({ phone: phone.trim(), role: targetRole });

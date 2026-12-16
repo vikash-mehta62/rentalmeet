@@ -203,7 +203,7 @@ export default function CvpDashboardPage() {
               </div>
               {recentVendors.length === 0 ? (
                 <div className="py-10 text-center text-xs text-gray-400">
-                  No vendors listed by you yet. Go to Vendor Page to onboard service vendors.
+                  No vendors listed by you yet. Go to Vendor Management to onboard service vendors.
                 </div>
               ) : (
                 <div className="divide-y divide-gray-100">

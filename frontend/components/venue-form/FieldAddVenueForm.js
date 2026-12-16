@@ -8,6 +8,7 @@ import { uploadToStorage } from '@/lib/storage';
 import toast from 'react-hot-toast';
 import { DEFAULT_VENUE_CATEGORIES } from '@/lib/venueCategories';
 import CustomSpacesEditor from '@/components/venue-form/CustomSpacesEditor';
+import PhoneOtpVerifier from '@/components/common/PhoneOtpVerifier';
 import { State, City } from 'country-state-city';
 import {
   Building2,
@@ -265,27 +266,12 @@ export default function FieldAddVenueForm({ portalMode = 'ambassador' }) {
   const [uploadingCategory, setUploadingCategory] = useState(null);
 
   // OTP Verification State
-  const [otpSent, setOtpSent] = useState(false);
-  const [enteredOtp, setEnteredOtp] = useState('');
-  const [sendingOtp, setSendingOtp] = useState(false);
-  const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [isPhoneVerified, setIsPhoneVerified] = useState(false);
-  const [otpTimer, setOtpTimer] = useState(0);
-  const [debugOtp, setDebugOtp] = useState('');
 
   // Success Modal State
   const [submittedVenue, setSubmittedVenue] = useState(null);
   const [ownerCredentials, setOwnerCredentials] = useState(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
-
-  // Timer countdown
-  useEffect(() => {
-    let interval = null;
-    if (otpTimer > 0) {
-      interval = setInterval(() => setOtpTimer((prev) => prev - 1), 1000);
-    }
-    return () => clearInterval(interval);
-  }, [otpTimer]);
 
   // Indian States & Cities list
   const stateOptions = State.getStatesOfCountry('IN').map((s) => ({
@@ -419,74 +405,6 @@ export default function FieldAddVenueForm({ portalMode = 'ambassador' }) {
       },
       { timeout: 15000, enableHighAccuracy: true }
     );
-  };
-
-  // ── Mobile OTP Verification ────────────────────────────────────────────────
-  const handleSendOtp = async () => {
-    const cleanPhone = formData.mobile.replace(/\D/g, '').slice(-10);
-    if (cleanPhone.length !== 10) {
-      toast.error('Please enter a valid 10-digit mobile number');
-      return;
-    }
-
-    setSendingOtp(true);
-    try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/send-phone-otp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phone: cleanPhone,
-          name: formData.authorizedPerson || formData.venueName || 'Venue Owner',
-          purpose: 'owner_verification'
-        })
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        setOtpSent(true);
-        setOtpTimer(60);
-        if (data.otp) setDebugOtp(data.otp);
-        toast.success(data.message || 'OTP sent to mobile number!');
-      } else {
-        toast.error(data.message || 'Failed to send OTP');
-      }
-    } catch {
-      toast.error('Network error sending OTP');
-    } finally {
-      setSendingOtp(false);
-    }
-  };
-
-  const handleVerifyOtp = async () => {
-    if (!enteredOtp || enteredOtp.trim().length < 4) {
-      toast.error('Please enter the 6-digit OTP');
-      return;
-    }
-
-    setVerifyingOtp(true);
-    try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/verify-phone-otp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phone: formData.mobile.replace(/\D/g, '').slice(-10),
-          otp: enteredOtp.trim()
-        })
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        setIsPhoneVerified(true);
-        setOtpSent(false);
-        toast.success('Mobile number verified successfully! 🎉');
-      } else {
-        toast.error(data.message || 'Invalid or expired OTP');
-      }
-    } catch {
-      toast.error('Network error verifying OTP');
-    } finally {
-      setVerifyingOtp(false);
-    }
   };
 
   const handleReelUpload = async (e) => {
@@ -1015,86 +933,18 @@ export default function FieldAddVenueForm({ portalMode = 'ambassador' }) {
             </div>
 
             {/* Venue Mobile No. + OTP Verify */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Venue Mobile No. <span className="text-red-500">*</span>
-                </label>
-                {isPhoneVerified ? (
-                  <span className="text-[11px] font-bold text-green-600 dark:text-green-400 flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Verified
-                  </span>
-                ) : (
-                  <span className="text-[10px] text-amber-600 dark:text-amber-400">
-                    Verify via OTP recommended
-                  </span>
-                )}
-              </div>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Phone className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="tel"
-                    required
-                    maxLength={10}
-                    value={formData.mobile}
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/\D/g, '').slice(0, 10);
-                      handleChange('mobile', val);
-                      setIsPhoneVerified(false);
-                      setOtpSent(false);
-                    }}
-                    placeholder="10-digit mobile number"
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono focus:ring-2 focus:ring-primary-500 focus:outline-none"
-                  />
-                </div>
-
-                {!isPhoneVerified && (
-                  <button
-                    type="button"
-                    onClick={handleSendOtp}
-                    disabled={sendingOtp || otpTimer > 0 || formData.mobile.length !== 10}
-                    className="px-4 py-2.5 bg-primary-50 hover:bg-primary-100 dark:bg-primary-950/60 dark:hover:bg-primary-900 text-primary-700 dark:text-primary-300 text-xs font-bold rounded-xl border border-primary-200 dark:border-primary-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-                  >
-                    {sendingOtp ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : otpTimer > 0 ? (
-                      `Resend (${otpTimer}s)`
-                    ) : (
-                      'Send OTP'
-                    )}
-                  </button>
-                )}
-              </div>
-
-              {/* Inline OTP Verification Box */}
-              {otpSent && !isPhoneVerified && (
-                <div className="mt-2.5 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl space-y-2">
-                  <div className="text-xs font-medium text-amber-800 dark:text-amber-200">
-                    <span>Enter 6-digit OTP sent to {formData.mobile}</span>
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      maxLength={6}
-                      value={enteredOtp}
-                      onChange={(e) => setEnteredOtp(e.target.value.replace(/\D/g, ''))}
-                      placeholder="6-digit OTP"
-                      className="w-36 px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-center font-mono text-sm tracking-widest focus:ring-2 focus:ring-primary-500 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleVerifyOtp}
-                      disabled={verifyingOtp || enteredOtp.length < 4}
-                      className="px-4 py-1.5 bg-green-600 hover:bg-green-700 text-white text-xs font-bold rounded-lg shadow-sm disabled:opacity-50 flex items-center gap-1.5"
-                    >
-                      {verifyingOtp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                      Verify
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <PhoneOtpVerifier
+              label="Venue Mobile No."
+              required
+              phone={formData.mobile}
+              onPhoneChange={(val) => handleChange('mobile', val)}
+              nameForOtp={formData.authorizedPerson || formData.venueName || 'Venue Owner'}
+              purpose="owner_verification"
+              isVerified={isPhoneVerified}
+              onVerifiedChange={setIsPhoneVerified}
+              placeholder="10-digit mobile number"
+              darkMode
+            />
 
             {/* Venue Email */}
             <div>

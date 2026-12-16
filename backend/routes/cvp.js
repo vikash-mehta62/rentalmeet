@@ -983,7 +983,7 @@ router.post('/vendors', protect, authorize('city_partner', 'cvp_executive'), res
         vendorCategory: b.category,
         city: b.city || req.cvpPartner.city,
         state: b.state || req.cvpPartner.state,
-        isPhoneVerified: !!vendorPhone,
+        isPhoneVerified: b.isPhoneVerified !== undefined ? Boolean(b.isPhoneVerified) : !!vendorPhone,
         isEmailVerified: !!vendorEmail,
         isVerified: true,
         isActive: true,
@@ -1592,66 +1592,66 @@ router.get('/targets', protect, authorize('city_partner'), resolveCvpScope, asyn
     const venueIds = partnerVenues.map((v) => v._id);
     const serviceIds = partnerServices.map((s) => s._id);
 
-    const [subsInRange, subsPrev, bookingsInRange, bookingsPrev, bonusLedger] = await Promise.all([
-      (venueIds.length || serviceIds.length)
+    const todayStart = new Date(Date.UTC(y, m, istNow.getUTCDate()) - IST_OFFSET_MS);
+    const todayEnd = new Date(todayStart.getTime() + 86400000);
+
+    const subScopeOr = [
+      ...(venueIds.length ? [{ venue: { $in: venueIds } }] : []),
+      ...(serviceIds.length ? [{ service: { $in: serviceIds } }] : [])
+    ];
+
+    const [subsInRange, subsToday, bookingsInRange, todayBookings] = await Promise.all([
+      subScopeOr.length
         ? Subscription.find({
-          $or: [
-            ...(venueIds.length ? [{ venue: { $in: venueIds } }] : []),
-            ...(serviceIds.length ? [{ service: { $in: serviceIds } }] : [])
-          ],
+          $or: subScopeOr,
           status: 'active',
           plan: { $ne: 'free' },
           createdAt: { $gte: rangeStart, $lt: rangeEnd }
-        }).select('createdAt').lean()
+        }).select('venue service createdAt').lean()
         : [],
-      (venueIds.length || serviceIds.length)
-        ? Subscription.countDocuments({
-          $or: [
-            ...(venueIds.length ? [{ venue: { $in: venueIds } }] : []),
-            ...(serviceIds.length ? [{ service: { $in: serviceIds } }] : [])
-          ],
+      subScopeOr.length
+        ? Subscription.find({
+          $or: subScopeOr,
           status: 'active',
           plan: { $ne: 'free' },
-          createdAt: { $gte: prevStart, $lt: prevEnd }
-        })
-        : 0,
-      (venueIds.length ? await Booking.countDocuments({ venue: { $in: venueIds }, paymentStatus: 'paid', createdAt: { $gte: rangeStart, $lt: rangeEnd } }) : 0) +
-      (serviceIds.length ? await ServiceBooking.countDocuments({ service: { $in: serviceIds }, paymentStatus: 'paid', createdAt: { $gte: rangeStart, $lt: rangeEnd } }) : 0),
-      (venueIds.length ? await Booking.countDocuments({ venue: { $in: venueIds }, paymentStatus: 'paid', createdAt: { $gte: prevStart, $lt: prevEnd } }) : 0) +
-      (serviceIds.length ? await ServiceBooking.countDocuments({ service: { $in: serviceIds }, paymentStatus: 'paid', createdAt: { $gte: prevStart, $lt: prevEnd } }) : 0),
-      CityPartnerLedger.find({
-        cityPartner: partner._id,
-        direction: 'credit',
-        sourceType: { $in: ['reward_bonus', 'target_bonus', 'adjustment'] },
-        createdAt: { $gte: rangeStart, $lt: rangeEnd }
-      }).select('amount').lean()
+          createdAt: { $gte: todayStart, $lt: todayEnd }
+        }).select('venue service').lean()
+        : [],
+      (venueIds.length ? Booking.countDocuments({ venue: { $in: venueIds }, paymentStatus: 'paid', createdAt: { $gte: rangeStart, $lt: rangeEnd } }) : Promise.resolve(0))
+        .then(async (vc) => vc + (serviceIds.length ? await ServiceBooking.countDocuments({ service: { $in: serviceIds }, paymentStatus: 'paid', createdAt: { $gte: rangeStart, $lt: rangeEnd } }) : 0)),
+      (venueIds.length ? Booking.countDocuments({ venue: { $in: venueIds }, paymentStatus: 'paid', createdAt: { $gte: todayStart, $lt: todayEnd } }) : Promise.resolve(0))
+        .then(async (vc) => vc + (serviceIds.length ? await ServiceBooking.countDocuments({ service: { $in: serviceIds }, paymentStatus: 'paid', createdAt: { $gte: todayStart, $lt: todayEnd } }) : 0))
     ]);
 
     const inRange = (dt) => {
       const t = new Date(dt).getTime();
       return t >= rangeStart.getTime() && t < rangeEnd.getTime();
     };
-    const inPrev = (dt) => {
+    const isToday = (dt) => {
       const t = new Date(dt).getTime();
-      return t >= prevStart.getTime() && t < prevEnd.getTime();
+      return t >= todayStart.getTime() && t < todayEnd.getTime();
     };
+
+    const isServiceSub = (s) => Boolean(s.service && !s.venue);
+    const venueSubsInRange = subsInRange.filter((s) => !isServiceSub(s));
+    const vendorSubsInRange = subsInRange.filter((s) => isServiceSub(s));
 
     const venuesAchieved = partnerVenues.filter((v) => inRange(v.createdAt)).length;
     const vendorsAchieved = partnerServices.filter((s) => inRange(s.createdAt)).length;
-    const subsAchieved = subsInRange.length;
-
-    const prevVenues = partnerVenues.filter((v) => inPrev(v.createdAt)).length;
-    const prevVendors = partnerServices.filter((s) => inPrev(s.createdAt)).length;
+    const venueSubsAchieved = venueSubsInRange.length;
+    const vendorSubsAchieved = vendorSubsInRange.length;
 
     const baseTargets = partner.monthlyTargets || tierConfig.monthlyTargets || {};
     const venueTargetVal = Number(baseTargets.verifiedVenues || 250) * targetScale;
     const vendorTargetVal = Number(baseTargets.verifiedVendors || 250) * targetScale;
-    const subTargetVal = (Number(baseTargets.venueSubscriptions || 90) + Number(baseTargets.vendorSubscriptions || 90)) * targetScale;
+    const venueSubTargetVal = Number(baseTargets.venueSubscriptions || 90) * targetScale;
+    const vendorSubTargetVal = Number(baseTargets.vendorSubscriptions || 90) * targetScale;
 
     const calcPct = (curr, target) => (!target || target <= 0 ? 0 : Math.min(100, Math.round((curr / target) * 100)));
     const venuePct = calcPct(venuesAchieved, venueTargetVal);
     const vendorPct = calcPct(vendorsAchieved, vendorTargetVal);
-    const subPct = calcPct(subsAchieved, subTargetVal);
+    const venueSubPct = calcPct(venueSubsAchieved, venueSubTargetVal);
+    const vendorSubPct = calcPct(vendorSubsAchieved, vendorSubTargetVal);
 
     // Performance Series (4 weeks for month views, or monthly buckets for quarter/year)
     const performanceSeries = [];
@@ -1668,6 +1668,8 @@ router.get('/targets', protect, authorize('city_partner'), resolveCvpScope, asyn
           label: `Week ${w + 1}`,
           venues: partnerVenues.filter((v) => between(v.createdAt)).length,
           vendors: partnerServices.filter((s) => between(s.createdAt)).length,
+          venueSubscriptions: venueSubsInRange.filter((s) => between(s.createdAt)).length,
+          vendorSubscriptions: vendorSubsInRange.filter((s) => between(s.createdAt)).length,
           subscriptions: subsInRange.filter((s) => between(s.createdAt)).length
         });
       }
@@ -1685,59 +1687,24 @@ router.get('/targets', protect, authorize('city_partner'), resolveCvpScope, asyn
           label: d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }),
           venues: partnerVenues.filter((v) => between(v.createdAt)).length,
           vendors: partnerServices.filter((s) => between(s.createdAt)).length,
+          venueSubscriptions: venueSubsInRange.filter((s) => between(s.createdAt)).length,
+          vendorSubscriptions: vendorSubsInRange.filter((s) => between(s.createdAt)).length,
           subscriptions: subsInRange.filter((s) => between(s.createdAt)).length
         });
       }
     }
 
-    const totalCurrAct = venuesAchieved + vendorsAchieved + subsAchieved;
-    const totalPrevAct = prevVenues + prevVendors + subsPrev;
-    const growthOver50 = totalPrevAct > 0 ? totalCurrAct >= totalPrevAct * 1.5 : totalCurrAct > 0;
-    const targetCompleted = venuePct >= 100 && vendorPct >= 100 && subPct >= 100;
-    const topPerformer = bookingsInRange >= 10 || (bookingsPrev > 0 && bookingsInRange > bookingsPrev);
-
-    const rewardsProgram = [
-      {
-        key: 'target_achievement',
-        title: 'Target Achievement Bonus',
-        subtitle: 'Complete monthly targets',
-        rewardAmount: 5000,
-        rewardLabel: '₹5,000',
-        unlocked: targetCompleted,
-        tone: 'gold'
-      },
-      {
-        key: 'top_performer',
-        title: 'Top Performer Bonus',
-        subtitle: 'Get highest bookings in your region',
-        rewardAmount: 7500,
-        rewardLabel: '₹7,500',
-        unlocked: topPerformer,
-        tone: 'silver'
-      },
-      {
-        key: 'growth_champion',
-        title: 'Growth Champion Award',
-        subtitle: 'Grow 50% more than last month',
-        rewardAmount: 10000,
-        rewardLabel: '₹10,000',
-        unlocked: growthOver50,
-        tone: 'bronze'
-      },
-      {
-        key: 'special_recognition',
-        title: 'Special Recognition',
-        subtitle: 'For outstanding contribution',
-        rewardAmount: 0,
-        rewardLabel: 'Certificate + Reward',
-        unlocked: targetCompleted || growthOver50,
-        tone: 'star'
-      }
-    ];
-
-    const ledgerBonusSum = bonusLedger.reduce((s, l) => s + Number(l.amount || 0), 0);
-    const unlockedBonusSum = rewardsProgram.filter((r) => r.unlocked).reduce((s, r) => s + r.rewardAmount, 0);
-    const rewardsEarnedTotal = ledgerBonusSum > 0 ? ledgerBonusSum : unlockedBonusSum;
+    const todayActivity = {
+      venuesListedToday: partnerVenues.filter((v) => isToday(v.createdAt)).length,
+      vendorsListedToday: partnerServices.filter((s) => isToday(s.createdAt)).length,
+      venueSubsToday: subsToday.filter((s) => !isServiceSub(s)).length,
+      vendorSubsToday: subsToday.filter((s) => isServiceSub(s)).length,
+      subscriptionsToday: subsToday.length,
+      bookingsToday: todayBookings,
+      bookingsInRange,
+      liveVenues: partnerVenues.filter((v) => v.status === 'approved').length,
+      liveVendors: partnerServices.filter((s) => s.status === 'approved').length
+    };
 
     const getRowStatus = (pctVal) => (pctVal >= 100 ? 'Achieved' : pctVal >= 50 ? 'On Track' : 'In Progress');
     const targetsStatus = [
@@ -1758,12 +1725,20 @@ router.get('/targets', protect, authorize('city_partner'), resolveCvpScope, asyn
         status: getRowStatus(vendorPct)
       },
       {
-        key: 'subscriptions',
-        label: 'Subscription',
-        target: subTargetVal,
-        achieved: subsAchieved,
-        pct: subPct,
-        status: getRowStatus(subPct)
+        key: 'venueSubscriptions',
+        label: 'Venue Subscription',
+        target: venueSubTargetVal,
+        achieved: venueSubsAchieved,
+        pct: venueSubPct,
+        status: getRowStatus(venueSubPct)
+      },
+      {
+        key: 'vendorSubscriptions',
+        label: 'Vendor Subscription',
+        target: vendorSubTargetVal,
+        achieved: vendorSubsAchieved,
+        pct: vendorSubPct,
+        status: getRowStatus(vendorSubPct)
       }
     ];
 
@@ -1831,11 +1806,11 @@ router.get('/targets', protect, authorize('city_partner'), resolveCvpScope, asyn
       summary: {
         venues: { achieved: venuesAchieved, target: venueTargetVal, pct: venuePct },
         vendors: { achieved: vendorsAchieved, target: vendorTargetVal, pct: vendorPct },
-        subscriptions: { achieved: subsAchieved, target: subTargetVal, pct: subPct },
-        rewardsEarned: rewardsEarnedTotal
+        venueSubscriptions: { achieved: venueSubsAchieved, target: venueSubTargetVal, pct: venueSubPct },
+        vendorSubscriptions: { achieved: vendorSubsAchieved, target: vendorSubTargetVal, pct: vendorSubPct }
       },
+      todayActivity,
       performanceSeries,
-      rewardsProgram,
       targetsStatus,
       leaderboard
     });
