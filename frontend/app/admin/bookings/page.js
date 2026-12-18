@@ -15,6 +15,7 @@ import RetryRefundButton from '@/components/booking/RetryRefundButton';
 import PaymentHistoryModal from '@/components/admin/PaymentHistoryModal';
 import VenueBookingDetailModal from '@/components/booking/VenueBookingDetailModal';
 import StateCityFilter from '@/components/common/StateCityFilter';
+import { fetchDynamicVenueTypes } from '@/lib/venueCategories';
 
 export default function AdminBookings() {
   const { token } = useAuthStore();
@@ -198,12 +199,8 @@ export default function AdminBookings() {
   // Fetch venue types
   const fetchVenueTypes = async () => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`);
-      const data = await response.json();
-      
-      if (data.success) {
-        setVenueTypes(data.venueTypes);
-      }
+      const types = await fetchDynamicVenueTypes(true);
+      setVenueTypes(types);
     } catch (error) {
       console.error('Error fetching venue types:', error);
     }

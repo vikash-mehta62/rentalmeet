@@ -12,7 +12,7 @@ import DatePicker from 'react-datepicker';
 import CityAutocomplete from './CityAutocomplete';
 import toast from 'react-hot-toast';
 import 'react-datepicker/dist/react-datepicker.css';
-import { DEFAULT_CATEGORY_ITEMS, formatVenueCategoryItems } from '@/lib/venueCategories';
+import { DEFAULT_CATEGORY_ITEMS, formatVenueCategoryItems, fetchDynamicVenueTypes } from '@/lib/venueCategories';
 
 
 const DEFAULT_POPULAR_CITIES = [
@@ -114,11 +114,8 @@ export default function SearchFilter() {
 
   const fetchVenueTypes = async () => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`, { cache: 'no-store' });
-      const data = await response.json();
-      if (data.success) {
-        setVenueTypes(data.venueTypes);
-      }
+      const types = await fetchDynamicVenueTypes(true);
+      setVenueTypes(types);
     } catch (error) {
       console.error('Error fetching venue types:', error);
     }

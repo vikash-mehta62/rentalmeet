@@ -18,6 +18,7 @@ import { downloadVenuePDF } from '@/utils/generateVenuePDF';
 import StateCityFilter from '@/components/common/StateCityFilter';
 import { getISTDateRange, formatDateIST, formatTimeIST } from '@/lib/istDate';
 import { downloadPartnerCertificate } from '@/lib/partnerCertificate';
+import { fetchDynamicVenueTypes } from '@/lib/venueCategories';
 
 const LIMIT = 12;
 const DEFAULT_CUSTOM_PLATFORM_FEE = { enabled: false, feeType: 'fixed', feeValue: 0, platformCGSTRate: 9, platformSGSTRate: 9 };
@@ -241,9 +242,8 @@ export default function AdminVenues() {
 
   const fetchVenueTypes = async () => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`);
-      const data = await res.json();
-      if (data.success) setVenueTypes(data.venueTypes || data.types || []);
+      const types = await fetchDynamicVenueTypes(true);
+      setVenueTypes(types);
     } catch (e) {
       console.error('Failed to fetch venue types', e);
     }

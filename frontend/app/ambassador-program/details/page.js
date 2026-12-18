@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { useVenueTypes } from '@/lib/venueCategories';
 import {
   Award,
   ArrowLeft,
@@ -109,6 +110,7 @@ const FAQS = [
 function AmbassadorDetailsInner() {
   const searchParams = useSearchParams();
   const [openFaq, setOpenFaq] = useState(0);
+  const { names: dynamicCategories } = useVenueTypes();
 
   const forwardQuery = () => {
     const params = new URLSearchParams();
@@ -262,7 +264,7 @@ function AmbassadorDetailsInner() {
               Ambassadors can discover and onboard verified properties across any of RentalMeet&apos;s venue categories (not limited to hotels):
             </p>
             <div className="flex flex-wrap gap-2">
-              {VENUE_CATEGORIES.map((c) => (
+              {(dynamicCategories.length > 0 ? dynamicCategories : VENUE_CATEGORIES).map((c) => (
                 <span
                   key={c}
                   className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200"

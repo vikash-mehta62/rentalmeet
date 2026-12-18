@@ -33,7 +33,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { uploadToStorage, uploadDocument } from '@/lib/storage';
-import { DEFAULT_VENUE_CATEGORIES } from '@/lib/venueCategories';
+import { DEFAULT_VENUE_CATEGORIES, fetchDynamicVenueTypes } from '@/lib/venueCategories';
 import TermsPointList from '@/components/common/TermsPointList';
 
 // ── 12 Specific Categories ──────────────────────────────────────
@@ -383,12 +383,9 @@ export default function OwnerVenueEditModal({
 
   const fetchVenueTypes = async () => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`);
-      const data = await res.json();
-      if (data.success && Array.isArray(data.venueTypes)) {
-        setVenueTypeDocs(data.venueTypes);
-        setApiVenueCategories(data.venueTypes.map(vt => vt.name));
-      }
+      const types = await fetchDynamicVenueTypes(true);
+      setVenueTypeDocs(types);
+      setApiVenueCategories(types.map(vt => vt.name));
     } catch (e) {
       console.error('Error fetching venue types:', e);
     }

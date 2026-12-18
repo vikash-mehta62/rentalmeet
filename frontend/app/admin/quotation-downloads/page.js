@@ -7,6 +7,7 @@ import PermissionGuard from '@/components/admin/PermissionGuard';
 import { FileText, Building2, Search, Download, Printer, ChevronDown, ChevronUp, FileDown, RotateCcw } from 'lucide-react';
 import { matchesDateRange } from '@/lib/csvExport';
 import StateCityFilter from '@/components/common/StateCityFilter';
+import { fetchDynamicVenueTypes } from '@/lib/venueCategories';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 
@@ -47,9 +48,8 @@ export default function AdminQuotationDownloads() {
 
   const fetchVenueTypes = async () => {
     try {
-      const res = await fetch(`${API}/venue-types`);
-      const data = await res.json();
-      if (data.success && Array.isArray(data.venueTypes)) setVenueTypes(data.venueTypes);
+      const types = await fetchDynamicVenueTypes(true);
+      setVenueTypes(types);
     } catch {}
   };
 

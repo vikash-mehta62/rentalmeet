@@ -16,7 +16,7 @@ import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import CityAutocomplete from '@/components/CityAutocomplete';
 import { getVenueStartingPrice, isVenueVerified, calculateProfileCompletion } from '@/lib/venuePricing';
-import { DEFAULT_CATEGORY_ITEMS, formatVenueCategoryItems, parseVenueTypes } from '@/lib/venueCategories';
+import { DEFAULT_CATEGORY_ITEMS, formatVenueCategoryItems, parseVenueTypes, fetchDynamicVenueTypes } from '@/lib/venueCategories';
 import { useFavorites, toggleVenueFavorite } from '@/lib/favorites';
 import { shareItem } from '@/lib/share';
 import OptimizedImage from '@/components/common/OptimizedImage';
@@ -329,9 +329,8 @@ function BrowseVenuesContent() {
   const pageRef = useRef(1);
 
   useEffect(() => {
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`, { cache: 'no-store' })
-      .then(r => r.json())
-      .then(d => { if (d.success && Array.isArray(d.venueTypes)) setVenueTypes(d.venueTypes); })
+    fetchDynamicVenueTypes(true)
+      .then((types) => setVenueTypes(types))
       .catch(e => console.error('Error fetching venue types:', e));
   }, []);
 

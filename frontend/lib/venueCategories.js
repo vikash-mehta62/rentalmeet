@@ -52,11 +52,14 @@ export function invalidateVenueTypesCache() {
 export function sortVenueTypesByOrder(list = []) {
   if (!Array.isArray(list)) return [];
   return [...list].sort((a, b) => {
-    const oa = typeof a === 'object' && a !== null && Number.isFinite(Number(a.order)) ? Number(a.order) : Number.MAX_SAFE_INTEGER;
-    const ob = typeof b === 'object' && b !== null && Number.isFinite(Number(b.order)) ? Number(b.order) : Number.MAX_SAFE_INTEGER;
+    const aIsObj = typeof a === 'object' && a !== null;
+    const bIsObj = typeof b === 'object' && b !== null;
+    if (!aIsObj && !bIsObj) return 0; // Strings (e.g. useVenueTypes().names) are already sequence-ordered
+    const oa = aIsObj && Number.isFinite(Number(a.order)) ? Number(a.order) : Number.MAX_SAFE_INTEGER;
+    const ob = bIsObj && Number.isFinite(Number(b.order)) ? Number(b.order) : Number.MAX_SAFE_INTEGER;
     if (oa !== ob) return oa - ob;
-    const na = String(typeof a === 'string' ? a : (a?.name || a?.title || '')).toLowerCase();
-    const nb = String(typeof b === 'string' ? b : (b?.name || b?.title || '')).toLowerCase();
+    const na = String(aIsObj ? (a.name || a.title || '') : a).toLowerCase();
+    const nb = String(bIsObj ? (b.name || b.title || '') : b).toLowerCase();
     return na.localeCompare(nb);
   });
 }
@@ -97,7 +100,7 @@ export function useVenueTypes() {
 
   useEffect(() => {
     let active = true;
-    fetchDynamicVenueTypes(false).then((list) => {
+    fetchDynamicVenueTypes(true).then((list) => {
       if (!active) return;
       setItems(list);
       setLoading(false);
@@ -181,21 +184,32 @@ export function getUniqueVenueTypeOptions(items = [], getVenueOrType = (item) =>
 }
 
 export function getMergedVenueTypeOptions(dynamicNames = [], items = [], getVenueOrType = (item) => item) {
-  const map = new Map();
-  (Array.isArray(dynamicNames) ? dynamicNames : []).forEach((vt) => {
-    const clean = (typeof vt === 'string' ? vt : (vt?.name || '')).trim();
-    if (clean && !map.has(clean.toLowerCase())) {
-      map.set(clean.toLowerCase(), clean);
+  const seen = new Set();
+  const orderedDynamic = [];
+  const dynamicInput = Array.isArray(dynamicNames) ? sortVenueTypesByOrder(dynamicNames) : [];
+
+  dynamicInput.forEach((vt) => {
+    const clean = (typeof vt === 'string' ? vt : (vt?.name || vt?.title || '')).trim();
+    const key = clean.toLowerCase();
+    if (clean && !seen.has(key)) {
+      seen.add(key);
+      orderedDynamic.push(clean);
     }
   });
+
+  const extraNames = [];
   (Array.isArray(items) ? items : []).forEach((item) => {
     const { list } = parseVenueTypes(getVenueOrType(item));
     list.forEach((name) => {
       const key = name.toLowerCase();
-      if (!map.has(key)) map.set(key, name);
+      if (!seen.has(key)) {
+        seen.add(key);
+        extraNames.push(name);
+      }
     });
   });
-  return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+
+  return [...orderedDynamic, ...extraNames.sort((a, b) => a.localeCompare(b))];
 }
 
 export function matchesVenueTypeFilter(venueOrType, filterValue = 'all') {

@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
 import { uploadToStorage } from '@/lib/storage';
 import toast from 'react-hot-toast';
-import { DEFAULT_VENUE_CATEGORIES } from '@/lib/venueCategories';
+import { DEFAULT_VENUE_CATEGORIES, fetchDynamicVenueTypes } from '@/lib/venueCategories';
 import CustomSpacesEditor from '@/components/venue-form/CustomSpacesEditor';
 import PhoneOtpVerifier from '@/components/common/PhoneOtpVerifier';
 import { State, City } from 'country-state-city';
@@ -96,13 +96,10 @@ export default function FieldAddVenueForm({ portalMode = 'ambassador' }) {
   const [descriptionTouched, setDescriptionTouched] = useState(false);
 
   useEffect(() => {
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`)
-      .then(r => r.json())
-      .then(d => {
-        if (d.success && Array.isArray(d.venueTypes)) {
-          setVenueTypeDocs(d.venueTypes);
-          setApiVenueCategories(d.venueTypes.map(vt => vt.name));
-        }
+    fetchDynamicVenueTypes(true)
+      .then((types) => {
+        setVenueTypeDocs(types);
+        setApiVenueCategories(types.map(vt => vt.name));
       })
       .catch(e => console.error('Error fetching venue types:', e));
   }, []);

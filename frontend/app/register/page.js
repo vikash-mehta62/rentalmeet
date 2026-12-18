@@ -16,7 +16,7 @@ import { uploadToStorage, compressImage, fileToBase64 } from '@/lib/storage';
 import Navbar from '@/components/Navbar';
 import CustomSpacesEditor from '@/components/venue-form/CustomSpacesEditor';
 import toast from 'react-hot-toast';
-import { DEFAULT_VENUE_CATEGORIES } from '@/lib/venueCategories';
+import { DEFAULT_VENUE_CATEGORIES, fetchDynamicVenueTypes } from '@/lib/venueCategories';
 import TermsPointList from '@/components/common/TermsPointList';
 
 // ── 12 Specific Categories ──────────────────────────────────────────────────
@@ -79,9 +79,8 @@ function RegisterInner() {
   const [onboardingTerms, setOnboardingTerms] = useState({ venue: '', vendor: '' });
 
   useEffect(() => {
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`)
-      .then(r => r.json())
-      .then(d => { if (d.success && Array.isArray(d.venueTypes)) setApiVenueCategories(d.venueTypes.map(vt => vt.name)); })
+    fetchDynamicVenueTypes(true)
+      .then((types) => setApiVenueCategories(types.map(vt => vt.name)))
       .catch(e => console.error('Error fetching venue types:', e));
     fetch(`${process.env.NEXT_PUBLIC_API_URL}/terms`)
       .then(r => r.json())

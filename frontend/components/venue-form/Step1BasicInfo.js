@@ -5,6 +5,7 @@ import { useVenueFormStore } from '@/lib/store';
 import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { Building2, Users, FileText, Maximize2, UtensilsCrossed } from 'lucide-react';
+import { fetchDynamicVenueTypes } from '@/lib/venueCategories';
 
 
 const capacityOptions = [
@@ -43,11 +44,8 @@ export default function Step1BasicInfo() {
 
   const fetchVenueTypes = async () => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`);
-      const data = await response.json();
-      if (data.success && Array.isArray(data.venueTypes)) {
-        setApiVenueTypes(data.venueTypes.map((t) => t.name));
-      }
+      const types = await fetchDynamicVenueTypes(true);
+      setApiVenueTypes(types.map((t) => t.name));
     } catch (error) {
       console.error('Error fetching venue types:', error);
     } finally {

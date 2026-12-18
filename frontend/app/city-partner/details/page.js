@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { useVenueTypes } from '@/lib/venueCategories';
 import {
   Users, CheckCircle2, ArrowRight, ArrowLeft, Layers, Award, FileText,
   Briefcase, MapPin, Phone, Mail, Megaphone, LayoutDashboard, LogIn
@@ -179,6 +180,7 @@ const DOC_REQUIREMENTS = [
 
 function CityPartnerDetailsInner() {
   const searchParams = useSearchParams();
+  const { items: dynamicCategories } = useVenueTypes();
 
   const buildApplyHref = (extraTier) => {
     const params = new URLSearchParams();
@@ -490,9 +492,12 @@ function CityPartnerDetailsInner() {
         <section className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-6">
           <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 space-y-6">
             <div>
-              <h2 className="text-xl font-black text-slate-900 dark:text-white">12 Venue Categories Covered</h2>
+              <h2 className="text-xl font-black text-slate-900 dark:text-white">{dynamicCategories.length || VENUE_CATEGORIES.length} Venue Categories Covered</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-4 text-xs">
-                {VENUE_CATEGORIES.map(([cat, ex]) => (
+                {(dynamicCategories.length > 0
+                  ? dynamicCategories.map((vt) => [vt.name, vt.description || 'Verified RentalMeet venue category'])
+                  : VENUE_CATEGORIES
+                ).map(([cat, ex]) => (
                   <div key={cat} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
                     <p className="font-bold text-slate-900 dark:text-white">{cat}</p>
                     <p className="text-slate-600 dark:text-slate-400 mt-0.5">{ex}</p>

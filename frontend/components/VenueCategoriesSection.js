@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowRight, Building2 } from 'lucide-react';
 import { venueTypeToSlug } from '@/data/venueTypeData';
-import { getIconForCategory } from '@/lib/venueCategories';
+import { getIconForCategory, fetchDynamicVenueTypes } from '@/lib/venueCategories';
 import { getVenueStartingPrice } from '@/lib/venuePricing';
 
 // Alternating color palette — bg, icon bg, icon color, border
@@ -27,12 +27,12 @@ export default function VenueCategoriesSection() {
 
   useEffect(() => {
     Promise.all([
-      fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`, { cache: 'no-store' }).then(r => r.json()).catch(() => ({})),
+      fetchDynamicVenueTypes(true).catch(() => []),
       fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues?limit=500`).then(r => r.json()).catch(() => ({})),
     ])
-      .then(([typesRes, venuesRes]) => {
-        const typeNames = typesRes?.success && Array.isArray(typesRes.venueTypes)
-          ? typesRes.venueTypes.map(vt => vt.name).filter(Boolean)
+      .then(([typesList, venuesRes]) => {
+        const typeNames = Array.isArray(typesList)
+          ? typesList.map(vt => vt.name).filter(Boolean)
           : [];
 
         const venues = venuesRes?.success && Array.isArray(venuesRes.venues) ? venuesRes.venues : [];

@@ -6,6 +6,7 @@ import OwnerLayout from '@/components/owner/OwnerLayout';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
 import { FileText, Building2, Search, Download, Printer, RotateCcw } from 'lucide-react';
 import StateCityFilter from '@/components/common/StateCityFilter';
+import { fetchDynamicVenueTypes } from '@/lib/venueCategories';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 
@@ -44,9 +45,8 @@ export default function OwnerQuotationDownloads() {
 
   const fetchVenueTypes = async () => {
     try {
-      const res = await fetch(`${API}/venue-types`);
-      const data = await res.json();
-      if (data.success && Array.isArray(data.venueTypes)) setVenueTypes(data.venueTypes);
+      const types = await fetchDynamicVenueTypes(true);
+      setVenueTypes(types);
     } catch {}
   };
 
