@@ -114,7 +114,7 @@ export default function SearchFilter() {
 
   const fetchVenueTypes = async () => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`);
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`, { cache: 'no-store' });
       const data = await response.json();
       if (data.success) {
         setVenueTypes(data.venueTypes);

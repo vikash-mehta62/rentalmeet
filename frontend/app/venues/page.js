@@ -329,7 +329,7 @@ function BrowseVenuesContent() {
   const pageRef = useRef(1);
 
   useEffect(() => {
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`)
+    fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`, { cache: 'no-store' })
       .then(r => r.json())
       .then(d => { if (d.success && Array.isArray(d.venueTypes)) setVenueTypes(d.venueTypes); })
       .catch(e => console.error('Error fetching venue types:', e));

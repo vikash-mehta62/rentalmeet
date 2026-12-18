@@ -6,14 +6,14 @@ const { normalizeKeywords, cascadeVenueTypeRename, syncAllVenuesWithMasterVenueT
 // @route   GET /api/venue-types
 exports.getVenueTypes = async (req, res) => {
   try {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     const cached = memoryCache.get('public:venue-types');
     if (cached) {
       res.set('X-Cache', 'HIT');
-      res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
       return res.json(cached);
     }
 
-    const venueTypes = await VenueType.find({ isActive: true }).sort('order name').lean();
+    const venueTypes = await VenueType.find({ isActive: true }).sort({ order: 1, name: 1 }).lean();
     const payload = {
       success: true,
       count: venueTypes.length,
@@ -21,7 +21,6 @@ exports.getVenueTypes = async (req, res) => {
     };
     memoryCache.set('public:venue-types', payload, 300);
     res.set('X-Cache', 'MISS');
-    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
     res.json(payload);
   } catch (error) {
     res.status(500).json({
@@ -32,10 +31,11 @@ exports.getVenueTypes = async (req, res) => {
 };
 
 // @desc    Get all venue types (Admin - including inactive)
-// @route   GET /api/admin/venue-types
+// @route   GET /api/venue-types/admin
 exports.getAllVenueTypes = async (req, res) => {
   try {
-    const venueTypes = await VenueType.find().sort('order name');
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    const venueTypes = await VenueType.find().sort({ order: 1, name: 1 }).lean();
     
     res.json({
       success: true,
@@ -81,13 +81,14 @@ exports.createVenueType = async (req, res) => {
       });
     }
     
+    const parsedOrder = Number(order);
     const venueType = await VenueType.create({
       name,
       code: code.toUpperCase(),
       description,
       keywords: normalizeKeywords(keywords),
       icon: icon || '🏢',
-      order: order || 0
+      order: Number.isFinite(parsedOrder) ? parsedOrder : 0
     });
     memoryCache.del('public:venue-types');
     memoryCache.delByPrefix('venues:');
@@ -128,7 +129,17 @@ exports.updateVenueType = async (req, res) => {
     }
     const previousName = existingType.name;
     
-    const updateData = { name, description, icon, order, isActive };
+    const updateData = {};
+    if (name !== undefined) updateData.name = name;
+    if (description !== undefined) updateData.description = description;
+    if (icon !== undefined) updateData.icon = icon;
+    if (isActive !== undefined) updateData.isActive = Boolean(isActive);
+    if (order !== undefined && order !== null && order !== '') {
+      const parsedOrder = Number(order);
+      if (Number.isFinite(parsedOrder)) {
+        updateData.order = parsedOrder;
+      }
+    }
     if (keywords !== undefined) {
       updateData.keywords = normalizeKeywords(keywords);
     }
@@ -163,8 +174,58 @@ exports.updateVenueType = async (req, res) => {
   }
 };
 
+// @desc    Bulk reorder venue types sequence
+// @route   PUT /api/venue-types/admin/reorder
+exports.reorderVenueTypes = async (req, res) => {
+  try {
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (items.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No sequence items provided'
+      });
+    }
+
+    const bulkOps = [];
+    for (const item of items) {
+      const id = item?.id || item?._id;
+      const parsedOrder = Number(item?.order);
+      if (!id || !Number.isFinite(parsedOrder) || parsedOrder < 0) continue;
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: id },
+          update: { $set: { order: Math.floor(parsedOrder) } }
+        }
+      });
+    }
+
+    if (bulkOps.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No valid sequence numbers to update'
+      });
+    }
+
+    await VenueType.bulkWrite(bulkOps);
+    memoryCache.del('public:venue-types');
+    memoryCache.delByPrefix('venues:');
+
+    const venueTypes = await VenueType.find().sort({ order: 1, name: 1 }).lean();
+    res.json({
+      success: true,
+      message: 'Venue category order updated successfully',
+      venueTypes
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+};
+
 // @desc    Delete venue type
-// @route   DELETE /api/admin/venue-types/:id
+// @route   DELETE /api/venue-types/admin/:id
 exports.deleteVenueType = async (req, res) => {
   try {
     const venueType = await VenueType.findByIdAndDelete(req.params.id);
@@ -175,7 +236,7 @@ exports.deleteVenueType = async (req, res) => {
       });
     }
     memoryCache.del('public:venue-types');
-    memoryCache.del('public:venue-types');
+    memoryCache.delByPrefix('venues:');
     
     res.json({
       success: true,

@@ -5,14 +5,18 @@ import { useAuthStore } from '@/lib/store';
 import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import {
-  Plus, Edit2, Trash2, Save, X, Building2
+  Plus, Edit2, Trash2, Save, X, Building2, ArrowUp, ArrowDown, ListOrdered
 } from 'lucide-react';
+import { invalidateVenueTypesCache } from '@/lib/venueCategories';
 import toast from 'react-hot-toast';
 
 export default function AdminVenueTypes() {
   const { token } = useAuthStore();
   const [loading, setLoading] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
   const [venueTypes, setVenueTypes] = useState([]);
+  const [draftOrders, setDraftOrders] = useState({});
+  const [orderDirty, setOrderDirty] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingType, setEditingType] = useState(null);
   const [formData, setFormData] = useState({
@@ -30,16 +34,28 @@ export default function AdminVenueTypes() {
     }
   }, [token]);
 
+  const syncDraftOrders = (list = []) => {
+    const map = {};
+    list.forEach((t, idx) => {
+      map[t._id] = t.order !== undefined && t.order !== null ? t.order : idx + 1;
+    });
+    setDraftOrders(map);
+    setOrderDirty(false);
+  };
+
   const fetchVenueTypes = async () => {
     try {
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types/admin`, {
+        cache: 'no-store',
         headers: {
           'Authorization': `Bearer ${token}`
         }
       });
       const data = await response.json();
       if (data.success) {
-        setVenueTypes(data.venueTypes);
+        const list = Array.isArray(data.venueTypes) ? data.venueTypes : [];
+        setVenueTypes(list);
+        syncDraftOrders(list);
       }
     } catch (error) {
       console.error('Error fetching venue types:', error);
@@ -55,20 +71,28 @@ export default function AdminVenueTypes() {
       const url = editingType
         ? `${process.env.NEXT_PUBLIC_API_URL}/venue-types/admin/${editingType._id}`
         : `${process.env.NEXT_PUBLIC_API_URL}/venue-types/admin`;
-      
+
+      const parsedOrder = Number(formData.order);
+      const payload = {
+        ...formData,
+        order: formData.order === '' || !Number.isFinite(parsedOrder) ? (editingType?.order ?? 0) : Math.max(0, Math.floor(parsedOrder)),
+        ...(editingType ? { isActive: editingType.isActive } : {})
+      };
+
       const response = await fetch(url, {
         method: editingType ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(payload)
       });
 
       const data = await response.json();
       if (data.success) {
+        invalidateVenueTypesCache();
         toast.success(data.message);
-        fetchVenueTypes();
+        await fetchVenueTypes();
         handleCloseModal();
       } else {
         toast.error(data.message);
@@ -78,6 +102,69 @@ export default function AdminVenueTypes() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleInlineOrderChange = (id, rawVal) => {
+    const cleaned = rawVal === '' ? '' : Math.max(0, parseInt(rawVal, 10));
+    setDraftOrders((prev) => ({
+      ...prev,
+      [id]: Number.isNaN(cleaned) ? '' : cleaned
+    }));
+    setOrderDirty(true);
+  };
+
+  const persistOrderList = async (itemsPayload) => {
+    setSavingOrder(true);
+    try {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types/admin/reorder`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ items: itemsPayload })
+      });
+      const data = await response.json();
+      if (data.success) {
+        invalidateVenueTypesCache();
+        toast.success(data.message || 'Sequence order updated');
+        const list = Array.isArray(data.venueTypes) ? data.venueTypes : [];
+        if (list.length > 0) {
+          setVenueTypes(list);
+          syncDraftOrders(list);
+        } else {
+          await fetchVenueTypes();
+        }
+      } else {
+        toast.error(data.message || 'Failed to update order');
+      }
+    } catch (error) {
+      toast.error('Failed to save sequence order');
+    } finally {
+      setSavingOrder(false);
+    }
+  };
+
+  const handleSaveAllOrders = () => {
+    const items = venueTypes.map((t, idx) => {
+      const raw = draftOrders[t._id];
+      const parsed = Number(raw);
+      return {
+        id: t._id,
+        order: raw !== '' && Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : (t.order ?? idx + 1)
+      };
+    });
+    persistOrderList(items);
+  };
+
+  const handleMovePosition = (index, direction) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= venueTypes.length) return;
+    const reordered = [...venueTypes];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIdx, 0, moved);
+    const items = reordered.map((t, i) => ({ id: t._id, order: i + 1 }));
+    persistOrderList(items);
   };
 
   const handleDelete = async (id) => {
@@ -93,6 +180,7 @@ export default function AdminVenueTypes() {
 
       const data = await response.json();
       if (data.success) {
+        invalidateVenueTypesCache();
         toast.success('Venue type deleted successfully');
         fetchVenueTypes();
       } else {
@@ -111,7 +199,7 @@ export default function AdminVenueTypes() {
       description: type.description || '',
       keywords: Array.isArray(type.keywords) ? type.keywords.join(', ') : (type.keywords || ''),
       icon: type.icon || '🏢',
-      order: type.order || 0
+      order: type.order !== undefined && type.order !== null ? type.order : 0
     });
     setShowModal(true);
   };
@@ -145,6 +233,7 @@ export default function AdminVenueTypes() {
 
       const data = await response.json();
       if (data.success) {
+        invalidateVenueTypesCache();
         toast.success(`Venue type ${type.isActive ? 'deactivated' : 'activated'}`);
         fetchVenueTypes();
       }
@@ -158,11 +247,26 @@ export default function AdminVenueTypes() {
       <PermissionGuard permission="venueTypes">
         <div className="w-full">
         {/* Header Actions */}
-        <div className="flex justify-between items-center mb-6">
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
           <div>
-            <p className="text-gray-600">Total: {venueTypes.length} types</p>
+            <p className="text-gray-600">Total: {venueTypes.length} types <span className="text-xs text-gray-400 ml-1">(Sorted by Order Sequence # ascending)</span></p>
           </div>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-2.5">
+            {venueTypes.length > 0 && (
+              <button
+                type="button"
+                onClick={handleSaveAllOrders}
+                disabled={savingOrder || !orderDirty}
+                className={`px-4 py-2 rounded-lg font-semibold transition-colors flex items-center gap-2 ${
+                  orderDirty
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
+                    : 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                }`}
+              >
+                <ListOrdered className="w-4 h-4" />
+                {savingOrder ? 'Saving Order...' : 'Save Sequence Order'}
+              </button>
+            )}
             <button
               onClick={() => setShowModal(true)}
               className="px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white rounded-lg font-semibold transition-colors flex items-center gap-2"
@@ -175,7 +279,7 @@ export default function AdminVenueTypes() {
 
         {/* Venue Types Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {venueTypes.map((type) => (
+          {venueTypes.map((type, idx) => (
             <div
               key={type._id}
               className={`bg-white rounded-xl shadow-soft border p-6 transition-all ${
@@ -187,10 +291,28 @@ export default function AdminVenueTypes() {
                   <span className="text-4xl">{type.icon}</span>
                   <div>
                     <h3 className="font-bold text-dark-800">{type.name}</h3>
-                    <p className="text-xs text-gray-500">Code: {type.code} • Order: {type.order}</p>
+                    <p className="text-xs text-gray-500">Code: {type.code} • Seq #{type.order ?? idx + 1}</p>
                   </div>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleMovePosition(idx, -1)}
+                    disabled={savingOrder || idx === 0}
+                    title="Move Up"
+                    className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors disabled:opacity-30"
+                  >
+                    <ArrowUp className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMovePosition(idx, 1)}
+                    disabled={savingOrder || idx === venueTypes.length - 1}
+                    title="Move Down"
+                    className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors disabled:opacity-30"
+                  >
+                    <ArrowDown className="w-4 h-4" />
+                  </button>
                   <button
                     onClick={() => handleEdit(type)}
                     className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
@@ -203,6 +325,37 @@ export default function AdminVenueTypes() {
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 mb-3 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">
+                <label className="text-xs font-semibold text-gray-600">Sequence Order</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    value={draftOrders[type._id] ?? ''}
+                    onChange={(e) => handleInlineOrderChange(type._id, e.target.value)}
+                    className="w-20 px-2 py-1 text-xs font-bold text-center border border-gray-300 rounded-md bg-white focus:ring-2 focus:ring-primary-500"
+                  />
+                  {Number(draftOrders[type._id]) !== Number(type.order ?? 0) && (
+                    <button
+                      type="button"
+                      disabled={savingOrder}
+                      onClick={() => {
+                        const val = draftOrders[type._id];
+                        const parsed = Number(val);
+                        if (val === '' || !Number.isFinite(parsed) || parsed < 0) {
+                          toast.error('Enter a valid sequence number');
+                          return;
+                        }
+                        persistOrderList([{ id: type._id, order: Math.floor(parsed) }]);
+                      }}
+                      className="px-2 py-1 bg-primary-500 hover:bg-primary-600 text-white rounded text-[11px] font-semibold"
+                    >
+                      Save
+                    </button>
+                  )}
                 </div>
               </div>
               
@@ -351,8 +504,16 @@ export default function AdminVenueTypes() {
                   </label>
                   <input
                     type="number"
-                    value={formData.order}
-                    onChange={(e) => setFormData({ ...formData, order: parseInt(e.target.value) })}
+                    value={formData.order === '' ? '' : formData.order}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '') {
+                        setFormData({ ...formData, order: '' });
+                      } else {
+                        const parsed = parseInt(val, 10);
+                        setFormData({ ...formData, order: Number.isNaN(parsed) ? '' : Math.max(0, parsed) });
+                      }
+                    }}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500"
                     min="0"
                   />

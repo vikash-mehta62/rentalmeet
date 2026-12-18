@@ -44,6 +44,23 @@ const FALLBACK_PALETTES = [
 let cachedVenueTypes = null;
 let inflightPromise = null;
 
+export function invalidateVenueTypesCache() {
+  cachedVenueTypes = null;
+  inflightPromise = null;
+}
+
+export function sortVenueTypesByOrder(list = []) {
+  if (!Array.isArray(list)) return [];
+  return [...list].sort((a, b) => {
+    const oa = typeof a === 'object' && a !== null && Number.isFinite(Number(a.order)) ? Number(a.order) : Number.MAX_SAFE_INTEGER;
+    const ob = typeof b === 'object' && b !== null && Number.isFinite(Number(b.order)) ? Number(b.order) : Number.MAX_SAFE_INTEGER;
+    if (oa !== ob) return oa - ob;
+    const na = String(typeof a === 'string' ? a : (a?.name || a?.title || '')).toLowerCase();
+    const nb = String(typeof b === 'string' ? b : (b?.name || b?.title || '')).toLowerCase();
+    return na.localeCompare(nb);
+  });
+}
+
 export async function fetchDynamicVenueTypes(force = false) {
   if (!force && Array.isArray(cachedVenueTypes) && cachedVenueTypes.length > 0) {
     return cachedVenueTypes;
@@ -51,10 +68,10 @@ export async function fetchDynamicVenueTypes(force = false) {
   if (!force && inflightPromise) return inflightPromise;
 
   const base = process.env.NEXT_PUBLIC_API_URL || '';
-  inflightPromise = fetch(`${base}/venue-types`)
+  inflightPromise = fetch(`${base}/venue-types`, { cache: 'no-store' })
     .then((r) => r.json())
     .then((d) => {
-      const list = d?.success && Array.isArray(d.venueTypes) ? d.venueTypes : [];
+      const list = d?.success && Array.isArray(d.venueTypes) ? sortVenueTypesByOrder(d.venueTypes) : [];
       cachedVenueTypes = list;
       return list;
     })
@@ -193,7 +210,7 @@ export function formatVenueCategoryItems(apiVenueTypes = []) {
     return [];
   }
 
-  return apiVenueTypes
+  return sortVenueTypesByOrder(apiVenueTypes)
     .map((vt, index) => {
       const name = (typeof vt === 'string' ? vt : (vt?.name || vt?.title || '')).trim();
       if (!name) return null;

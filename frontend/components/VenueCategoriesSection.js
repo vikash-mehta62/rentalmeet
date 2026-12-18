@@ -27,7 +27,7 @@ export default function VenueCategoriesSection() {
 
   useEffect(() => {
     Promise.all([
-      fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`).then(r => r.json()).catch(() => ({})),
+      fetch(`${process.env.NEXT_PUBLIC_API_URL}/venue-types`, { cache: 'no-store' }).then(r => r.json()).catch(() => ({})),
       fetch(`${process.env.NEXT_PUBLIC_API_URL}/venues?limit=500`).then(r => r.json()).catch(() => ({})),
     ])
       .then(([typesRes, venuesRes]) => {
