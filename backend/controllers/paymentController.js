@@ -3,9 +3,16 @@ const crypto = require('crypto');
 const Booking = require('../models/Booking');
 const ServiceBooking = require('../models/ServiceBooking');
 const PaymentAttempt = require('../models/PaymentAttempt');
+const Venue = require('../models/Venue');
+const VendorService = require('../models/VendorService');
+const PlatformSettings = require('../models/PlatformSettings');
+const Coupon = require('../models/Coupon');
+const User = require('../models/User');
 const { calculateServiceConfirmationDeadline } = require('../utils/confirmationDeadline');
 const { handleRefundWebhook, verifyWebhookSignature } = require('../utils/refundHelper');
 const { checkVenueSlotAvailability, acquireVenueBookingHold, settleVenueBookingHold } = require('../utils/bookingAvailabilityHelper');
+const { computeAuthoritativeVenueCheckout } = require('../utils/venuePricing');
+const { computeAuthoritativeServiceCheckout } = require('../utils/servicePricing');
 
 const getHeaderValue = (req, headerName) => {
   const normalizedName = headerName.toLowerCase();
@@ -55,10 +62,21 @@ exports.createOrder = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid payment amount' });
     }
     const isVenueCheckout = (bookingType || 'venue') === 'venue' && bookingPayload?.venue && bookingPayload?.bookingDate;
+    const isServiceCheckout = bookingType === 'service' && bookingPayload?.serviceId;
 
     let preCheckDateKeys = null;
     const checkoutSpace = bookingPayload?.selectedSpace || bookingPayload?.priceBreakdown?.selectedSpace || null;
     if (isVenueCheckout) {
+      const venueDoc = await Venue.findById(bookingPayload.venue);
+      if (!venueDoc) {
+        return res.status(404).json({ success: false, message: 'Venue not found' });
+      }
+      if (venueDoc.isBookingStopped) {
+        return res.status(400).json({
+          success: false,
+          message: 'Online bookings are temporarily paused for this venue. Please contact support or try later.'
+        });
+      }
       const avail = await checkVenueSlotAvailability({
         venueId: bookingPayload.venue,
         bookingDate: bookingPayload.bookingDate,
@@ -77,6 +95,64 @@ exports.createOrder = async (req, res) => {
         });
       }
       preCheckDateKeys = avail.dateKeys;
+
+      const settings = await PlatformSettings.getSettings();
+      const { finalAmount } = await computeAuthoritativeVenueCheckout({
+        venue: venueDoc,
+        settings,
+        body: bookingPayload,
+        CouponModel: Coupon
+      });
+      const expectedPaise = Math.round(Number(finalAmount) * 100);
+      const requestedPaise = Math.round(numericAmount * 100);
+      if (requestedPaise + 100 < expectedPaise) {
+        return res.status(400).json({
+          success: false,
+          code: 'AMOUNT_MISMATCH',
+          expectedAmount: finalAmount,
+          requestedAmount: numericAmount,
+          message: `Payment amount verification failed: booking total is ₹${finalAmount.toLocaleString('en-IN')} but order requested ₹${numericAmount.toLocaleString('en-IN')}. Please refresh and try again.`
+        });
+      }
+    } else if (isServiceCheckout) {
+      const svcDoc = await VendorService.findById(bookingPayload.serviceId);
+      if (!svcDoc) {
+        return res.status(404).json({ success: false, message: 'Service not found' });
+      }
+      if (svcDoc.isBookingStopped) {
+        return res.status(400).json({
+          success: false,
+          message: 'Online bookings are currently paused for this service. Please contact support or check back later.'
+        });
+      }
+      const [settings, vendorUser] = await Promise.all([
+        PlatformSettings.getSettings(),
+        User.findById(svcDoc.vendor).select('gstNumber companyName businessInfo')
+      ]);
+      const { subtotal, finalTotal } = await computeAuthoritativeServiceCheckout({
+        service: svcDoc,
+        vendorUser,
+        settings,
+        body: bookingPayload,
+        CouponModel: Coupon
+      });
+      if (svcDoc.minimumOrderPrice && subtotal > 0 && subtotal < svcDoc.minimumOrderPrice) {
+        return res.status(400).json({
+          success: false,
+          message: `Minimum order amount for this service is ₹${svcDoc.minimumOrderPrice.toLocaleString('en-IN')}`
+        });
+      }
+      const expectedPaise = Math.round(Number(finalTotal) * 100);
+      const requestedPaise = Math.round(numericAmount * 100);
+      if (requestedPaise + 100 < expectedPaise) {
+        return res.status(400).json({
+          success: false,
+          code: 'AMOUNT_MISMATCH',
+          expectedAmount: finalTotal,
+          requestedAmount: numericAmount,
+          message: `Payment amount verification failed: service total is ₹${finalTotal.toLocaleString('en-IN')} but order requested ₹${numericAmount.toLocaleString('en-IN')}. Please refresh and try again.`
+        });
+      }
     }
 
     const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });

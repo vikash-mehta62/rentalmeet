@@ -11,7 +11,7 @@ import Navbar from '@/components/Navbar';
 import QuotationView from '@/components/booking/QuotationView';
 import { useAuthStore } from '@/lib/store';
 import toast from 'react-hot-toast';
-import { calculatePlatformFee, formatPlatformFeeLabel, getVenueDurationBasePrice, getVenuePricingMeta, isWeekendDate, roundMoney } from '@/lib/venuePricing';
+import { calculatePlatformFee, formatPlatformFeeLabel, getVenueDurationBasePrice, getVenuePricingMeta, isWeekendDate, roundMoney, calculateSelectedAmenitiesTotal, buildSelectedAmenitiesPayload, calculateVenueTaxesAndFees } from '@/lib/venuePricing';
 
 function getCapacityLimit(capacity) {
   const text = String(capacity || '').trim();
@@ -157,54 +157,35 @@ export default function BookingPage() {
     const duration = Math.max(1, parseInt(bookingData.duration, 10) || 1);
     const basePrice = getVenueDurationBasePrice(venue, duration, bookingData.date);
 
-    let amenitiesTotal = 0;
-
-    // Basic (paid)
-    selectedAmenities.basic.forEach(a => {
-      if (a.type === 'Paid') {
-        if (a.rateType === 'Per Use') amenitiesTotal += (a.rate || 0) * (quantities[`basic_${a.name}`] || 0);
-        else amenitiesTotal += a.rate || 0;
-      }
-    });
-    // Beverages
-    selectedAmenities.beverages.forEach(b => {
-      amenitiesTotal += (b.ratePerUnit || 0) * (quantities[`beverages_${b.name}`] || 0);
-    });
-    // Refreshment food
-    selectedAmenities.refreshmentFood.forEach(f => {
-      amenitiesTotal += (f.ratePerPlate || 0) * (quantities[`refreshmentFood_${f.name}`] || 0);
-    });
-    // Lunch thalis
-    selectedAmenities.lunchThalis.forEach(t => {
-      amenitiesTotal += (t.ratePerPlate || 0) * (quantities[`lunchThalis_${t.thaliType}_${t.category}`] || 0);
-    });
-    // Additional
-    selectedAmenities.additional.forEach(a => {
-      if (a.type === 'Paid') amenitiesTotal += a.charges || 0;
-    });
-
+    const amenitiesTotal = calculateSelectedAmenitiesTotal(selectedAmenities, quantities);
     const subtotal = basePrice + amenitiesTotal;
 
-    // GST rates
-    const pricingMeta = getVenuePricingMeta(venue, platformSettings, subtotal);
-    const venueCGSTRate = pricingMeta.venueCGSTRate;
-    const venueSGSTRate = pricingMeta.venueSGSTRate;
-    const gstRate = venueCGSTRate + venueSGSTRate;
-    const venueCGST = roundMoney((subtotal * venueCGSTRate) / 100);
-    const venueSGST = roundMoney((subtotal * venueSGSTRate) / 100);
-    const gst = roundMoney(venueCGST + venueSGST);
-
-    // Platform fee
-    const platformFee = calculatePlatformFee(subtotal, pricingMeta.platformFeeType, pricingMeta.platformFeeValue);
-    const platformFeeCGST = roundMoney((platformFee * pricingMeta.platformCGSTRate) / 100);
-    const platformFeeSGST = roundMoney((platformFee * pricingMeta.platformSGSTRate) / 100);
-    const platformFeeGST = roundMoney(platformFeeCGST + platformFeeSGST);
-    const platformFeeTotal = roundMoney(platformFee + platformFeeGST);
-
-    const total = subtotal + gst + platformFeeTotal;
+    const {
+      pricingMeta,
+      netSubtotal,
+      taxType,
+      isTaxIncluded,
+      isTaxNotApplicable,
+      venuePayable,
+      venueCGST,
+      venueSGST,
+      venueCGSTRate,
+      venueSGSTRate,
+      gst,
+      gstRate,
+      platformFee,
+      platformFeeCGST,
+      platformFeeSGST,
+      platformCGSTRate,
+      platformSGSTRate,
+      platformFeeGST,
+      platformFeeTotal,
+      total
+    } = calculateVenueTaxesAndFees({ subtotal, venue, settings: platformSettings });
 
     return {
-      basePrice, amenitiesTotal, subtotal,
+      basePrice, amenitiesTotal, subtotal, netSubtotal,
+      taxType, isTaxIncluded, isTaxNotApplicable, venuePayable,
       durationHours: duration,
       venueCGST, venueSGST, venueCGSTRate, venueSGSTRate, venueHSN: pricingMeta.venueHSN,
       gst, gstRate,
@@ -215,8 +196,8 @@ export default function BookingPage() {
       platformFeePercentage: pricingMeta.platformFeePercentage,
       platformFeeCGST,
       platformFeeSGST,
-      platformFeeCGSTRate: pricingMeta.platformCGSTRate,
-      platformFeeSGSTRate: pricingMeta.platformSGSTRate,
+      platformFeeCGSTRate: platformCGSTRate,
+      platformFeeSGSTRate: platformSGSTRate,
       platformFeeGST,
       platformFeeTotal,
       total
@@ -257,38 +238,17 @@ export default function BookingPage() {
     setSubmitting(true);
     try {
       // Build selected amenities with totals for backend
-      const amenitiesPayload = {
-        basic: selectedAmenities.basic.map(a => ({
-          ...a,
-          quantity: a.rateType === 'Per Use' ? (quantities[`basic_${a.name}`] || 1) : 1,
-          total: a.type === 'Paid' ? (a.rateType === 'Per Use' ? (a.rate || 0) * (quantities[`basic_${a.name}`] || 0) : (a.rate || 0)) : 0
-        })),
-        beverages: selectedAmenities.beverages.map(b => ({
-          ...b,
-          quantity: quantities[`beverages_${b.name}`] || 1,
-          total: (b.ratePerUnit || 0) * (quantities[`beverages_${b.name}`] || 0)
-        })),
-        refreshmentFood: selectedAmenities.refreshmentFood.map(f => ({
-          ...f,
-          quantity: quantities[`refreshmentFood_${f.name}`] || 1,
-          total: (f.ratePerPlate || 0) * (quantities[`refreshmentFood_${f.name}`] || 0)
-        })),
-        lunchThalis: selectedAmenities.lunchThalis.map(t => ({
-          ...t,
-          quantity: quantities[`lunchThalis_${t.thaliType}_${t.category}`] || 1,
-          total: (t.ratePerPlate || 0) * (quantities[`lunchThalis_${t.thaliType}_${t.category}`] || 0)
-        })),
-        additional: selectedAmenities.additional.map(a => ({
-          ...a,
-          quantity: 1,
-          total: a.type === 'Paid' ? (a.charges || 0) : 0
-        }))
-      };
+      const amenitiesPayload = buildSelectedAmenitiesPayload(selectedAmenities, quantities);
 
       const priceBreakdown = {
         basePrice: pricing.basePrice,
         amenitiesTotal: pricing.amenitiesTotal,
         subtotal: pricing.subtotal,
+        netSubtotal: pricing.netSubtotal,
+        taxType: pricing.taxType,
+        isTaxIncluded: pricing.isTaxIncluded,
+        isTaxNotApplicable: pricing.isTaxNotApplicable,
+        venuePayable: pricing.venuePayable,
         durationHours: pricing.durationHours,
         gst: pricing.gst,
         gstRate: pricing.gstRate,

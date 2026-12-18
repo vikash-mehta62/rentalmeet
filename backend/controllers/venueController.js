@@ -1788,7 +1788,7 @@ exports.getPopularCities = async (req, res) => {
 // @route   GET /api/venues/sku/:sku
 exports.getVenueBySKU = async (req, res) => {
   try {
-    const cacheKey = `venues:sku:v2:${req.params.sku}`;
+    const cacheKey = `venues:sku:v3:${req.params.sku}`;
     const cached = memoryCache.get(cacheKey);
     if (cached) {
       res.set('X-Cache', 'HIT');
@@ -1867,6 +1867,27 @@ exports.getVenueBySKU = async (req, res) => {
     } catch (_) {
       venueObj.seoKeywords = [];
     }
+
+    try {
+      const PlatformSettings = require('../models/PlatformSettings');
+      const { getVenueGSTConfig } = require('../utils/venuePricing');
+      const [settings, gstSource] = await Promise.all([
+        PlatformSettings.getSettings(),
+        Venue.findById(venueObj._id)
+          .select('ownerInfo.hasGST ownerInfo.gstNumber documents.gstNumber taxSettings customGST')
+          .lean()
+      ]);
+      const gstConfig = getVenueGSTConfig(gstSource || venueObj, settings);
+      venueObj.publicPricingMeta = {
+        venueHasGST: Boolean(gstConfig.hasGST),
+        taxType: gstConfig.taxType,
+        isTaxIncluded: Boolean(gstConfig.isTaxIncluded),
+        isTaxNotApplicable: Boolean(gstConfig.isTaxNotApplicable),
+        venueCGSTRate: Number(gstConfig.cgstRate || 0),
+        venueSGSTRate: Number(gstConfig.sgstRate || 0),
+        venueHSN: gstConfig.hsnCode || '9973'
+      };
+    } catch (_) {}
     
     const payload = { success: true, venue: venueObj };
     memoryCache.set(cacheKey, payload, 20, 60);
@@ -1949,6 +1970,27 @@ exports.getVenue = async (req, res) => {
       venueObj.isVerified = false;
       venueObj.profileCompletion = Math.min(65, Number(venueObj.profileCompletion || 0));
     }
+
+    try {
+      const PlatformSettings = require('../models/PlatformSettings');
+      const { getVenueGSTConfig } = require('../utils/venuePricing');
+      const [settings, gstSource] = await Promise.all([
+        PlatformSettings.getSettings(),
+        Venue.findById(venueObj._id)
+          .select('ownerInfo.hasGST ownerInfo.gstNumber documents.gstNumber taxSettings customGST')
+          .lean()
+      ]);
+      const gstConfig = getVenueGSTConfig(gstSource || venueObj, settings);
+      venueObj.publicPricingMeta = {
+        venueHasGST: Boolean(gstConfig.hasGST),
+        taxType: gstConfig.taxType,
+        isTaxIncluded: Boolean(gstConfig.isTaxIncluded),
+        isTaxNotApplicable: Boolean(gstConfig.isTaxNotApplicable),
+        venueCGSTRate: Number(gstConfig.cgstRate || 0),
+        venueSGSTRate: Number(gstConfig.sgstRate || 0),
+        venueHSN: gstConfig.hsnCode || '9973'
+      };
+    } catch (_) {}
     
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.json({
@@ -2295,6 +2337,7 @@ exports.getPublicPlatformSettings = async (req, res) => {
         platformFeePercentage: platformFeeType === 'percentage' ? platformFeeValue : 0,
         gstInvoiceSignature: settings.gstInvoiceSignature || null,
         platformInvoiceSignature: settings.platformInvoiceSignature || null,
+        venueCostSlabsEnabled: settings.venueCostSlabsEnabled !== false,
         venueCostSlabs: settings.venueCostSlabs || [],
         venueOwnerCostSlabs: settings.venueOwnerCostSlabs || [],
         venueCustomMultiplierRule: settings.venueCustomMultiplierRule || null

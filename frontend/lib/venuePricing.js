@@ -440,8 +440,8 @@ export const getVenuePricingMeta = (venue = {}, settings = {}, subtotal = 0) => 
   let platformFeeSlab = null;
   const platformMultiplierRule = !custom.enabled && settings?.venueCustomMultiplierRule?.enabled ? settings.venueCustomMultiplierRule : null;
 
-  // Slab matching if venue doesn't have custom override
-  if (!custom.enabled && Array.isArray(settings?.venueCostSlabs) && settings.venueCostSlabs.length > 0 && subtotal > 0) {
+  // Slab matching if venue doesn't have custom override and slabs are enabled
+  if (!custom.enabled && settings?.venueCostSlabsEnabled !== false && Array.isArray(settings?.venueCostSlabs) && settings.venueCostSlabs.length > 0 && subtotal > 0) {
     const cost = numberOr(subtotal, 0);
     const sortedSlabs = [...settings.venueCostSlabs].sort((a, b) => numberOr(a.minCost, 0) - numberOr(b.minCost, 0));
     const matchingSlab = sortedSlabs.find(slab => {
@@ -473,7 +473,7 @@ export const getVenuePricingMeta = (venue = {}, settings = {}, subtotal = 0) => 
   const customGST = normalizeCustomGST(venue?.customGST, settings);
   const explicitZeroRate = !customGST.enabled && venue?.taxSettings?.gstRate !== undefined && venue?.taxSettings?.gstRate !== null && Number(venue.taxSettings.gstRate) === 0;
 
-  let taxType = normalizedExplicitTaxType || 'GST Extra';
+  let taxType = meta.taxType || normalizedExplicitTaxType || 'GST Extra';
   const venueHasGST = taxType !== 'GST Not Applicable' && !explicitZeroRate && (
     meta.venueHasGST !== undefined
       ? Boolean(meta.venueHasGST)
@@ -712,6 +712,257 @@ export const getVenueStartingPrice = (venue = {}) => {
     amount: minCandidate.val,
     label: minCandidate.label,
     formatted: `₹${minCandidate.val.toLocaleString('en-IN')}`
+  };
+};
+
+export const isQuantityBasicAmenity = (amenity) => {
+  const rateType = String(amenity?.rateType || '').trim();
+  return ['Per Use', 'Per Unit', 'Per Hour', 'Per Person'].includes(rateType);
+};
+
+export const getAmenityQuantity = (category, item, quantities = {}, fallback = 0) => {
+  if (!item) return fallback;
+  const qMap = quantities || {};
+  const has = (k) => k && qMap[k] !== undefined && qMap[k] !== null;
+
+  if (category === 'basic') {
+    const key = `basic_${item.name}`;
+    return has(key) ? Math.max(0, numberOr(qMap[key], 0)) : (item.quantity !== undefined ? Math.max(0, numberOr(item.quantity, 0)) : fallback);
+  }
+  if (category === 'beverages') {
+    for (const k of [`beverage_${item.name}`, `beverages_${item.name}`]) {
+      if (has(k)) return Math.max(0, numberOr(qMap[k], 0));
+    }
+    return item.quantity !== undefined ? Math.max(0, numberOr(item.quantity, 0)) : fallback;
+  }
+  if (category === 'refreshmentFood') {
+    for (const k of [`food_${item.name}`, `refreshmentFood_${item.name}`]) {
+      if (has(k)) return Math.max(0, numberOr(qMap[k], 0));
+    }
+    return item.quantity !== undefined ? Math.max(0, numberOr(item.quantity, 0)) : fallback;
+  }
+  if (category === 'lunchThalis') {
+    const tName = item.name || item.thaliType;
+    const keys = [
+      `thali_${item.name}`,
+      `thali_${item.thaliType}_${item.category}`,
+      `thali_${tName}`,
+      `lunchThalis_${item.thaliType}_${item.category}`,
+      `lunchThalis_${tName}_${item.category}`
+    ];
+    for (const k of keys) {
+      if (has(k)) return Math.max(0, numberOr(qMap[k], 0));
+    }
+    return item.quantity !== undefined ? Math.max(0, numberOr(item.quantity, 0)) : fallback;
+  }
+  if (category === 'additional') {
+    const key = `additional_${item.name}`;
+    if (has(key)) return Math.max(0, numberOr(qMap[key], 0));
+    return item.quantity !== undefined ? Math.max(0, numberOr(item.quantity, 0)) : fallback;
+  }
+  return fallback;
+};
+
+export const calculateSelectedAmenitiesTotal = (selectedAmenities = {}, quantities = {}) => {
+  let total = 0;
+
+  (selectedAmenities?.basic || []).forEach((amenity) => {
+    const isPaid = amenity?.type ? amenity.type === 'Paid' : numberOr(amenity?.rate, 0) > 0;
+    if (!isPaid) return;
+    const rate = numberOr(amenity?.rate, 0);
+    if (isQuantityBasicAmenity(amenity)) {
+      const qty = getAmenityQuantity('basic', amenity, quantities, 0);
+      total += roundMoney(rate * qty);
+    } else {
+      total += roundMoney(rate);
+    }
+  });
+
+  (selectedAmenities?.beverages || []).forEach((bev) => {
+    const qty = getAmenityQuantity('beverages', bev, quantities, 0);
+    total += roundMoney(numberOr(bev?.ratePerUnit, 0) * qty);
+  });
+
+  (selectedAmenities?.refreshmentFood || []).forEach((food) => {
+    const qty = getAmenityQuantity('refreshmentFood', food, quantities, 0);
+    total += roundMoney(numberOr(food?.ratePerPlate, 0) * qty);
+  });
+
+  (selectedAmenities?.lunchThalis || []).forEach((thali) => {
+    const qty = getAmenityQuantity('lunchThalis', thali, quantities, 0);
+    total += roundMoney(numberOr(thali?.ratePerPlate, 0) * qty);
+  });
+
+  (selectedAmenities?.additional || []).forEach((fac) => {
+    const isPaid = fac?.type ? fac.type === 'Paid' : numberOr(fac?.charges ?? fac?.rate, 0) > 0;
+    if (!isPaid) return;
+    const charges = numberOr(fac?.charges ?? fac?.rate, 0);
+    const qty = getAmenityQuantity('additional', fac, quantities, 1);
+    total += roundMoney(charges * qty);
+  });
+
+  return roundMoney(total);
+};
+
+export const buildSelectedAmenitiesPayload = (selectedAmenities = {}, quantities = {}, parkingOptions = null) => {
+  const payload = {
+    basic: (selectedAmenities?.basic || []).map((amenity) => {
+      const isQty = isQuantityBasicAmenity(amenity);
+      const qty = isQty ? getAmenityQuantity('basic', amenity, quantities, 1) : 1;
+      const rate = numberOr(amenity?.rate, 0);
+      const isPaid = amenity?.type ? amenity.type === 'Paid' : rate > 0;
+      return {
+        name: amenity.name,
+        type: amenity.type,
+        rate,
+        rateType: amenity.rateType || 'Fixed',
+        quantity: qty,
+        total: isPaid ? roundMoney(rate * (isQty ? qty : 1)) : 0
+      };
+    }),
+    beverages: (selectedAmenities?.beverages || []).map((bev) => {
+      const qty = getAmenityQuantity('beverages', bev, quantities, 1);
+      const ratePerUnit = numberOr(bev?.ratePerUnit, 0);
+      return {
+        name: bev.name,
+        ratePerUnit,
+        brand: bev.brand || '',
+        quantity: qty,
+        total: roundMoney(ratePerUnit * qty)
+      };
+    }),
+    refreshmentFood: (selectedAmenities?.refreshmentFood || []).map((food) => {
+      const qty = getAmenityQuantity('refreshmentFood', food, quantities, 1);
+      const ratePerPlate = numberOr(food?.ratePerPlate, 0);
+      return {
+        name: food.name,
+        ratePerPlate,
+        items: food.items || '',
+        quantity: qty,
+        total: roundMoney(ratePerPlate * qty)
+      };
+    }),
+    lunchThalis: (selectedAmenities?.lunchThalis || []).map((thali) => {
+      const qty = getAmenityQuantity('lunchThalis', thali, quantities, 1);
+      const ratePerPlate = numberOr(thali?.ratePerPlate, 0);
+      const thaliType = thali.thaliType || thali.name || '';
+      const category = thali.category || thali.foodType || '';
+      return {
+        thaliType,
+        name: thali.name || thaliType,
+        category,
+        ratePerPlate,
+        numberOfItems: thali.numberOfItems || 0,
+        itemNames: thali.itemNames || '',
+        quantity: qty,
+        total: roundMoney(ratePerPlate * qty)
+      };
+    }),
+    additional: (selectedAmenities?.additional || []).map((fac) => {
+      const qty = getAmenityQuantity('additional', fac, quantities, 1);
+      const charges = numberOr(fac?.charges ?? fac?.rate, 0);
+      const isPaid = fac?.type ? fac.type === 'Paid' : charges > 0;
+      return {
+        ...fac,
+        quantity: qty,
+        total: isPaid ? roundMoney(charges * qty) : 0
+      };
+    })
+  };
+
+  if (parkingOptions) {
+    payload.parking = {
+      cars: Number(parkingOptions.cars || 0),
+      twoWheelers: Number(parkingOptions.twoWheelers || 0),
+      charges: numberOr(parkingOptions.charges, 0)
+    };
+  }
+
+  return payload;
+};
+
+export const calculateVenueTaxesAndFees = ({ subtotal = 0, venue = {}, settings = {}, pricingMetaOverride = null }) => {
+  const safeSubtotal = roundMoney(numberOr(subtotal, 0));
+  const pricingMeta = pricingMetaOverride || getVenuePricingMeta(venue, settings || {}, safeSubtotal);
+  const venueCGSTRate = numberOr(pricingMeta.venueCGSTRate, 0);
+  const venueSGSTRate = numberOr(pricingMeta.venueSGSTRate, 0);
+  const gstRate = venueCGSTRate + venueSGSTRate;
+  const isTaxIncluded = Boolean(pricingMeta.isTaxIncluded);
+  const isTaxNotApplicable = Boolean(pricingMeta.isTaxNotApplicable || gstRate <= 0);
+
+  let netSubtotal = safeSubtotal;
+  let venueCGST = 0;
+  let venueSGST = 0;
+  let gst = 0;
+  let venuePayable = safeSubtotal;
+
+  if (isTaxNotApplicable) {
+    netSubtotal = safeSubtotal;
+    venueCGST = 0;
+    venueSGST = 0;
+    gst = 0;
+    venuePayable = safeSubtotal;
+  } else if (isTaxIncluded) {
+    netSubtotal = roundMoney(safeSubtotal / (1 + (gstRate / 100)));
+    gst = roundMoney(safeSubtotal - netSubtotal);
+    venueCGST = roundMoney(gst / 2);
+    venueSGST = roundMoney(gst - venueCGST);
+    venuePayable = safeSubtotal;
+  } else {
+    netSubtotal = safeSubtotal;
+    venueCGST = roundMoney((safeSubtotal * venueCGSTRate) / 100);
+    venueSGST = roundMoney((safeSubtotal * venueSGSTRate) / 100);
+    gst = roundMoney(venueCGST + venueSGST);
+    venuePayable = roundMoney(safeSubtotal + gst);
+  }
+
+  const platformFee = calculatePlatformFee(
+    safeSubtotal,
+    pricingMeta.platformFeeType,
+    pricingMeta.platformFeeValue,
+    pricingMeta.platformMultiplierRule
+  );
+  const platformCGSTRate = numberOr(pricingMeta.platformCGSTRate, 9);
+  const platformSGSTRate = numberOr(pricingMeta.platformSGSTRate, 9);
+  const platformFeeCGST = roundMoney((platformFee * platformCGSTRate) / 100);
+  const platformFeeSGST = roundMoney((platformFee * platformSGSTRate) / 100);
+  const platformFeeGST = roundMoney(platformFeeCGST + platformFeeSGST);
+  const platformFeeTotal = roundMoney(platformFee + platformFeeGST);
+  const total = roundMoney(venuePayable + platformFeeTotal);
+
+  return {
+    pricingMeta,
+    subtotal: safeSubtotal,
+    netSubtotal,
+    taxType: pricingMeta.taxType,
+    isTaxIncluded,
+    isTaxNotApplicable,
+    venueHasGST: Boolean(pricingMeta.venueHasGST),
+    venueHSN: pricingMeta.venueHSN || '9973',
+    venueCGSTRate,
+    venueSGSTRate,
+    gstRate,
+    venueCGST,
+    venueSGST,
+    gst,
+    venuePayable,
+    platformFee,
+    platformFeeSource: pricingMeta.platformFeeSource,
+    platformFeeSlab: pricingMeta.platformFeeSlab,
+    platformFeeType: pricingMeta.platformFeeType,
+    platformFeeValue: pricingMeta.platformFeeValue,
+    platformFeeRate: pricingMeta.platformFeeValue,
+    platformFeePercentage: pricingMeta.platformFeePercentage,
+    platformFeeLabel: formatPlatformFeeLabel(pricingMeta.platformFeeType, pricingMeta.platformFeeValue),
+    platformFeeCGST,
+    platformFeeSGST,
+    platformFeeCGSTRate: platformCGSTRate,
+    platformFeeSGSTRate: platformSGSTRate,
+    platformCGSTRate,
+    platformSGSTRate,
+    platformFeeGST,
+    platformFeeTotal,
+    total
   };
 };
 

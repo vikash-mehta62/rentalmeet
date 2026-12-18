@@ -12,7 +12,7 @@ import {
 import Image from 'next/image';
 import QuotationView from './QuotationView';
 import { trackCustomEvent } from '@/lib/analytics';
-import { calculatePlatformFee, formatPlatformFeeLabel, getVenuePricingMeta, isWeekendDate, numberOr, roundMoney, getMinAdvanceBookingDate, isOnlineBookingOpen, formatTime12Hour, getVenueDurationBasePrice, getVenueMultiDayBasePrice, getMaxSelectableEndDate, getBookingDateList } from '@/lib/venuePricing';
+import { calculatePlatformFee, formatPlatformFeeLabel, getVenuePricingMeta, isWeekendDate, numberOr, roundMoney, getMinAdvanceBookingDate, isOnlineBookingOpen, formatTime12Hour, getVenueDurationBasePrice, getVenueMultiDayBasePrice, getMaxSelectableEndDate, getBookingDateList, calculateSelectedAmenitiesTotal, buildSelectedAmenitiesPayload, calculateVenueTaxesAndFees } from '@/lib/venuePricing';
 
 function getCapacityLimit(capacity) {
   const text = String(capacity || '').trim();
@@ -50,6 +50,7 @@ export default function BookingForm({
     platformSGST: 9,
     platformFeeType: 'percentage',
     platformFeeValue: 5,
+    venueCostSlabsEnabled: true,
     venueCostSlabs: [],
     venueCustomMultiplierRule: null
   });
@@ -92,6 +93,7 @@ export default function BookingForm({
           platformSGST: numberOr(data.settings.platformSGST, 9),
           platformFeeType: feeType,
           platformFeeValue: feeValue,
+          venueCostSlabsEnabled: data.settings.venueCostSlabsEnabled !== false,
           venueCostSlabs: Array.isArray(data.settings.venueCostSlabs) ? data.settings.venueCostSlabs : [],
           venueCustomMultiplierRule: data.settings.venueCustomMultiplierRule || null
         });
@@ -182,7 +184,13 @@ export default function BookingForm({
     specialRequirements: initialEnquiryData?.customerDetails?.specialRequirements || initialEnquiryData?.notes || '',
     pricingModel: initialData?.pricingModel || venue?.pricing?.selectedPricingModels?.[0] || 'Rent with Amenities',
     perPaxPackage: initialData?.perPaxPackage || 'withoutFood',
-    selectedSpace: initialData?.selectedSpace || (Array.isArray(venue?.pricing?.customPricing?.packages) && venue.pricing.customPricing.packages.length > 0 ? venue.pricing.customPricing.packages[0] : null),
+    selectedSpace: initialData?.selectedSpace || (
+      String(initialData?.pricingModel || venue?.pricing?.selectedPricingModels?.[0] || '').toLowerCase().includes('custom') &&
+      Array.isArray(venue?.pricing?.customPricing?.packages) &&
+      venue.pricing.customPricing.packages.length > 0
+        ? venue.pricing.customPricing.packages[0]
+        : null
+    ),
     parkingCars: initialData?.parkingCars || 0,
     parkingTwoWheelers: initialData?.parkingTwoWheelers || 0,
     acceptTerms: false
@@ -324,72 +332,8 @@ export default function BookingForm({
     return charges;
   };
 
-  // Calculate amenities total
-  const calculateAmenitiesTotal = () => {
-    let total = 0;
-
-    // Basic amenities (paid ones)
-    if (selectedAmenities.basic) {
-      selectedAmenities.basic.forEach(amenity => {
-        if (amenity.type === 'Paid') {
-          if (amenity.rateType === 'Per Use') {
-            // For Per Use items, multiply by quantity
-            const qty = quantities[`basic_${amenity.name}`] || 0;
-            total += (amenity.rate || 0) * qty;
-          } else {
-            // For Fixed items, just add the rate
-            total += amenity.rate || 0;
-          }
-        }
-      });
-    }
-
-    // Beverages (per unit * quantity)
-    if (selectedAmenities.beverages) {
-      selectedAmenities.beverages.forEach(beverage => {
-        const qty = quantities[`beverage_${beverage.name}`] || 0;
-        total += (beverage.ratePerUnit || 0) * qty;
-      });
-    }
-
-    // Refreshment Food (per plate * quantity)
-    if (selectedAmenities.refreshmentFood) {
-      selectedAmenities.refreshmentFood.forEach(food => {
-        const qty = quantities[`food_${food.name}`] || 0;
-        total += (food.ratePerPlate || 0) * qty;
-      });
-    }
-
-    // Lunch Thalis (per plate * quantity) - New Structure
-    if (selectedAmenities.lunchThalis) {
-      selectedAmenities.lunchThalis.forEach(thali => {
-        const key = `thali_${thali.thaliType}_${thali.category}`;
-        const qty = quantities[key] || 0;
-        total += (thali.ratePerPlate || 0) * qty;
-      });
-    }
-
-    // Additional facilities (paid ones)
-    if (selectedAmenities.additional) {
-      selectedAmenities.additional.forEach(facility => {
-        if (facility.type === 'Paid') {
-          total += facility.charges || 0;
-        }
-      });
-    }
-
-    // Kitchen access
-    if (venue.amenities?.kitchenAccess?.available && venue.amenities.kitchenAccess.type === 'Paid') {
-      total += venue.amenities.kitchenAccess.charges || 0;
-    }
-
-    // Dining area
-    if (venue.amenities?.diningArea?.available && venue.amenities.diningArea.type === 'Paid') {
-      total += venue.amenities.diningArea.charges || 0;
-    }
-
-    return total;
-  };
+  // Calculate amenities total using shared helper (supports all categories & key formats)
+  const calculateAmenitiesTotal = () => calculateSelectedAmenitiesTotal(selectedAmenities, quantities);
 
   // Update total price with GST and Platform Fee
   useEffect(() => {
@@ -398,58 +342,27 @@ export default function BookingForm({
       const parkingCharges = calculateParkingCharges();
       const amenitiesTotal = calculateAmenitiesTotal();
       const subtotal = basePrice + amenitiesTotal;
-      const pricingMeta = getVenuePricingMeta(venue, platformSettings, subtotal);
-      const venueCGSTRate = pricingMeta.venueCGSTRate;
-      const venueSGSTRate = pricingMeta.venueSGSTRate;
-      const gstRate = venueCGSTRate + venueSGSTRate;
-      const isTaxIncluded = pricingMeta.isTaxIncluded || venue?.taxSettings?.taxType === 'GST Included';
-      const isTaxNotApplicable = pricingMeta.isTaxNotApplicable || venue?.taxSettings?.taxType === 'GST Not Applicable';
-
-      let netSubtotal = subtotal;
-      let venueCGST = 0;
-      let venueSGST = 0;
-      let gst = 0;
-      let venuePayable = subtotal;
-
-      if (isTaxNotApplicable) {
-        netSubtotal = subtotal;
-        venueCGST = 0;
-        venueSGST = 0;
-        gst = 0;
-        venuePayable = subtotal;
-      } else if (isTaxIncluded) {
-        // GST Included in subtotal
-        netSubtotal = roundMoney(subtotal / (1 + (gstRate / 100)));
-        gst = roundMoney(subtotal - netSubtotal);
-        venueCGST = roundMoney(gst / 2);
-        venueSGST = roundMoney(gst - venueCGST);
-        venuePayable = subtotal; // No extra tax on venue portion
-      } else {
-        // GST Extra
-        netSubtotal = subtotal;
-        venueCGST = roundMoney((subtotal * venueCGSTRate) / 100);
-        venueSGST = roundMoney((subtotal * venueSGSTRate) / 100);
-        gst = roundMoney(venueCGST + venueSGST);
-        venuePayable = roundMoney(subtotal + gst);
-      }
-
-      const platformFee = calculatePlatformFee(
-        subtotal,
-        pricingMeta.platformFeeType,
-        pricingMeta.platformFeeValue,
-        pricingMeta.platformMultiplierRule
-      );
-
-      // Platform Fee GST (CGST + SGST on platform fee)
-      const platformCGSTRate = pricingMeta.platformCGSTRate;
-      const platformSGSTRate = pricingMeta.platformSGSTRate;
-      const platformFeeCGST = roundMoney((platformFee * platformCGSTRate) / 100);
-      const platformFeeSGST = roundMoney((platformFee * platformSGSTRate) / 100);
-      const platformFeeGST = roundMoney(platformFeeCGST + platformFeeSGST);
-      const platformFeeTotal = roundMoney(platformFee + platformFeeGST);
-
-      const rawTotal = venuePayable + platformFeeTotal;
-      const total = roundMoney(rawTotal);
+      const {
+        pricingMeta,
+        netSubtotal,
+        isTaxIncluded,
+        isTaxNotApplicable,
+        venuePayable,
+        venueCGST,
+        venueCGSTRate,
+        venueSGST,
+        venueSGSTRate,
+        gst,
+        gstRate,
+        platformFee,
+        platformFeeCGST,
+        platformFeeSGST,
+        platformCGSTRate,
+        platformSGSTRate,
+        platformFeeGST,
+        platformFeeTotal,
+        total
+      } = calculateVenueTaxesAndFees({ subtotal, venue, settings: platformSettings });
 
       let couponDiscount = 0;
       let couponMinNotMetReason = null;
@@ -812,48 +725,12 @@ export default function BookingForm({
     setSubmitting(true);
 
     try {
-      // Prepare amenities with quantities and prices - filter out empty arrays
-      const amenitiesWithDetails = {
-        basic: selectedAmenities.basic?.length > 0 ? selectedAmenities.basic.map(amenity => ({
-          name: amenity.name,
-          type: amenity.type,
-          rate: amenity.rate || 0,
-          rateType: amenity.rateType || 'Fixed',
-          quantity: amenity.rateType === 'Per Use' ? (quantities[`basic_${amenity.name}`] || 1) : 1,
-          total: amenity.rateType === 'Per Use' 
-            ? (amenity.rate || 0) * (quantities[`basic_${amenity.name}`] || 1)
-            : (amenity.rate || 0)
-        })) : [],
-        beverages: selectedAmenities.beverages?.length > 0 ? selectedAmenities.beverages.map(bev => ({
-          name: bev.name,
-          ratePerUnit: bev.ratePerUnit || 0,
-          brand: bev.brand || '',
-          quantity: quantities[`beverage_${bev.name}`] || 1,
-          total: (bev.ratePerUnit || 0) * (quantities[`beverage_${bev.name}`] || 1)
-        })) : [],
-        refreshmentFood: selectedAmenities.refreshmentFood?.length > 0 ? selectedAmenities.refreshmentFood.map(food => ({
-          name: food.name,
-          ratePerPlate: food.ratePerPlate || 0,
-          items: food.items || '',
-          quantity: quantities[`food_${food.name}`] || 1,
-          total: (food.ratePerPlate || 0) * (quantities[`food_${food.name}`] || 1)
-        })) : [],
-        lunchThalis: selectedAmenities.lunchThalis?.length > 0 ? selectedAmenities.lunchThalis.map(thali => ({
-          thaliType: thali.thaliType,
-          category: thali.category,
-          ratePerPlate: thali.ratePerPlate || 0,
-          numberOfItems: thali.numberOfItems || 0,
-          itemNames: thali.itemNames || '',
-          quantity: quantities[`thali_${thali.thaliType}_${thali.category}`] || 1,
-          total: (thali.ratePerPlate || 0) * (quantities[`thali_${thali.thaliType}_${thali.category}`] || 1)
-        })) : [],
-        additional: selectedAmenities.additional?.length > 0 ? selectedAmenities.additional : [],
-        parking: {
-          cars: Number(formData.parkingCars || 0),
-          twoWheelers: Number(formData.parkingTwoWheelers || 0),
-          charges: calculatedPrice.parkingCharges || 0
-        }
-      };
+      // Prepare amenities with quantities and prices using shared builder
+      const amenitiesWithDetails = buildSelectedAmenitiesPayload(selectedAmenities, quantities, {
+        cars: Number(formData.parkingCars || 0),
+        twoWheelers: Number(formData.parkingTwoWheelers || 0),
+        charges: calculatedPrice.parkingCharges || 0
+      });
 
       const isMultiDayFullDay = formData.bookingType === 'fullday' && formData.pricingModel !== 'Per Pax';
       const resolvedEndDate = isMultiDayFullDay && formData.endDate ? formData.endDate : formData.bookingDate;

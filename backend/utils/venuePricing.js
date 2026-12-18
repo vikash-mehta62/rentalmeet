@@ -540,53 +540,122 @@ const calculateBasePrice = ({ venue, bookingType, bookingDate, durationHours, pr
   return 0;
 };
 
+const isQuantityBasicRateType = (rateType) =>
+  ['Per Use', 'Per Unit', 'Per Hour', 'Per Person'].includes(String(rateType || '').trim());
+
+const findByNameCI = (list = [], name = '') => {
+  const target = String(name || '').trim().toLowerCase();
+  if (!target || !Array.isArray(list)) return null;
+  return list.find((item) => String(item?.name || '').trim().toLowerCase() === target) || null;
+};
+
+const resolveLunchThaliRate = (venueObj = {}, thali = {}) => {
+  const targetNames = [thali.name, thali.thaliType]
+    .map((s) => String(s || '').trim().toLowerCase())
+    .filter(Boolean);
+
+  // 1. New cateringFacility.lunchDinner structure
+  const lunchDinner = venueObj?.cateringFacility?.lunchDinner || [];
+  for (const cand of lunchDinner) {
+    const cname = String(cand?.name || '').trim().toLowerCase();
+    if (cname && targetNames.includes(cname)) {
+      return numberOr(cand.ratePerPlate, thali.ratePerPlate ?? 0);
+    }
+  }
+
+  // 2. Legacy amenities.lunchThalis nested structure (thaliType + categories[])
+  const legacyThalis = venueObj?.amenities?.lunchThalis || [];
+  const catLower = String(thali.category || '').trim().toLowerCase();
+  for (const lt of legacyThalis) {
+    const ltName = String(lt?.thaliType || lt?.type || '').trim().toLowerCase();
+    for (const c of lt?.categories || []) {
+      const catName = String(c?.category || '').trim().toLowerCase();
+      const combined = `${ltName} (${catName})`;
+      if (
+        (targetNames.includes(combined)) ||
+        (targetNames.includes(ltName) && (!catLower || catLower === catName))
+      ) {
+        return numberOr(c?.ratePerPlate, thali.ratePerPlate ?? 0);
+      }
+    }
+  }
+
+  return numberOr(thali.ratePerPlate ?? thali.rate, 0);
+};
+
 const calculateAmenitiesTotal = (selectedAmenities, venue) => {
   if (!selectedAmenities) return 0;
   const value = toPlain(venue);
   let total = 0;
 
-  // 1. Basic Amenities (Paid)
+  // 1. Basic Amenities (Paid: Fixed OR Per Use / Per Unit / Per Hour / Per Person)
   if (Array.isArray(selectedAmenities.basic)) {
     for (const a of selectedAmenities.basic) {
-      if (a.type === 'Paid' || a.charges > 0 || a.rate > 0) {
-        total += numberOr(a.charges ?? a.rate ?? a.total, 0);
+      if (!a) continue;
+      const dbBasic = findByNameCI(value?.amenities?.basic, a.name);
+      const isPaid = dbBasic ? dbBasic.type === 'Paid' : (a.type === 'Paid' || a.charges > 0 || a.rate > 0);
+      if (!isPaid) continue;
+
+      const rateType = dbBasic?.rateType || a.rateType || 'Fixed';
+      const unitRate = dbBasic
+        ? numberOr(dbBasic.rate ?? dbBasic.charges, 0)
+        : numberOr(a.charges ?? a.rate, 0);
+
+      if (isQuantityBasicRateType(rateType)) {
+        const qty = a.quantity !== undefined ? Math.max(0, numberOr(a.quantity, 0)) : 1;
+        total += roundMoney(unitRate * qty);
+      } else {
+        const fallbackAmt = dbBasic ? unitRate : numberOr(a.charges ?? a.rate ?? a.total, 0);
+        total += roundMoney(fallbackAmt);
       }
     }
   }
 
   // 2. Beverages
   if (Array.isArray(selectedAmenities.beverages)) {
+    const dbBevs = [...(value?.cateringFacility?.beverages || []), ...(value?.amenities?.beverages || [])];
     for (const b of selectedAmenities.beverages) {
-      const qty = numberOr(b.quantity, 1);
-      const rate = numberOr(b.ratePerUnit ?? b.rate, 0);
-      total += qty * rate;
+      if (!b) continue;
+      const dbBev = findByNameCI(dbBevs, b.name);
+      const qty = b.quantity !== undefined ? Math.max(0, numberOr(b.quantity, 0)) : 1;
+      const rate = dbBev ? numberOr(dbBev.ratePerUnit ?? dbBev.rate, 0) : numberOr(b.ratePerUnit ?? b.rate, 0);
+      total += roundMoney(qty * rate);
     }
   }
 
   // 3. Refreshment Food (Breakfast)
   if (Array.isArray(selectedAmenities.refreshmentFood)) {
+    const dbFoods = [...(value?.cateringFacility?.breakfast || []), ...(value?.amenities?.refreshmentFood || [])];
     for (const f of selectedAmenities.refreshmentFood) {
-      const plates = numberOr(f.plates ?? f.quantity, 1);
-      const rate = numberOr(f.ratePerPlate ?? f.rate, 0);
-      total += plates * rate;
+      if (!f) continue;
+      const dbFood = findByNameCI(dbFoods, f.name);
+      const plates = (f.plates ?? f.quantity) !== undefined ? Math.max(0, numberOr(f.plates ?? f.quantity, 0)) : 1;
+      const rate = dbFood ? numberOr(dbFood.ratePerPlate ?? dbFood.rate, 0) : numberOr(f.ratePerPlate ?? f.rate, 0);
+      total += roundMoney(plates * rate);
     }
   }
 
   // 4. Lunch Thalis / Buffets
   if (Array.isArray(selectedAmenities.lunchThalis)) {
     for (const t of selectedAmenities.lunchThalis) {
-      const plates = numberOr(t.plates ?? t.quantity, 1);
-      const rate = numberOr(t.ratePerPlate ?? t.rate, 0);
-      total += plates * rate;
+      if (!t) continue;
+      const plates = (t.plates ?? t.quantity) !== undefined ? Math.max(0, numberOr(t.plates ?? t.quantity, 0)) : 1;
+      const rate = resolveLunchThaliRate(value, t);
+      total += roundMoney(plates * rate);
     }
   }
 
   // 5. Additional Facilities
   if (Array.isArray(selectedAmenities.additional)) {
+    const dbAdd = [...(value?.additionalFacilities || []), ...(value?.amenities?.additional || [])];
     for (const fac of selectedAmenities.additional) {
-      if (fac.type === 'Paid' || fac.charges > 0) {
-        total += numberOr(fac.charges ?? fac.rate, 0);
-      }
+      if (!fac) continue;
+      const dbFac = findByNameCI(dbAdd, fac.name);
+      const isPaid = dbFac ? dbFac.type === 'Paid' : (fac.type === 'Paid' || fac.charges > 0);
+      if (!isPaid) continue;
+      const charges = dbFac ? numberOr(dbFac.charges ?? dbFac.rate, 0) : numberOr(fac.charges ?? fac.rate, 0);
+      const qty = fac.quantity !== undefined ? Math.max(0, numberOr(fac.quantity, 0)) : 1;
+      total += roundMoney(charges * qty);
     }
   }
 
@@ -778,6 +847,83 @@ const calculateVenueBookingPrice = ({
   };
 };
 
+/**
+ * Shared authoritative checkout calculator used by both Razorpay order creation and booking creation.
+ * Ensures pre-payment order amount, coupon discount, and post-payment verification always agree.
+ */
+const computeAuthoritativeVenueCheckout = async ({ venue, settings, body = {}, CouponModel = null }) => {
+  const pb = body.priceBreakdown || {};
+  const incomingSelectedSpace = pb.selectedSpace || body.selectedSpace || null;
+  const bookingType = body.bookingType || 'fullday';
+  const serverPrice = calculateVenueBookingPrice({
+    venue,
+    settings,
+    bookingDate: body.bookingDate,
+    endDate: bookingType === 'fullday' ? body.endDate : undefined,
+    startTime: body.startTime,
+    endTime: body.endTime,
+    bookingType,
+    selectedAmenities: body.selectedAmenities || {},
+    durationHours: pb.durationHours,
+    pricingModel: pb.pricingModel || body.pricingModel || body.selectedPricingModel,
+    perPaxPackage: pb.perPaxPackage || body.perPaxPackage,
+    guestCount: body.guestCount || body.guests,
+    customSpaceId: body.customSpaceId,
+    customSpaceName: body.customSpaceName,
+    selectedSpace: incomingSelectedSpace
+  });
+
+  const preCouponAmount = serverPrice.total;
+  let appliedCoupon = null;
+  let discountAmount = 0;
+  let finalAmount = preCouponAmount;
+
+  const rawCouponCode = body.couponCode ? String(body.couponCode).toUpperCase().trim() : '';
+  const venueId = venue?._id || body.venue || null;
+
+  if (rawCouponCode && CouponModel) {
+    let coupon = venueId
+      ? await CouponModel.findOne({ code: rawCouponCode, venue: venueId, isActive: true })
+      : null;
+    if (!coupon) {
+      coupon = await CouponModel.findOne({ code: rawCouponCode, venue: null, isActive: true });
+    }
+    if (coupon) {
+      const now = new Date();
+      const expired = coupon.expiryDate && now > new Date(coupon.expiryDate);
+      const limitReached = coupon.maxUses !== null && coupon.maxUses !== undefined && coupon.usedCount >= coupon.maxUses;
+      const belowMin = preCouponAmount < numberOr(coupon.minBookingAmount, 0);
+
+      if (!expired && !limitReached && !belowMin) {
+        const appliesTo = coupon.appliesTo || 'total';
+        let applicableAmount = preCouponAmount;
+        if (appliesTo === 'platformFee') applicableAmount = serverPrice.platformFeeTotal || 0;
+        else if (appliesTo === 'amenities') applicableAmount = serverPrice.amenitiesTotal || 0;
+        else if (appliesTo === 'baseAmount') applicableAmount = serverPrice.basePrice || 0;
+
+        if (coupon.discountType === 'percentage') {
+          discountAmount = (applicableAmount * coupon.discountValue) / 100;
+          if (coupon.maxDiscount) discountAmount = Math.min(discountAmount, coupon.maxDiscount);
+        } else {
+          discountAmount = Math.min(coupon.discountValue, applicableAmount);
+        }
+        discountAmount = Math.round(discountAmount);
+        finalAmount = Math.max(1, preCouponAmount - discountAmount);
+        appliedCoupon = coupon;
+      }
+    }
+  }
+
+  return {
+    serverPrice,
+    preCouponAmount,
+    appliedCoupon,
+    discountAmount,
+    discountAppliesTo: appliedCoupon ? (appliedCoupon.appliesTo || 'total') : null,
+    finalAmount
+  };
+};
+
 const calculateVenueOwnerPayout = (booking) => {
   const pb = booking?.priceBreakdown || {};
   const subtotal = numberOr(pb.subtotal, 0);
@@ -857,6 +1003,8 @@ module.exports = {
   toDateKey,
   buildBookingDateSequence,
   calculateVenueBookingPrice,
+  computeAuthoritativeVenueCheckout,
+  calculateAmenitiesTotal,
   calculateVenueOwnerPayout,
   isOnlineBookingOpen,
   formatTime12Hour

@@ -43,8 +43,9 @@ function AvailabilityCalendar({ availability, blockedDates, advanceBooking, cust
   cutoff.setDate(cutoff.getDate() + advanceDays);
 
   // Available days set from availability array
+  const safeAvailability = Array.isArray(availability) ? availability : [];
   const availableDayNames = new Set(
-    (availability || []).filter(a => a.isAvailable).map(a => a.day)
+    safeAvailability.filter(a => a && a.isAvailable).map(a => a.day)
   );
 
   // Blocked dates set (normalize to YYYY-MM-DD in local time)
@@ -364,8 +365,9 @@ export default function ServiceDetailPage() {
     return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${suffix}`;
   };
   const selectedDayName = selectedDate ? DAYS[new Date(`${selectedDate}T00:00:00`).getDay()] : null;
+  const serviceAvailabilityList = Array.isArray(svc.availability) ? svc.availability : [];
   const selectedDayAvailability = selectedDayName
-    ? (svc.availability || []).find(a => a.isAvailable && a.day === selectedDayName)
+    ? serviceAvailabilityList.find(a => a && a.isAvailable && a.day === selectedDayName)
     : null;
   const timeSlots = (() => {
     if (!selectedDayAvailability?.startTime || !selectedDayAvailability?.endTime) return [];
@@ -466,6 +468,11 @@ export default function ServiceDetailPage() {
   };
 
   const handleSubmitBooking = async () => {
+    if (!token) {
+      toast.error('Please login to complete your service booking');
+      router.push(`/login?redirect=${encodeURIComponent(`/other-services/${slug}`)}`);
+      return;
+    }
     if (!selectedDate) { toast.error('Event date required'); return; }
     if (!selectedTime) { toast.error('Start time required'); return; }
     if (!form.name.trim()) { toast.error('Full name required'); return; }
@@ -639,7 +646,7 @@ export default function ServiceDetailPage() {
   const finalTotal = couponApplied && computedCouponDiscount > 0
     ? Math.max(1, total - computedCouponDiscount)
     : total;
-  const availDays = (svc.availability || []).filter(a => a.isAvailable);
+  const availDays = serviceAvailabilityList.filter(a => a && a.isAvailable);
   const visibleCoupons = (availableCoupons || []).filter(c => !c.minBookingAmount || total >= c.minBookingAmount);
 
   return (
@@ -978,11 +985,11 @@ export default function ServiceDetailPage() {
                       {vendorHasGST ? (
                         <>
                           <div className="flex justify-between text-gray-600"><span>CGST ({cgstPct}%)</span><span>₹{serviceCgst.toLocaleString()}</span></div>
-                            </>
+                          <div className="flex justify-between text-gray-600"><span>SGST ({sgstPct}%)</span><span>₹{serviceSgst.toLocaleString()}</span></div>
+                        </>
                       ) : (
                         <div className="flex justify-between text-gray-500"><span>Service GST:</span><span className="text-gray-400">₹0 (Unregistered)</span></div>
                       )}
-                      <div className="flex justify-between text-gray-600"><span>SGST ({sgstPct}%)</span><span>₹{serviceSgst.toLocaleString()}</span></div>
                       <div className="flex justify-between text-gray-600">
                         <span>Platform Fee ({platformFeeType === 'fixed' ? `Fixed ₹${platformFeeValue}` : `${platformFeePct}%`})</span>
                         <span>₹{platformFee.toLocaleString()}</span>

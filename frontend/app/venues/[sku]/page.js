@@ -27,7 +27,7 @@ import ReelModal from '@/components/media/ReelModal';
 import Navbar from '@/components/Navbar';
 import { useFavorites } from '@/lib/favorites';
 import { useAuthStore } from '@/lib/store';
-import { getDateRateKey, getVenueDurationBasePrice, getVenueMultiDayBasePrice, getMaxSelectableEndDate, getBookingDateList, getVenueStartingPrice, getVenuePricingMeta, isOnlineBookingOpen, getMinAdvanceBookingDate, formatTime12Hour, isVenueVerified } from '@/lib/venuePricing';
+import { getDateRateKey, getVenueDurationBasePrice, getVenueMultiDayBasePrice, getMaxSelectableEndDate, getBookingDateList, getVenueStartingPrice, getVenuePricingMeta, isOnlineBookingOpen, getMinAdvanceBookingDate, formatTime12Hour, isVenueVerified, calculateSelectedAmenitiesTotal, isQuantityBasicAmenity } from '@/lib/venuePricing';
 import { shareItem } from '@/lib/share';
 import { LazyVideoThumbnail, LazyImage } from '@/components/common/LazyMedia';
 import OptimizedImage from '@/components/common/OptimizedImage';
@@ -197,7 +197,10 @@ function VenueDetailContent() {
         const thaliList = [];
         (sa.lunchThalis || []).forEach(t => {
           thaliList.push(t);
-          if (t.quantity) qMap[`thali_${t.thaliType}_${t.category}`] = t.quantity;
+          if (t.quantity !== undefined && t.quantity !== null) {
+            if (t.name || t.thaliType) qMap[`thali_${t.name || t.thaliType}`] = t.quantity;
+            if (t.thaliType && t.category) qMap[`thali_${t.thaliType}_${t.category}`] = t.quantity;
+          }
         });
 
         setSelectedAmenities({
@@ -549,7 +552,8 @@ function VenueDetailContent() {
       
       const key = category === 'beverages' ? `beverage_${item.name}` :
                   category === 'refreshmentFood' ? `food_${item.name}` :
-                  category === 'lunchThalis' ? `thali_${item.name || item.thaliType}` : null;
+                  category === 'lunchThalis' ? `thali_${item.name || item.thaliType}` :
+                  category === 'basic' && isQuantityBasicAmenity(item) ? `basic_${item.name}` : null;
       if (exists) {
         if (key) {
           setQuantities(prevQ => {
@@ -565,7 +569,8 @@ function VenueDetailContent() {
         };
       } else {
         if (key) {
-          setQuantities(prevQ => ({ ...prevQ, [key]: parseInt(quickBooking.guestCount) || 1 }));
+          const initialQty = category === 'basic' ? 1 : (parseInt(quickBooking.guestCount) || 1);
+          setQuantities(prevQ => ({ ...prevQ, [key]: initialQty }));
         }
         
         return {
@@ -738,40 +743,8 @@ function VenueDetailContent() {
     }
     const basePrice = getQuickBookingBasePrice();
     
-    // Calculate amenities total
-    let amenitiesTotal = 0;
-    
-    // Basic amenities
-    selectedAmenities.basic.forEach(amenity => {
-      if (amenity.type === 'Paid') {
-        if (amenity.rateType === 'Per Use') {
-          const qty = quantities[`basic_${amenity.name}`] || 0;
-          amenitiesTotal += (amenity.rate || 0) * qty;
-        } else {
-          amenitiesTotal += amenity.rate || 0;
-        }
-      }
-    });
-    
-    // Beverages
-    selectedAmenities.beverages.forEach(beverage => {
-      const qty = quantities[`beverage_${beverage.name}`] || 0;
-      amenitiesTotal += (beverage.ratePerUnit || 0) * qty;
-    });
-    
-    // Refreshment Food
-    selectedAmenities.refreshmentFood.forEach(food => {
-      const qty = quantities[`food_${food.name}`] || 0;
-      amenitiesTotal += (food.ratePerPlate || 0) * qty;
-    });
-    
-    // Lunch Thalis & Buffets
-    selectedAmenities.lunchThalis.forEach(thali => {
-      const key = `thali_${thali.name || thali.thaliType}`;
-      const altKey = `thali_${thali.thaliType}_${thali.category}`;
-      const qty = quantities[key] || quantities[altKey] || 0;
-      amenitiesTotal += (thali.ratePerPlate || 0) * qty;
-    });
+    // Calculate amenities total using shared pricing helper (supports basic qty, beverages, refreshments, buffets, additional)
+    const amenitiesTotal = calculateSelectedAmenitiesTotal(selectedAmenities, quantities);
     
     const subtotal = basePrice + amenitiesTotal;
     const pricingMeta = getVenuePricingMeta(venue, platformSettings || {}, subtotal);
@@ -1363,7 +1336,7 @@ function VenueDetailContent() {
                           const key = `basic_${amenity.name}`;
                           const qty = quantities[key] || 0;
                           const isSelected = isAmenitySelected('basic', amenity.name);
-                          const isPerUse = amenity.rateType === 'Per Use';
+                          const isPerUse = isQuantityBasicAmenity(amenity);
                           
                           return (
                             <div

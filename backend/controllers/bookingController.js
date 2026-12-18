@@ -6,7 +6,7 @@ const Coupon = require('../models/Coupon');
 const PlatformSettings = require('../models/PlatformSettings');
 const { getCityCode, getStateCode } = require('../utils/cityCodes');
 const { calculateVenueConfirmationDeadline } = require('../utils/confirmationDeadline');
-const { calculateVenueBookingPrice, calculateVenueOwnerPayout, numberOr, isOnlineBookingOpen, formatTime12Hour, buildBookingDateSequence, toDateKey } = require('../utils/venuePricing');
+const { calculateVenueBookingPrice, computeAuthoritativeVenueCheckout, calculateVenueOwnerPayout, numberOr, isOnlineBookingOpen, formatTime12Hour, buildBookingDateSequence, toDateKey } = require('../utils/venuePricing');
 const { checkVenueSlotAvailability, settleVenueBookingHold } = require('../utils/bookingAvailabilityHelper');
 const { normalizeRefundAttempt } = require('../utils/refundHelper');
 const { sendBookingNotifications } = require('../utils/bookingNotificationHelper');
@@ -258,75 +258,22 @@ exports.createBooking = async (req, res) => {
     console.log('Generated Booking Number:', bookingNumber);
 
     const settings = await PlatformSettings.getSettings();
-    const incomingSelectedSpace = priceBreakdown?.selectedSpace || req.body.selectedSpace || null;
-    const serverPrice = calculateVenueBookingPrice({
+    const {
+      serverPrice,
+      preCouponAmount,
+      appliedCoupon,
+      discountAmount,
+      discountAppliesTo,
+      finalAmount
+    } = await computeAuthoritativeVenueCheckout({
       venue: venueDetails,
       settings,
-      bookingDate,
-      endDate: bookingType === 'fullday' ? endDate : undefined,
-      startTime,
-      endTime,
-      bookingType,
-      selectedAmenities: selectedAmenities || {},
-      durationHours: priceBreakdown?.durationHours,
-      pricingModel: priceBreakdown?.pricingModel || req.body.pricingModel || req.body.selectedPricingModel,
-      perPaxPackage: priceBreakdown?.perPaxPackage || req.body.perPaxPackage,
-      guestCount: guestCount || req.body.guestCount || req.body.guests,
-      selectedSpace: incomingSelectedSpace
+      body: req.body,
+      CouponModel: Coupon
     });
-    const preCouponAmount = serverPrice.total;
     if (process.env.NODE_ENV !== 'production') {
       console.log('Server Price Breakdown:', JSON.stringify(serverPrice, null, 2));
     }
-    
-    // ── Coupon validation & application ──────────────────────────────────────
-    let appliedCoupon = null;
-    let discountAmount = 0;
-    let finalAmount = preCouponAmount;
-
-    if (couponCode) {
-      // Try venue-specific coupon first, then global (venue: null)
-      let coupon = await Coupon.findOne({
-        code: couponCode.toUpperCase().trim(),
-        venue,
-        isActive: true
-      });
-      if (!coupon) {
-        coupon = await Coupon.findOne({
-          code: couponCode.toUpperCase().trim(),
-          venue: null,
-          isActive: true
-        });
-      }
-
-      if (coupon) {
-        const now = new Date();
-        const expired = coupon.expiryDate && now > new Date(coupon.expiryDate);
-        const limitReached = coupon.maxUses !== null && coupon.usedCount >= coupon.maxUses;
-        const belowMin = preCouponAmount < coupon.minBookingAmount;
-
-        if (!expired && !limitReached && !belowMin) {
-          // Determine applicable amount based on appliesTo
-          const appliesTo = coupon.appliesTo || 'total';
-          let applicableAmount = preCouponAmount; // default: total
-          if (appliesTo === 'platformFee') applicableAmount = serverPrice.platformFeeTotal || 0;
-          else if (appliesTo === 'amenities') applicableAmount = serverPrice.amenitiesTotal || 0;
-          else if (appliesTo === 'baseAmount') applicableAmount = serverPrice.basePrice || 0;
-
-          if (coupon.discountType === 'percentage') {
-            discountAmount = (applicableAmount * coupon.discountValue) / 100;
-            if (coupon.maxDiscount) discountAmount = Math.min(discountAmount, coupon.maxDiscount);
-          } else {
-            discountAmount = Math.min(coupon.discountValue, applicableAmount);
-          }
-          discountAmount = Math.round(discountAmount);
-          finalAmount = Math.max(1, preCouponAmount - discountAmount); // minimum Rs.1
-          appliedCoupon = coupon;
-        }
-      }
-    }
-
-    const discountAppliesTo = appliedCoupon ? (appliedCoupon.appliesTo || 'total') : null;
 
     // Verify paid Razorpay amount matches server-computed finalAmount (allowing ₹1 rounding tolerance)
     if (fetchedPayment && Number.isFinite(Number(fetchedPayment.amount))) {

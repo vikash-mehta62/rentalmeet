@@ -14,7 +14,7 @@ import toast from 'react-hot-toast';
 import InvoiceDownload from '@/components/booking/InvoiceDownload';
 import InvitationShare from '@/components/booking/InvitationShare';
 import { VenueAmenitiesDetails, VenueBookingPartyCards, VenueInvoiceBreakdownCards } from '@/components/booking/VenueBookingSummaryCards';
-import { calculatePlatformFee, formatPlatformFeeLabel, numberOr, roundMoney } from '@/lib/venuePricing';
+import { calculatePlatformFee, formatPlatformFeeLabel, numberOr, roundMoney, calculateSelectedAmenitiesTotal, buildSelectedAmenitiesPayload, calculateVenueTaxesAndFees, isQuantityBasicAmenity } from '@/lib/venuePricing';
 
 export default function CustomerBookings() {
   const router = useRouter();
@@ -117,10 +117,10 @@ export default function CustomerBookings() {
 
     // Restore quantities
     const qtyMap = {};
-    (saved.basic || []).forEach(a => { if (a.rateType === 'Per Use') qtyMap[`basic_${a.name}`] = a.quantity || 1; });
-    (saved.beverages || []).forEach(b => { qtyMap[`beverages_${b.name}`] = b.quantity || 1; });
-    (saved.refreshmentFood || []).forEach(f => { qtyMap[`refreshmentFood_${f.name}`] = f.quantity || 1; });
-    (saved.lunchThalis || []).forEach(t => { qtyMap[`lunchThalis_${t.thaliType}_${t.category}`] = t.quantity || 1; });
+    (saved.basic || []).forEach(a => { if (isQuantityBasicAmenity(a)) qtyMap[`basic_${a.name}`] = a.quantity ?? 1; });
+    (saved.beverages || []).forEach(b => { qtyMap[`beverages_${b.name}`] = b.quantity ?? 1; });
+    (saved.refreshmentFood || []).forEach(f => { qtyMap[`refreshmentFood_${f.name}`] = f.quantity ?? 1; });
+    (saved.lunchThalis || []).forEach(t => { qtyMap[`lunchThalis_${t.thaliType}_${t.category}`] = t.quantity ?? 1; });
     setModifyQty(qtyMap);
 
     // Fetch full venue data for amenities list
@@ -168,92 +168,66 @@ export default function CustomerBookings() {
     // Base price never changes (date/time locked)
     const basePrice = orig.basePrice || 0;
 
-    // Original amenities total (what was booked)
-    const origAmenitiesTotal = orig.amenitiesTotal || modifyBooking.amenitiesTotal || 0;
-
-    // Recalculate amenities from current selections
-    let amenitiesTotal = 0;
-    modifyAmenities.basic.forEach(a => {
-      if (a.type === 'Paid') {
-        if (a.rateType === 'Per Use') amenitiesTotal += (a.rate || 0) * (modifyQty[`basic_${a.name}`] || 0);
-        else amenitiesTotal += a.rate || 0;
-      }
-    });
-    modifyAmenities.beverages.forEach(b => { amenitiesTotal += (b.ratePerUnit || 0) * (modifyQty[`beverages_${b.name}`] || 0); });
-    modifyAmenities.refreshmentFood.forEach(f => { amenitiesTotal += (f.ratePerPlate || 0) * (modifyQty[`refreshmentFood_${f.name}`] || 0); });
-    modifyAmenities.lunchThalis.forEach(t => { amenitiesTotal += (t.ratePerPlate || 0) * (modifyQty[`lunchThalis_${t.thaliType}_${t.category}`] || 0); });
-    modifyAmenities.additional.forEach(a => { if (a.type === 'Paid') amenitiesTotal += a.charges || 0; });
-
+    // Recalculate amenities from current selections using shared helper
+    const amenitiesTotal = calculateSelectedAmenitiesTotal(modifyAmenities, modifyQty);
     const subtotal = basePrice + amenitiesTotal;
-
-    // Amenities delta — how much changed from original
-    const amenitiesDelta = amenitiesTotal - origAmenitiesTotal;
-
-    // Use exact same rates as original booking
-    const gstRate = orig.gstRate || 18;
-    const pfRate = orig.platformFeeRate || orig.platformFeePercentage || 5;
-    const pfGSTRate = (orig.platformFeeGST || 0) > 0
-      ? ((platformSettings?.platformCGST || 9) + (platformSettings?.platformSGST || 9))
-      : 0;
-
-    // Tax multiplier: how much extra tax per ₹1 of amenity change
-    // GST on delta + platform fee on delta + platform fee GST on delta
-    const taxMultiplier = (gstRate / 100) + (pfRate / 100) + (pfRate / 100 * pfGSTRate / 100);
-
-    // New total = original amount + delta + tax on delta
-    const origAmount = modifyBooking.amount || 0;
-    const total = origAmount + amenitiesDelta + (amenitiesDelta * taxMultiplier);
-
-    // For display breakdown — reconstruct from original stored values
     const discount = orig.discount || modifyBooking.coupon?.discountAmount || 0;
-    const gst = (orig.gst || 0) + (amenitiesDelta * gstRate / 100);
-    const platformFee = (orig.platformFee || 0) + (amenitiesDelta * pfRate / 100);
-    const platformFeeGST = (orig.platformFeeGST || 0) + (amenitiesDelta * pfRate / 100 * pfGSTRate / 100);
-    void amenitiesDelta;
-    void taxMultiplier;
-    void origAmount;
-    void total;
-    void gst;
-    void platformFee;
-    void platformFeeGST;
 
     const venueCGSTRate = numberOr(orig.venueCGSTRate, orig.gstRate ? orig.gstRate / 2 : 0);
     const venueSGSTRate = numberOr(orig.venueSGSTRate, orig.gstRate ? orig.gstRate / 2 : 0);
-    const recalculatedVenueCGST = roundMoney((subtotal * venueCGSTRate) / 100);
-    const recalculatedVenueSGST = roundMoney((subtotal * venueSGSTRate) / 100);
-    const recalculatedGST = roundMoney(recalculatedVenueCGST + recalculatedVenueSGST);
-    const recalculatedGSTRate = venueCGSTRate + venueSGSTRate;
+    const origTaxType = orig.taxType || (orig.isTaxIncluded ? 'GST Included' : orig.isTaxNotApplicable ? 'GST Not Applicable' : 'GST Extra');
     const platformFeeType = orig.platformFeeType || 'percentage';
     const platformFeeValue = numberOr(orig.platformFeeValue ?? orig.platformFeeRate ?? orig.platformFeePercentage, 5);
-    const recalculatedPlatformFee = calculatePlatformFee(subtotal, platformFeeType, platformFeeValue);
     const platformFeeCGSTRate = numberOr(orig.platformFeeCGSTRate, platformSettings?.platformCGST || 9);
     const platformFeeSGSTRate = numberOr(orig.platformFeeSGSTRate, platformSettings?.platformSGST || 9);
-    const platformFeeCGST = roundMoney((recalculatedPlatformFee * platformFeeCGSTRate) / 100);
-    const platformFeeSGST = roundMoney((recalculatedPlatformFee * platformFeeSGSTRate) / 100);
-    const recalculatedPlatformFeeGST = roundMoney(platformFeeCGST + platformFeeSGST);
-    const platformFeeTotal = roundMoney(recalculatedPlatformFee + recalculatedPlatformFeeGST);
-    const recalculatedTotal = Math.max(1, roundMoney(subtotal + recalculatedGST + platformFeeTotal - discount));
+
+    const calc = calculateVenueTaxesAndFees({
+      subtotal,
+      venue: modifyVenue || {},
+      settings: platformSettings || {},
+      pricingMetaOverride: {
+        taxType: origTaxType,
+        isTaxIncluded: Boolean(orig.isTaxIncluded || origTaxType === 'GST Included'),
+        isTaxNotApplicable: Boolean(orig.isTaxNotApplicable || origTaxType === 'GST Not Applicable' || (venueCGSTRate + venueSGSTRate) <= 0),
+        venueHasGST: (venueCGSTRate + venueSGSTRate) > 0,
+        venueCGSTRate,
+        venueSGSTRate,
+        venueHSN: orig.venueHSN || '9973',
+        platformFeeType,
+        platformFeeValue,
+        platformFeePercentage: platformFeeType === 'percentage' ? platformFeeValue : 0,
+        platformCGSTRate: platformFeeCGSTRate,
+        platformSGSTRate: platformFeeSGSTRate
+      }
+    });
+
+    const recalculatedTotal = Math.max(1, roundMoney(calc.total - discount));
 
     return {
       basePrice, amenitiesTotal, subtotal, discount,
-      venueCGST: recalculatedVenueCGST,
-      venueSGST: recalculatedVenueSGST,
+      netSubtotal: calc.netSubtotal,
+      taxType: calc.taxType,
+      isTaxIncluded: calc.isTaxIncluded,
+      isTaxNotApplicable: calc.isTaxNotApplicable,
+      venuePayable: calc.venuePayable,
+      venueCGST: calc.venueCGST,
+      venueSGST: calc.venueSGST,
       venueCGSTRate,
       venueSGSTRate,
-      gst: recalculatedGST,
-      gstRate: recalculatedGSTRate,
-      platformFee: recalculatedPlatformFee,
+      gst: calc.gst,
+      gstRate: calc.gstRate,
+      platformFee: calc.platformFee,
       platformFeeType,
       platformFeeValue,
       platformFeeLabel: formatPlatformFeeLabel(platformFeeType, platformFeeValue),
       platformFeeRate: platformFeeValue,
       platformFeePercentage: platformFeeType === 'percentage' ? platformFeeValue : 0,
-      platformFeeCGST,
-      platformFeeSGST,
+      platformFeeCGST: calc.platformFeeCGST,
+      platformFeeSGST: calc.platformFeeSGST,
       platformFeeCGSTRate,
       platformFeeSGSTRate,
-      platformFeeGST: recalculatedPlatformFeeGST,
-      platformFeeTotal,
+      platformFeeGST: calc.platformFeeGST,
+      platformFeeTotal: calc.platformFeeTotal,
       total: recalculatedTotal
     };
   };
@@ -266,17 +240,7 @@ export default function CustomerBookings() {
     const mp = calcModifyPrice();
 
     // Build amenities payload with totals
-    const amenitiesPayload = {
-      basic: modifyAmenities.basic.map(a => ({
-        ...a,
-        quantity: a.rateType === 'Per Use' ? (modifyQty[`basic_${a.name}`] || 1) : 1,
-        total: a.type === 'Paid' ? (a.rateType === 'Per Use' ? (a.rate || 0) * (modifyQty[`basic_${a.name}`] || 0) : (a.rate || 0)) : 0
-      })),
-      beverages: modifyAmenities.beverages.map(b => ({ ...b, quantity: modifyQty[`beverages_${b.name}`] || 1, total: (b.ratePerUnit || 0) * (modifyQty[`beverages_${b.name}`] || 0) })),
-      refreshmentFood: modifyAmenities.refreshmentFood.map(f => ({ ...f, quantity: modifyQty[`refreshmentFood_${f.name}`] || 1, total: (f.ratePerPlate || 0) * (modifyQty[`refreshmentFood_${f.name}`] || 0) })),
-      lunchThalis: modifyAmenities.lunchThalis.map(t => ({ ...t, quantity: modifyQty[`lunchThalis_${t.thaliType}_${t.category}`] || 1, total: (t.ratePerPlate || 0) * (modifyQty[`lunchThalis_${t.thaliType}_${t.category}`] || 0) })),
-      additional: modifyAmenities.additional.map(a => ({ ...a, quantity: 1, total: a.type === 'Paid' ? (a.charges || 0) : 0 }))
-    };
+    const amenitiesPayload = buildSelectedAmenitiesPayload(modifyAmenities, modifyQty);
 
     try {
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/bookings/${modifyBooking._id}/modify`, {

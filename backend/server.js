@@ -574,24 +574,24 @@ app.post('/api/service-bookings', async (req, res) => {
       User.findById(svc.vendor).select('gstNumber companyName businessInfo')
     ]);
 
-    // Authoritative server-side pricing computation matching VendorService packages & PlatformSettings
-    const pkgByName = new Map(
-      (svc.packages || [])
-        .filter((p) => p?.name)
-        .map((p) => [String(p.name).trim().toLowerCase(), p])
-    );
-    const sanitizedItems = (Array.isArray(items) ? items : []).map((it) => {
-      const qty = Math.max(0, Number(it?.quantity || 0));
-      const matchedPkg = pkgByName.get(String(it?.name || '').trim().toLowerCase());
-      const unitPrice = matchedPkg ? Number(matchedPkg.price || 0) : Math.max(0, Number(it?.price || 0));
-      return {
-        ...it,
-        price: unitPrice,
-        quantity: qty,
-        amount: Math.round(unitPrice * qty)
-      };
+    // Authoritative server-side pricing & coupon computation matching VendorService packages & PlatformSettings
+    const { computeAuthoritativeServiceCheckout } = require('./utils/servicePricing');
+    const {
+      sanitizedItems,
+      subtotal,
+      vendorGST,
+      vendorHasGST,
+      calc,
+      appliedCoupon,
+      discountAmount,
+      finalTotal
+    } = await computeAuthoritativeServiceCheckout({
+      service: svc,
+      vendorUser,
+      settings: platformSettings,
+      body: req.body,
+      CouponModel: Coupon
     });
-    const subtotal = sanitizedItems.reduce((sum, it) => sum + it.amount, 0) || Math.max(0, Number(pricing?.subtotal || 0));
 
     if (svc.minimumOrderPrice && subtotal > 0 && subtotal < svc.minimumOrderPrice) {
       return res.status(400).json({
@@ -600,15 +600,6 @@ app.post('/api/service-bookings', async (req, res) => {
       });
     }
 
-    const vendorGST = (svc.businessDocs?.gst || vendorUser?.gstNumber || vendorUser?.businessInfo?.gstNumber || svc.gstNumber || '').trim().toUpperCase();
-    const vendorHasGST = Boolean(vendorGST || svc.hasGST || vendorUser?.businessInfo?.hasGST);
-    const { calculateServicePricing } = require('./utils/servicePricing');
-    const calc = calculateServicePricing({
-      subtotal,
-      service: svc,
-      vendorHasGST,
-      platformSettings
-    });
     const safeCgstPct = calc.safeCgstPct;
     const safeSgstPct = calc.safeSgstPct;
     const safeServiceCGST = calc.safeServiceCGST;
@@ -622,33 +613,6 @@ app.post('/api/service-bookings', async (req, res) => {
     const serverPlatformFeeGST = calc.platformFeeGST;
     const serverTotal = calc.serverTotal;
     const vendorFeeCalc = calc.vendorFee || {};
-
-    // Coupon validation
-    let appliedCoupon = null;
-    let discountAmount = 0;
-    let finalTotal = serverTotal;
-
-    if (couponCode) {
-      let coupon = await Coupon.findOne({ code: couponCode.toUpperCase().trim(), service: serviceId, isActive: true });
-      if (!coupon) coupon = await Coupon.findOne({ code: couponCode.toUpperCase().trim(), service: null, venue: null, isActive: true });
-      if (coupon) {
-        const now = new Date();
-        const valid = (!coupon.expiryDate || now <= new Date(coupon.expiryDate)) &&
-          (coupon.maxUses === null || coupon.usedCount < coupon.maxUses) &&
-          (serverTotal >= coupon.minBookingAmount);
-        if (valid) {
-          if (coupon.discountType === 'percentage') {
-            discountAmount = (serverTotal * coupon.discountValue) / 100;
-            if (coupon.maxDiscount) discountAmount = Math.min(discountAmount, coupon.maxDiscount);
-          } else {
-            discountAmount = Math.min(coupon.discountValue, serverTotal);
-          }
-          discountAmount = Math.round(discountAmount);
-          finalTotal = Math.max(1, serverTotal - discountAmount);
-          appliedCoupon = coupon;
-        }
-      }
-    }
 
     let verifiedPaymentDetails = null;
     let fetchedServicePayment = null;

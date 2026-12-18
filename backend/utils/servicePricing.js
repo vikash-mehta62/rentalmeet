@@ -158,10 +158,101 @@ function calculateServicePricing({ subtotal, service, vendorHasGST, platformSett
   };
 }
 
+/**
+ * Shared authoritative checkout calculator for Vendor Services (packages + slabs + GST + coupons).
+ */
+async function computeAuthoritativeServiceCheckout({ service, vendorUser = null, settings, body = {}, CouponModel = null }) {
+  const pkgByName = new Map(
+    (service?.packages || [])
+      .filter((p) => p?.name)
+      .map((p) => [String(p.name).trim().toLowerCase(), p])
+  );
+
+  const sanitizedItems = (Array.isArray(body.items) ? body.items : []).map((it) => {
+    const qty = Math.max(0, Number(it?.quantity || 0));
+    const matchedPkg = pkgByName.get(String(it?.name || '').trim().toLowerCase());
+    const unitPrice = matchedPkg ? Number(matchedPkg.price || 0) : Math.max(0, Number(it?.price || 0));
+    return {
+      ...it,
+      price: unitPrice,
+      quantity: qty,
+      amount: Math.round(unitPrice * qty)
+    };
+  });
+
+  const subtotal =
+    sanitizedItems.reduce((sum, it) => sum + it.amount, 0) ||
+    Math.max(0, Number(body?.pricing?.subtotal || 0));
+
+  const vendorGST = (
+    service?.businessDocs?.gst ||
+    vendorUser?.gstNumber ||
+    vendorUser?.businessInfo?.gstNumber ||
+    service?.gstNumber ||
+    ''
+  )
+    .trim()
+    .toUpperCase();
+  const vendorHasGST = Boolean(vendorGST || service?.hasGST || vendorUser?.businessInfo?.hasGST);
+
+  const calc = calculateServicePricing({
+    subtotal,
+    service,
+    vendorHasGST,
+    platformSettings: settings
+  });
+
+  let appliedCoupon = null;
+  let discountAmount = 0;
+  let finalTotal = calc.serverTotal;
+
+  const rawCouponCode = body.couponCode ? String(body.couponCode).toUpperCase().trim() : '';
+  const serviceId = service?._id || null;
+
+  if (rawCouponCode && CouponModel) {
+    let coupon = serviceId
+      ? await CouponModel.findOne({ code: rawCouponCode, service: serviceId, isActive: true })
+      : null;
+    if (!coupon) {
+      coupon = await CouponModel.findOne({ code: rawCouponCode, service: null, venue: null, isActive: true });
+    }
+    if (coupon) {
+      const now = new Date();
+      const valid =
+        (!coupon.expiryDate || now <= new Date(coupon.expiryDate)) &&
+        (coupon.maxUses === null || coupon.maxUses === undefined || coupon.usedCount < coupon.maxUses) &&
+        calc.serverTotal >= Number(coupon.minBookingAmount || 0);
+      if (valid) {
+        if (coupon.discountType === 'percentage') {
+          discountAmount = (calc.serverTotal * coupon.discountValue) / 100;
+          if (coupon.maxDiscount) discountAmount = Math.min(discountAmount, coupon.maxDiscount);
+        } else {
+          discountAmount = Math.min(coupon.discountValue, calc.serverTotal);
+        }
+        discountAmount = Math.round(discountAmount);
+        finalTotal = Math.max(1, calc.serverTotal - discountAmount);
+        appliedCoupon = coupon;
+      }
+    }
+  }
+
+  return {
+    sanitizedItems,
+    subtotal,
+    vendorGST,
+    vendorHasGST,
+    calc,
+    appliedCoupon,
+    discountAmount,
+    finalTotal
+  };
+}
+
 module.exports = {
   matchServiceCostSlab,
   calculateMultiplierExtra,
   getServicePlatformFeeConfig,
   getServiceVendorFeeConfig,
-  calculateServicePricing
+  calculateServicePricing,
+  computeAuthoritativeServiceCheckout
 };
