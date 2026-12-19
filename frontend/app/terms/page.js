@@ -91,7 +91,7 @@ export default function TermsPage() {
             ['"Space Seeker" / "User"', 'Anyone using the Platform to book a venue'],
             ['"Venue Owner" / "Host"', 'Anyone listing a venue on the Platform'],
             ['"Booking"', 'A confirmed reservation of a venue'],
-            ['"Commission"', 'The fee charged to Venue Owners for bookings (15%)'],
+            ['"Commission"', 'The fee charged to Venue Owners for bookings'],
           ]} />
         </Section>
 
