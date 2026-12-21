@@ -4,7 +4,7 @@ const multer = require('multer');
 const { protect, authorize } = require('../middleware/auth');
 const User = require('../models/User');
 const { EmailMarketingContact, EmailCampaignLog } = require('../models/EmailMarketing');
-const { sendEmail } = require('../utils/emailService');
+const { sendEmail, getRentalMeetEmailFooterHtml } = require('../utils/emailService');
 
 const uploadAttachments = multer({
   storage: multer.memoryStorage(),
@@ -388,9 +388,7 @@ router.post('/send', uploadAttachments.array('attachments', 5), async (req, res)
             <div style="padding: 24px; color: #1e293b; font-size: 14px; line-height: 1.6;">
               ${personalized}
             </div>
-            <div style="background: #f8fafc; padding: 14px 24px; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0;">
-              Sent via RentalMeet Email Marketing • booking@rentalmeet.com
-            </div>
+            ${getRentalMeetEmailFooterHtml()}
           </div>`;
         await sendEmail({
           email: r.email,

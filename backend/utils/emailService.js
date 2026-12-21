@@ -209,6 +209,113 @@ exports.sendVenueRejectionEmail = async (ownerEmail, venueName, reason) => {
   }
 };
 
+const RENTALMEET_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.rentalmeetapp';
+const RENTALMEET_APP_STORE_URL = 'https://apps.apple.com/in/app/rentalmeet/id6785021879';
+const RENTALMEET_CUSTOMER_CARE = '98930-72872';
+
+const getRentalMeetEmailFooterHtml = ({
+  websiteUrl = process.env.FRONTEND_URL || 'https://rentalmeet.com',
+  assetBaseUrl = 'https://rentalmeet.com'
+} = {}) => {
+  const cleanSite = String(websiteUrl || 'https://rentalmeet.com').replace(/\/+$/, '');
+  const cleanAssets = String(assetBaseUrl || cleanSite).replace(/\/+$/, '');
+  const year = new Date().getFullYear();
+
+  const socialIcons = [
+    { href: 'https://www.facebook.com/profile.php?id=61590777476743&sk=about', src: `${cleanAssets}/email-assets/icon-facebook.png`, alt: 'Facebook' },
+    { href: 'https://x.com/RentalMeet', src: `${cleanAssets}/email-assets/icon-x.png`, alt: 'X' },
+    { href: 'https://www.youtube.com/@RentalMeet', src: `${cleanAssets}/email-assets/icon-youtube.png`, alt: 'YouTube' },
+    { href: 'https://www.linkedin.com/in/rentalmeet/', src: `${cleanAssets}/email-assets/icon-linkedin.png`, alt: 'LinkedIn' },
+    { href: 'https://www.instagram.com/rentalmeet', src: `${cleanAssets}/email-assets/icon-instagram.png`, alt: 'Instagram' }
+  ];
+
+  return `
+    <div style="margin-top: 22px; background-color: #f3f4f6; border-radius: 0 0 12px 12px; overflow: hidden; border: 1px solid #e5e7eb;">
+      <div style="padding: 24px 18px 18px 18px; text-align: center;">
+        <div style="font-size: 14px; font-weight: 600; color: #111827; line-height: 1.45; margin-bottom: 14px;">
+          Download the RentalMeet App:
+        </div>
+
+        <!-- Store Badges -->
+        <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin: 0 auto 18px auto;">
+          <tr>
+            <td style="padding: 4px 5px;">
+              <a href="${RENTALMEET_PLAY_STORE_URL}" target="_blank" style="text-decoration: none; display: inline-block;">
+                <img src="${cleanAssets}/email-assets/badge-google-play.png" alt="Get it on Google Play" width="136" height="41" style="display: block; width: 136px; height: 41px; border: 0;" />
+              </a>
+            </td>
+            <td style="padding: 4px 5px;">
+              <a href="${RENTALMEET_APP_STORE_URL}" target="_blank" style="text-decoration: none; display: inline-block;">
+                <img src="${cleanAssets}/email-assets/badge-app-store.png" alt="Download on the App Store" width="136" height="41" style="display: block; width: 136px; height: 41px; border: 0;" />
+              </a>
+            </td>
+          </tr>
+        </table>
+
+        <!-- Social Icons -->
+        <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin: 0 auto 16px auto;">
+          <tr>
+            ${socialIcons
+              .map(
+                (s) => `
+              <td style="padding: 0 5px;">
+                <a href="${s.href}" target="_blank" style="text-decoration: none; display: inline-block;">
+                  <img src="${s.src}" alt="${s.alt}" width="34" height="34" style="display: block; width: 34px; height: 34px; border: 0;" />
+                </a>
+              </td>`
+              )
+              .join('')}
+          </tr>
+        </table>
+
+        <!-- Customer Care -->
+        <div style="font-size: 13px; color: #1f2937; margin-bottom: 14px;">
+          Customer Care: <a href="tel:+919893072872" style="color: #111827; font-weight: 700; text-decoration: underline;">${RENTALMEET_CUSTOMER_CARE}</a>
+        </div>
+
+        <!-- 3-Column Legal Links -->
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 420px; margin: 0 auto;">
+          <tr>
+            <td width="33%" align="center" style="padding: 4px 6px; border-right: 1px solid #9ca3af; font-size: 11px; line-height: 1.35;">
+              <a href="${cleanSite}/terms" target="_blank" style="color: #374151; text-decoration: underline;">Terms &amp;<br/>Conditions</a>
+            </td>
+            <td width="34%" align="center" style="padding: 4px 6px; border-right: 1px solid #9ca3af; font-size: 11px; line-height: 1.35;">
+              <a href="${cleanSite}/about" target="_blank" style="color: #374151; text-decoration: underline;">Copyright &amp;<br/>Disclaimer</a>
+            </td>
+            <td width="33%" align="center" style="padding: 4px 6px; font-size: 11px; line-height: 1.35;">
+              <a href="${cleanSite}/privacy" target="_blank" style="color: #374151; text-decoration: underline;">Privacy<br/>Policy</a>
+            </td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- Safety & System Notice Box -->
+      <div style="background-color: #ffffff; border-top: 1px solid #d1d5db; padding: 14px 18px; text-align: center;">
+        <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin: 0 auto 8px auto;">
+          <tr>
+            <td style="vertical-align: top; padding-right: 8px; padding-top: 2px;">
+              <img src="${cleanAssets}/email-assets/icon-shield.png" alt="Verified" width="20" height="20" style="display: block; width: 20px; height: 20px; border: 0;" />
+            </td>
+            <td style="text-align: left; font-size: 12px; color: #1f2937; line-height: 1.45;">
+              <strong>Stay safe with RentalMeet</strong> &mdash; official booking updates and invoices come only from verified <strong>@rentalmeet.com</strong> addresses.
+            </td>
+          </tr>
+        </table>
+        <div style="border-top: 1px solid #e5e7eb; padding-top: 8px; margin-top: 6px; font-size: 11.5px; color: #4b5563; line-height: 1.45;">
+          Need help? Visit <a href="${cleanSite}/faqs" target="_blank" style="color: #ea580c; font-weight: 600; text-decoration: underline;">rentalmeet.com/faqs</a> or call Customer Care at <strong>${RENTALMEET_CUSTOMER_CARE}</strong>.
+        </div>
+      </div>
+
+      <div style="background-color: #ffffff; border-top: 1px solid #e5e7eb; padding: 10px 16px; text-align: center; font-size: 11px; color: #4b5563;">
+        Please do not reply. This is a system generated mail. &bull; &copy; ${year} RentalMeet. All rights reserved.
+      </div>
+      <div style="height: 4px; background: linear-gradient(90deg, #ea580c 0%, #f59e0b 100%);"></div>
+    </div>
+  `;
+};
+
+exports.getRentalMeetEmailFooterHtml = getRentalMeetEmailFooterHtml;
+
 const getHtmlTemplate = (title, recipientName, messageText, bookingDetails = null, extraHtml = '') => {
   const year = new Date().getFullYear();
   let detailsHtml = '';
@@ -249,10 +356,7 @@ const getHtmlTemplate = (title, recipientName, messageText, bookingDetails = nul
       </div>
       
       <!-- Footer -->
-      <div style="background-color: #f1f5f9; padding: 20px; border-radius: 0 0 12px 12px; text-align: center; font-size: 12px; color: #64748b; margin-top: 20px;">
-        <p style="margin: 0; font-size: 13px;">For any queries, contact us at <a href="mailto:venues@rentalmeet.com" style="color: #ea580c; text-decoration: none; font-weight: 600;">venues@rentalmeet.com</a> or call <strong>0755-4545348</strong></p>
-        <p style="margin: 8px 0 0 0; font-size: 11px;">&copy; ${year} RentalMeet. All rights reserved.</p>
-      </div>
+      ${getRentalMeetEmailFooterHtml()}
     </div>
   `;
 };
@@ -768,7 +872,7 @@ exports.sendVenueOwnerWelcomeCredentialsEmail = async ({
               <!-- Support Assistance -->
               <div style="background-color: #f1f5f9; border-radius: 10px; padding: 14px 18px; margin: 0 0 22px 0;">
                 <p style="margin: 0; font-size: 14px; color: #334155; line-height: 1.6;">
-                  📞 <strong>यदि आपको वेन्यू प्रोफाइल कंप्लीट करने में कोई समस्या आती है</strong>, तो कृप्या आप हमारी ऑनबोर्डिंग टीम से <strong><a href="tel:07554545348" style="color: #ea580c; text-decoration: none; font-weight: 700;">0755-4545348</a></strong> या <strong><a href="tel:9893072872" style="color: #ea580c; text-decoration: none; font-weight: 700;">9893072872</a></strong> पर संपर्क कर सकते हैं।
+                  📞 <strong>यदि आपको वेन्यू प्रोफाइल कंप्लीट करने में कोई समस्या आती है</strong>, तो कृप्या आप हमारी ऑनबोर्डिंग टीम से Customer Care <strong><a href="tel:+919893072872" style="color: #ea580c; text-decoration: none; font-weight: 700;">98930-72872</a></strong> पर संपर्क कर सकते हैं।
                 </p>
               </div>
 
@@ -783,48 +887,23 @@ exports.sendVenueOwnerWelcomeCredentialsEmail = async ({
                 <strong style="color: #0f172a; font-size: 15px;">टीम RentalMeet</strong>
               </p>
 
-              <!-- App Download & Website Links Buttons -->
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin: 20px 0 10px 0;">
-                <tr>
-                  <td align="center">
-                    <table role="presentation" cellspacing="0" cellpadding="0">
-                      <tr>
-                        <td style="padding: 4px 6px;">
-                          <a href="${websiteUrl}" target="_blank" style="display: inline-block; background-color: #0f172a; color: #ffffff; font-weight: 700; font-size: 13px; padding: 10px 18px; border-radius: 8px; text-decoration: none;">
-                            🌐 Website Visit
-                          </a>
-                        </td>
-                        <td style="padding: 4px 6px;">
-                          <a href="${playStoreUrl}" target="_blank" style="display: inline-block; background-color: #047857; color: #ffffff; font-weight: 700; font-size: 13px; padding: 10px 18px; border-radius: 8px; text-decoration: none;">
-                            📱 Google Play Store
-                          </a>
-                        </td>
-                        <td style="padding: 4px 6px;">
-                          <a href="${appStoreUrl}" target="_blank" style="display: inline-block; background-color: #2563eb; color: #ffffff; font-weight: 700; font-size: 13px; padding: 10px 18px; border-radius: 8px; text-decoration: none;">
-                            🍎 Apple App Store
-                          </a>
-                        </td>
-                      </tr>
-                    </table>
-                  </td>
-                </tr>
-              </table>
-
             </td>
           </tr>
 
           <!-- Disclaimer Section -->
           <tr>
-            <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 22px 28px; text-align: left;">
+            <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 18px 24px 0 24px; text-align: left;">
               <div style="font-size: 12.5px; font-weight: 800; color: #64748b; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">
                 📌 डिस्क्लेमर (Disclaimer):
               </div>
               <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.6; font-style: italic;">
                 कृपया ध्यान दें कि RentalMeet पर आपके वेन्यू से संबंधित शुरुआती जानकारी और फोटोग्राफ सार्वजनिक रूप से उपलब्ध माध्यमों (जैसे गूगल) से केवल ग्राहकों को सूचना देने के उद्देश्य (Information Purpose) से लिए गए हैं। यदि आप इस जानकारी में कोई बदलाव करना चाहते हैं, इसे अपडेट करना चाहते हैं या प्लेटफॉर्म से हटाना चाहते हैं, तो कृपया ऊपर दिए गए क्रेडेंशियल से लॉगिन करके अपनी प्रोफाइल को अपडेट या डिलीट कर सकते है या हमारी सपोर्ट टीम से संपर्क करें।
               </p>
-              <div style="margin-top: 14px; text-align: center; font-size: 11px; color: #94a3b8;">
-                &copy; ${year} RentalMeet. All rights reserved. • Bhopal, MP, India
-              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 0;">
+              ${getRentalMeetEmailFooterHtml({ websiteUrl })}
             </td>
           </tr>
 
@@ -1027,7 +1106,7 @@ exports.sendVendorWelcomeCredentialsEmail = async ({
               <!-- Support Assistance -->
               <div style="background-color: #f1f5f9; border-radius: 10px; padding: 14px 18px; margin: 0 0 22px 0;">
                 <p style="margin: 0; font-size: 14px; color: #334155; line-height: 1.6;">
-                  📞 <strong>यदि आपको वेंडर प्रोफाइल या लॉगिन में कोई समस्या आती है</strong>, तो कृप्या आप हमारी सपोर्ट टीम से <strong><a href="tel:07554545348" style="color: #ea580c; text-decoration: none; font-weight: 700;">0755-4545348</a></strong> या <strong><a href="tel:9893072872" style="color: #ea580c; text-decoration: none; font-weight: 700;">9893072872</a></strong> पर संपर्क कर सकते हैं।
+                  📞 <strong>यदि आपको वेंडर प्रोफाइल या लॉगिन में कोई समस्या आती है</strong>, तो कृप्या आप हमारी सपोर्ट टीम से Customer Care <strong><a href="tel:+919893072872" style="color: #ea580c; text-decoration: none; font-weight: 700;">98930-72872</a></strong> पर संपर्क कर सकते हैं।
                 </p>
               </div>
 
@@ -1042,48 +1121,23 @@ exports.sendVendorWelcomeCredentialsEmail = async ({
                 <strong style="color: #0f172a; font-size: 15px;">टीम RentalMeet</strong>
               </p>
 
-              <!-- App Download & Website Links Buttons -->
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin: 20px 0 10px 0;">
-                <tr>
-                  <td align="center">
-                    <table role="presentation" cellspacing="0" cellpadding="0">
-                      <tr>
-                        <td style="padding: 4px 6px;">
-                          <a href="${websiteUrl}" target="_blank" style="display: inline-block; background-color: #0f172a; color: #ffffff; font-weight: 700; font-size: 13px; padding: 10px 18px; border-radius: 8px; text-decoration: none;">
-                            🌐 Website Visit
-                          </a>
-                        </td>
-                        <td style="padding: 4px 6px;">
-                          <a href="${playStoreUrl}" target="_blank" style="display: inline-block; background-color: #047857; color: #ffffff; font-weight: 700; font-size: 13px; padding: 10px 18px; border-radius: 8px; text-decoration: none;">
-                            📱 Google Play Store
-                          </a>
-                        </td>
-                        <td style="padding: 4px 6px;">
-                          <a href="${appStoreUrl}" target="_blank" style="display: inline-block; background-color: #2563eb; color: #ffffff; font-weight: 700; font-size: 13px; padding: 10px 18px; border-radius: 8px; text-decoration: none;">
-                            🍎 Apple App Store
-                          </a>
-                        </td>
-                      </tr>
-                    </table>
-                  </td>
-                </tr>
-              </table>
-
             </td>
           </tr>
 
           <!-- Disclaimer Section -->
           <tr>
-            <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 22px 28px; text-align: left;">
+            <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 18px 24px 0 24px; text-align: left;">
               <div style="font-size: 12.5px; font-weight: 800; color: #64748b; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">
                 📌 डिस्क्लेमर (Disclaimer):
               </div>
               <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.6; font-style: italic;">
                 कृपया ध्यान दें कि RentalMeet पर आपकी सर्विस से संबंधित जानकारी एडमिन टीम द्वारा ऑनबोर्डिंग के समय दर्ज की गई है। यदि आप इस जानकारी में कोई बदलाव करना चाहते हैं या अपडेट करना चाहते हैं, तो कृपया ऊपर दिए गए क्रेडेंशियल से लॉगिन करके अपनी प्रोफाइल को कभी भी अपडेट कर सकते हैं या हमारी सपोर्ट टीम से संपर्क करें।
               </p>
-              <div style="margin-top: 14px; text-align: center; font-size: 11px; color: #94a3b8;">
-                &copy; ${year} RentalMeet. All rights reserved. • Bhopal, MP, India
-              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 0;">
+              ${getRentalMeetEmailFooterHtml({ websiteUrl })}
             </td>
           </tr>
 
