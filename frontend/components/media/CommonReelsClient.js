@@ -390,7 +390,7 @@ export default function CommonReelsClient() {
       <main className="flex-1 pt-[100px] pb-6 px-3 sm:px-6 max-w-6xl w-full mx-auto flex flex-col">
         {/* Top Filter & City Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3 border-b border-white/10 mb-4">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <div className="flex items-center gap-1.5 mr-2 text-amber-400 font-black text-sm flex-shrink-0">
               <Film className="w-4 h-4" />
               <span>Reels</span>
