@@ -28,8 +28,8 @@ export default function HomeClient() {
           <HeroSection />
         </section>
 
-        {/* Search Filter - floating over bottom of full-size Hero Section */}
-        <section className="relative z-30 -mt-20 sm:-mt-24 md:-mt-28 px-4 sm:px-6">
+        {/* Search Filter - floating over bottom of Hero Section so full bar fits above the fold at 100% zoom */}
+        <section className="relative z-30 -mt-16 sm:-mt-20 md:-mt-24 px-4 sm:px-6">
           <div className="max-w-7xl mx-auto">
             <SearchFilter />
           </div>

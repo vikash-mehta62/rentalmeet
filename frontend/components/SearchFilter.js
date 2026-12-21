@@ -288,28 +288,28 @@ export default function SearchFilter() {
     : [];
 
   return (
-    <div className="w-full bg-white dark:bg-slate-900 rounded-2xl md:rounded-3xl shadow-xl p-4 sm:p-5 md:p-6 border border-slate-100 dark:border-slate-800 transition-all">
+    <div className="w-full bg-white dark:bg-slate-900 rounded-2xl md:rounded-3xl shadow-xl p-3 sm:p-4 md:p-5 border border-slate-100 dark:border-slate-800 transition-all">
       
       {/* ── 1. TOP 13 CATEGORY BUTTONS ─────────────────────────────────── */}
-      <div className="mb-4 sm:mb-5 overflow-x-auto pb-1 scrollbar-none">
+      <div className="mb-3 sm:mb-3.5 overflow-x-auto pb-1 scrollbar-none">
         <div
-          className="grid gap-2"
+          className="grid gap-1.5 sm:gap-2"
           style={{
             gridTemplateColumns: `repeat(${categoryItems.length + 1}, minmax(74px, 1fr))`,
-            minWidth: `${(categoryItems.length + 1) * 80}px`
+            minWidth: `${(categoryItems.length + 1) * 78}px`
           }}
         >
           {/* All Venues Button */}
           <button
             type="button"
             onClick={() => setSelectedVenueType('')}
-            className={`flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border-2 transition-all cursor-pointer ${
+            className={`flex flex-col items-center justify-center gap-1 py-2 px-2 rounded-xl border-2 transition-all cursor-pointer ${
               selectedVenueType === ''
                 ? 'border-[#F59F0A] bg-[#F59F0A] text-white shadow-md scale-102 ring-2 ring-[#F59F0A]/20'
                 : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-[#F59F0A]/60'
             }`}
           >
-            <Building2 className="h-5 w-5" />
+            <Building2 className="h-4 w-4 sm:h-5 sm:w-5" />
             <span className="text-[11px] font-bold leading-tight text-center">
               All Venues
             </span>
@@ -324,7 +324,7 @@ export default function SearchFilter() {
                 key={cat.id}
                 type="button"
                 onClick={() => setSelectedVenueType(isSelected ? '' : cat.id)}
-                className={`flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border-2 transition-all cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-1 py-2 px-2 rounded-xl border-2 transition-all cursor-pointer ${
                   isSelected ? 'scale-102 shadow-md' : 'hover:brightness-95'
                 }`}
                 style={{
@@ -333,7 +333,7 @@ export default function SearchFilter() {
                   color: isSelected ? '#ffffff' : cat.iconColor
                 }}
               >
-                <IconComponent className="h-5 w-5" />
+                <IconComponent className="h-4 w-4 sm:h-5 sm:w-5" />
                 <span className="text-[11px] font-bold leading-tight text-center">
                   {cat.label}
                 </span>
@@ -466,7 +466,7 @@ export default function SearchFilter() {
       </div>
 
       {/* ── 3. DYNAMIC POPULAR CITIES (OYO STYLE + LOCALITIES + LOCATION-AWARE) ── */}
-      <div className="mt-4 flex flex-col items-center justify-center gap-2">
+      <div className="mt-2.5 sm:mt-3 flex flex-col items-center justify-center gap-1.5">
         <div className="flex flex-wrap items-center justify-center gap-2">
           <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1">
             {cityMode === 'nearby' && !showOyoFallback ? (

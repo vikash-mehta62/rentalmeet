@@ -8,6 +8,13 @@ async function getLogoDataUrl() {
   return cachedLogoB64;
 }
 
+let cachedAuthSigB64 = null;
+async function getAuthorizedSignatoryDataUrl() {
+  if (cachedAuthSigB64) return cachedAuthSigB64;
+  cachedAuthSigB64 = (await toBase64('/authorized-signatory.png')) || '';
+  return cachedAuthSigB64;
+}
+
 const esc = (v) => String(v ?? '')
   .replace(/&/g, '&amp;')
   .replace(/</g, '&lt;')
@@ -931,8 +938,281 @@ async function generateMmtInvitationPdf(booking = {}) {
   return renderHtmlToPdfBuffer(html);
 }
 
+// Sheet 12: Official Verified Partner Certificate (A4 Landscape - OYO-Style Stylish Accreditation, No Validity)
+async function generateMmtPartnerCertificatePdf({ subscription = null, owner = {}, venue = null, venues = [], entityType = 'venue' } = {}) {
+  const [logo, authSig] = await Promise.all([getLogoDataUrl(), getAuthorizedSignatoryDataUrl()]);
+  const isService = entityType === 'service' || subscription?.subscriberRole === 'vendor' || Boolean(subscription?.service);
+
+  const normalized = Array.isArray(venues) ? venues : (venues ? [venues] : []);
+  const target = venue || (normalized.length === 1 ? normalized[0] : normalized[0]) || {};
+  const ownerObj = (subscription?.owner && typeof subscription.owner === 'object') ? subscription.owner : (owner || {});
+  const ownerName = ownerObj?.companyName || ownerObj?.name || (isService ? 'Service Partner' : 'Venue Partner');
+  const displayName = target?.businessName || target?.title || target?.companyName || `${ownerName} (${isService ? 'Service Partner' : 'Partner Hospitality'})`;
+  const city = target?.location?.city || target?.city || '';
+  const state = target?.location?.state || target?.state || '';
+  const locationDisplay = [city, state].filter(Boolean).join(', ') || 'Verified India Partner';
+  const partnerCode = target?.venueId || target?.sku || target?.slug || String(target?._id || subscription?._id || 'RM-PARTNER').slice(-8).toUpperCase();
+  const rawSeed = String(target?._id || subscription?._id || partnerCode).replace(/[^A-Z0-9]/gi, '').slice(-8).toUpperCase();
+  const certNo = `RM-VER-${rawSeed}`;
+  const categoryLabel = Array.isArray(target?.venueType) && target.venueType.length
+    ? target.venueType.slice(0, 2).join(' · ')
+    : (target?.category || (isService ? 'Event Service' : 'Hospitality Venue'));
+  const issuedOn = fmtDateIST(target?.verifiedAt || target?.createdAt || subscription?.startDate || subscription?.createdAt || new Date());
+
+  const sealSvg = `
+    <svg width="96" height="96" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="goldGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#f59e0b"/>
+          <stop offset="50%" stop-color="#d97706"/>
+          <stop offset="100%" stop-color="#b45309"/>
+        </linearGradient>
+      </defs>
+      <circle cx="60" cy="60" r="54" fill="#fffbeb" stroke="url(#goldGrad)" stroke-width="2.5" stroke-dasharray="5 2.5"/>
+      <circle cx="60" cy="60" r="46" fill="url(#goldGrad)"/>
+      <circle cx="60" cy="60" r="39" fill="#0f172a" stroke="#fde68a" stroke-width="1.2"/>
+      <text x="60" y="45" text-anchor="middle" font-size="8" font-weight="800" fill="#fbbf24" letter-spacing="1.2" font-family="sans-serif">VERIFIED BY</text>
+      <text x="60" y="63" text-anchor="middle" font-size="13.5" font-weight="900" fill="#ffffff" letter-spacing="0.8" font-family="sans-serif">RENTALMEET</text>
+      <path d="M40 72 L50 72 M70 72 L80 72" stroke="#fbbf24" stroke-width="1.2"/>
+      <text x="60" y="79" text-anchor="middle" font-size="7" font-weight="700" fill="#fde68a" letter-spacing="1" font-family="sans-serif">OFFICIAL PARTNER</text>
+    </svg>`;
+
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" />
+    <style>
+      @page { size: A4 landscape; margin: 0; }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        background: #fffdf8;
+        color: #0f172a;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .cert-sheet {
+        position: relative;
+        width: 297mm;
+        height: 209.5mm;
+        padding: 11mm;
+        overflow: hidden;
+        background: radial-gradient(circle at 50% 42%, #ffffff 0%, #fffdf6 60%, #fef7e6 100%);
+        display: flex;
+      }
+      .corner-band-tl {
+        position: absolute; top: 0; left: 0; width: 0; height: 0;
+        border-top: 78px solid #fef3c7; border-right: 78px solid transparent;
+      }
+      .corner-band-br {
+        position: absolute; bottom: 0; right: 0; width: 0; height: 0;
+        border-bottom: 78px solid #fef3c7; border-left: 78px solid transparent;
+      }
+      .frame-outer {
+        position: relative;
+        z-index: 2;
+        width: 100%;
+        height: 100%;
+        border: 2.5px solid #0f172a;
+        padding: 5px;
+        display: flex;
+      }
+      .frame-gold {
+        width: 100%;
+        height: 100%;
+        border: 4px solid #d97706;
+        padding: 4px;
+        display: flex;
+        position: relative;
+      }
+      .frame-inner {
+        width: 100%;
+        height: 100%;
+        border: 1px solid #f59e0b;
+        padding: 20px 34px 18px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        position: relative;
+        background: rgba(255, 255, 255, 0.72);
+      }
+      .corner-ornament {
+        position: absolute; width: 18px; height: 18px; background: #0f172a; border: 2px solid #f59e0b; z-index: 5;
+      }
+      .co-tl { top: -3px; left: -3px; }
+      .co-tr { top: -3px; right: -3px; }
+      .co-bl { bottom: -3px; left: -3px; }
+      .co-br { bottom: -3px; right: -3px; }
+      .top-bar {
+        display: flex; justify-content: space-between; align-items: center;
+      }
+      .logo-img { height: 38px; width: auto; object-fit: contain; }
+      .verified-pill {
+        background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+        color: #fbbf24;
+        border: 1.5px solid #d97706;
+        padding: 7px 18px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
+      }
+      .verified-dot {
+        width: 8px; height: 8px; border-radius: 50%; background: #10b981; display: inline-block;
+      }
+      .center-stage {
+        text-align: center;
+        padding: 4px 20px;
+      }
+      .eyebrow {
+        font-size: 10.5px; font-weight: 800; letter-spacing: 0.34em; color: #b45309; text-transform: uppercase; margin-bottom: 6px;
+      }
+      .title-main {
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 38px; font-weight: 800; letter-spacing: 0.06em; color: #0f172a; line-height: 1.1;
+      }
+      .title-rule {
+        width: 260px; margin: 10px auto 12px; display: flex; align-items: center; justify-content: center; gap: 10px;
+      }
+      .title-rule span.line { flex: 1; height: 1.5px; background: linear-gradient(90deg, transparent, #d97706, transparent); }
+      .title-rule span.gem { width: 8px; height: 8px; background: #d97706; transform: rotate(45deg); }
+      .presented-to {
+        font-size: 11px; font-weight: 700; letter-spacing: 0.18em; color: #64748b; text-transform: uppercase; margin-bottom: 8px;
+      }
+      .recipient-name {
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 31px; font-weight: 800; color: #b45309; line-height: 1.2; margin-bottom: 6px;
+      }
+      .recipient-sub {
+        font-size: 13px; font-weight: 700; color: #1e293b; margin-bottom: 12px;
+      }
+      .accreditation-text {
+        font-size: 12px; color: #475569; max-width: 720px; margin: 0 auto; line-height: 1.65;
+      }
+      .meta-strip {
+        display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; max-width: 760px; margin: 16px auto 4px;
+      }
+      .meta-card {
+        background: linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%);
+        border: 1px solid #fcd34d;
+        border-radius: 8px;
+        padding: 10px 12px;
+        text-align: center;
+      }
+      .meta-lbl {
+        font-size: 8.5px; font-weight: 800; letter-spacing: 0.12em; color: #92400e; text-transform: uppercase; margin-bottom: 4px;
+      }
+      .meta-val {
+        font-size: 12px; font-weight: 800; color: #0f172a;
+      }
+      .footer-row {
+        display: flex; justify-content: space-between; align-items: flex-end; padding-top: 6px;
+      }
+      .verify-block {
+        width: 250px; font-size: 10px; color: #64748b; line-height: 1.55;
+      }
+      .verify-title {
+        font-size: 11px; font-weight: 800; color: #0f172a; margin-bottom: 3px;
+      }
+      .seal-wrap {
+        display: flex; align-items: center; justify-content: center;
+      }
+      .sig-block {
+        width: 250px; text-align: center; display: flex; flex-direction: column; align-items: center;
+      }
+      .sig-img {
+        height: 48px; width: auto; max-width: 170px; object-fit: contain; margin-bottom: 2px;
+      }
+      .sig-line {
+        width: 190px; border-top: 1.5px solid #334155; padding-top: 5px;
+      }
+      .sig-org {
+        font-size: 11px; font-weight: 800; color: #0f172a;
+      }
+      .sig-role {
+        font-size: 9.5px; color: #64748b;
+      }
+    </style></head>
+    <body>
+      <div class="cert-sheet">
+        <div class="corner-band-tl"></div>
+        <div class="corner-band-br"></div>
+        <div class="frame-outer">
+          <div class="frame-gold">
+            <div class="corner-ornament co-tl"></div>
+            <div class="corner-ornament co-tr"></div>
+            <div class="corner-ornament co-bl"></div>
+            <div class="corner-ornament co-br"></div>
+            <div class="frame-inner">
+              <div class="top-bar">
+                <div>
+                  ${logo ? `<img src="${logo}" class="logo-img" alt="RentalMeet" />` : `<div style="font-size:22px;font-weight:900;color:#0f172a;">RentalMeet</div>`}
+                </div>
+                <div class="verified-pill"><span class="verified-dot"></span> VERIFIED BY RENTALMEET</div>
+              </div>
+
+              <div class="center-stage">
+                <div class="eyebrow">RentalMeet Official Accreditation</div>
+                <div class="title-main">CERTIFICATE OF VERIFICATION</div>
+                <div class="title-rule"><span class="line"></span><span class="gem"></span><span class="line"></span></div>
+                <div class="presented-to">This Certificate Is Proudly Presented To</div>
+                <div class="recipient-name">${esc(displayName)}</div>
+                <div class="recipient-sub">${isService ? 'Partnered with' : 'Owned &amp; Operated by'} ${esc(ownerName)} &bull; ${esc(locationDisplay)}</div>
+                <div class="accreditation-text">
+                  is hereby recognized as an Official <strong>&ldquo;Verified by RentalMeet&rdquo;</strong> ${isService ? 'Service Partner' : 'Venue Partner'} for successfully fulfilling RentalMeet&rsquo;s quality verification standards, authentic partner documentation, transparent pricing, and commitment to exceptional customer experiences.
+                </div>
+
+                <div class="meta-strip">
+                  <div class="meta-card">
+                    <div class="meta-lbl">Certificate No.</div>
+                    <div class="meta-val">${esc(certNo)}</div>
+                  </div>
+                  <div class="meta-card">
+                    <div class="meta-lbl">${isService ? 'Service Category' : 'Venue Category'}</div>
+                    <div class="meta-val">${esc(categoryLabel)}</div>
+                  </div>
+                  <div class="meta-card">
+                    <div class="meta-lbl">Accreditation Status</div>
+                    <div class="meta-val" style="color:#047857;">VERIFIED PARTNER</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="footer-row">
+                <div class="verify-block">
+                  <div class="verify-title">Official Accreditation</div>
+                  <div>Partner Ref: <strong>${esc(partnerCode)}</strong></div>
+                  <div>Verified On: ${esc(issuedOn)}</div>
+                  <div>Accredited on <strong>rentalmeet.com</strong></div>
+                </div>
+
+                <div class="seal-wrap">${sealSvg}</div>
+
+                <div class="sig-block">
+                  ${authSig ? `<img src="${authSig}" class="sig-img" alt="Authorized Signature" />` : SIG_SVG}
+                  <div class="sig-line">
+                    <div class="sig-org">For RentalMeet</div>
+                    <div class="sig-role">Authorized Signatory</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </body></html>`;
+
+  return renderHtmlToPdfBuffer(html, {
+    landscape: true,
+    margin: { top: '0mm', right: '0mm', bottom: '0mm', left: '0mm' }
+  });
+}
+
 module.exports = {
   generateMmtVenueDossierPdf,
+  generateMmtPartnerCertificatePdf,
   generateMmtSubscriptionInvoicePdf,
   generateMmtBookingInvoicePdf,
   generateMmtVenueQuotationPdf: (q) => generateMmtQuotationPdf(q, false),

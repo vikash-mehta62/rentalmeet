@@ -1110,6 +1110,199 @@ exports.reportMediaPost = async (req, res) => {
   }
 };
 
+// @desc    Public Common Reels Feed across Approved Venues & Vendor Services (Website & Mobile App)
+// @route   GET /api/media-profile/reels
+// @access  Public (Optional Auth)
+exports.getCommonReelsFeed = async (req, res) => {
+  try {
+    const {
+      page = 1,
+      limit = 12,
+      targetType = 'all',
+      filter,
+      city = '',
+      mediaType = 'video',
+      postId = ''
+    } = req.query;
+
+    const typeFilter = (filter || targetType || 'all').toLowerCase();
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(40, Math.max(1, parseInt(limit, 10) || 12));
+
+    const postQuery = { status: 'published' };
+    if (mediaType !== 'all') {
+      postQuery.mediaType = mediaType === 'photo' ? 'photo' : 'video';
+    }
+    if (typeFilter === 'venue') {
+      postQuery.targetType = 'venue';
+      postQuery.venue = { $ne: null };
+    } else if (typeFilter === 'service') {
+      postQuery.targetType = 'service';
+      postQuery.service = { $ne: null };
+    }
+
+    const candidates = await MediaPost.find(postQuery)
+      .sort({ createdAt: -1 })
+      .limit(250)
+      .populate('venue', 'businessName sku venueType location featuredImage images isVerified status isActive owner')
+      .populate({
+        path: 'service',
+        select: 'title slug category city state featuredImage images isVerified status isActive companyName vendor',
+        populate: { path: 'vendor', select: 'name profilePicture companyName' }
+      })
+      .populate('owner', 'name profilePicture companyName')
+      .lean();
+
+    const cityLower = String(city || '').trim().toLowerCase();
+    const validReels = candidates.filter((p) => {
+      const isSvc = p.targetType === 'service' || (Boolean(p.service) && !p.venue);
+      if (isSvc) {
+        if (!p.service || p.service.status !== 'approved' || p.service.isActive === false) return false;
+        if (cityLower) {
+          const hay = `${p.service.city || ''} ${p.service.state || ''} ${p.locationTag || ''}`.toLowerCase();
+          if (!hay.includes(cityLower)) return false;
+        }
+        return true;
+      }
+      if (!p.venue || p.venue.status !== 'approved' || p.venue.isActive === false) return false;
+      if (cityLower) {
+        const hay = `${p.venue.location?.city || ''} ${p.venue.location?.state || ''} ${p.locationTag || ''}`.toLowerCase();
+        if (!hay.includes(cityLower)) return false;
+      }
+      return true;
+    });
+
+    // If a specific postId was requested for deep-linking, move/prepend it to index 0 on page 1
+    let ordered = validReels;
+    if (pageNum === 1 && postId && mongoose.Types.ObjectId.isValid(postId)) {
+      const idx = validReels.findIndex((p) => String(p._id) === String(postId));
+      if (idx > 0) {
+        ordered = [validReels[idx], ...validReels.slice(0, idx), ...validReels.slice(idx + 1)];
+      } else if (idx === -1) {
+        const specific = await MediaPost.findOne({ _id: postId, status: 'published' })
+          .populate('venue', 'businessName sku venueType location featuredImage images isVerified status isActive owner')
+          .populate({
+            path: 'service',
+            select: 'title slug category city state featuredImage images isVerified status isActive companyName vendor',
+            populate: { path: 'vendor', select: 'name profilePicture companyName' }
+          })
+          .populate('owner', 'name profilePicture companyName')
+          .lean();
+        if (specific) ordered = [specific, ...validReels];
+      }
+    }
+
+    const total = ordered.length;
+    const skip = (pageNum - 1) * limitNum;
+    const pageItems = ordered.slice(skip, skip + limitNum);
+
+    let likedSet = new Set();
+    let savedSet = new Set();
+    let followedVenues = new Set();
+    let followedServices = new Set();
+
+    if (req.user && pageItems.length > 0) {
+      const postIds = pageItems.map((p) => p._id);
+      const venueIds = pageItems.map((p) => p.venue?._id).filter(Boolean);
+      const serviceIds = pageItems.map((p) => p.service?._id).filter(Boolean);
+
+      const engagements = await MediaEngagement.find({
+        user: req.user._id,
+        $or: [
+          { post: { $in: postIds }, type: { $in: ['like', 'save'] } },
+          ...(venueIds.length ? [{ venue: { $in: venueIds }, type: 'follow' }] : []),
+          ...(serviceIds.length ? [{ service: { $in: serviceIds }, type: 'follow' }] : [])
+        ]
+      }).lean();
+
+      engagements.forEach((e) => {
+        if (e.type === 'like' && e.post) likedSet.add(String(e.post));
+        if (e.type === 'save' && e.post) savedSet.add(String(e.post));
+        if (e.type === 'follow' && e.venue) followedVenues.add(String(e.venue));
+        if (e.type === 'follow' && e.service) followedServices.add(String(e.service));
+      });
+    }
+
+    const currentUserId = req.user?._id ? String(req.user._id) : null;
+    const isAdminUser = Boolean(req.user && ['admin', 'subadmin'].includes(req.user.role));
+
+    const enrichReel = (p) => {
+      const isSvc = p.targetType === 'service' || (Boolean(p.service) && !p.venue);
+      const v = p.venue;
+      const s = p.service;
+      const entityOwnerId = isSvc
+        ? (s?.vendor?._id || s?.vendor || p.owner?._id || p.owner)
+        : (v?.owner?._id || v?.owner || p.owner?._id || p.owner);
+      const canViewStats = Boolean(
+        isAdminUser || (currentUserId && entityOwnerId && String(entityOwnerId) === currentUserId)
+      );
+
+      const avatar = isSvc
+        ? (s?.featuredImage || s?.images?.[0]?.url || s?.images?.[0] || s?.vendor?.profilePicture || p.owner?.profilePicture || '')
+        : (v?.featuredImage || v?.images?.[0]?.url || v?.images?.[0] || p.owner?.profilePicture || '');
+
+      const mappedComments = (p.comments || []).map((c) => ({
+        ...c,
+        likesCount: canViewStats ? (c.likes || []).length : undefined,
+        isLiked: currentUserId ? (c.likes || []).some((id) => String(id) === currentUserId) : false,
+        replies: (c.replies || []).map((r) => ({
+          ...r,
+          likesCount: canViewStats ? (r.likes || []).length : undefined,
+          isLiked: currentUserId ? (r.likes || []).some((id) => String(id) === currentUserId) : false
+        }))
+      }));
+
+      const entityTitle = isSvc
+        ? (s?.title || s?.companyName || p.owner?.companyName || 'Vendor Service')
+        : (v?.businessName || 'RentalMeet Venue');
+      const entityLocation = isSvc
+        ? [s?.city, s?.state].filter(Boolean).join(', ')
+        : [v?.location?.city, v?.location?.state].filter(Boolean).join(', ');
+      const entityIdentifier = isSvc ? (s?.slug || s?._id || '') : (v?.sku || v?._id || '');
+
+      const base = {
+        ...p,
+        entityType: isSvc ? 'service' : 'venue',
+        entityId: isSvc ? (s?._id || null) : (v?._id || null),
+        entityTitle,
+        entitySubtitle: isSvc ? (s?.category || 'Service') : (Array.isArray(v?.venueType) ? v.venueType[0] : 'Venue'),
+        entityLocation: entityLocation || p.locationTag || '',
+        entityAvatar: avatar,
+        entityVerified: Boolean(isSvc ? s?.isVerified : v?.isVerified),
+        entitySlugOrSku: String(entityIdentifier),
+        mediaProfileUrl: entityIdentifier
+          ? (isSvc ? `/other-services/${entityIdentifier}/media` : `/venues/${entityIdentifier}/media`)
+          : '/reels',
+        bookingUrl: p.bookingUrl || (entityIdentifier ? (isSvc ? `/other-services/${entityIdentifier}` : `/venues/${entityIdentifier}`) : '/venues'),
+        streamUrl: `/api/media-profile/posts/${p._id}/stream`,
+        isLiked: likedSet.has(String(p._id)),
+        isSaved: savedSet.has(String(p._id)),
+        isFollowing: isSvc ? followedServices.has(String(s?._id)) : followedVenues.has(String(v?._id)),
+        canViewStats,
+        comments: mappedComments
+      };
+
+      if (!canViewStats) {
+        delete base.likesCount;
+        delete base.viewsCount;
+        delete base.savesCount;
+      }
+      return base;
+    };
+
+    return res.json({
+      success: true,
+      reels: pageItems.map(enrichReel),
+      total,
+      page: pageNum,
+      pages: Math.ceil(total / limitNum) || 1
+    });
+  } catch (error) {
+    console.error('Get common reels feed error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 // @desc    Chunked Video Stream (HTTP 206 Partial Content, 1MB segments)
 // @route   GET /api/media-profile/posts/:postId/stream
 // @access  Public

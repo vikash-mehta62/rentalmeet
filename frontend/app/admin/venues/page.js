@@ -17,7 +17,7 @@ import { normalizeCustomGST, normalizeCustomPlatformFee } from '@/lib/venuePrici
 import { downloadVenuePDF } from '@/utils/generateVenuePDF';
 import StateCityFilter from '@/components/common/StateCityFilter';
 import { getISTDateRange, formatDateIST, formatTimeIST } from '@/lib/istDate';
-import { downloadPartnerCertificate } from '@/lib/partnerCertificate';
+import { downloadVerifiedCertificate } from '@/lib/partnerCertificate';
 import { fetchDynamicVenueTypes } from '@/lib/venueCategories';
 
 const LIMIT = 12;
@@ -995,24 +995,11 @@ export default function AdminVenues() {
                         >
                           <Edit3 className="w-3.5 h-3.5" /> Quick Edit
                         </button>
-                        {venue.hasActiveSubscription && (
+                        {venue.isVerified && (
                           <button
-                            onClick={() =>
-                              downloadPartnerCertificate(
-                                {
-                                  plan: venue.ownerPlan || 'pro',
-                                  planName: `${String(venue.ownerPlan || 'pro').toUpperCase()} Plan`,
-                                  status: 'active',
-                                  startDate: venue.createdAt,
-                                  subscriptionId: venue.venueId || venue._id,
-                                },
-                                venue.owner || {},
-                                [venue],
-                                venue
-                              )
-                            }
+                            onClick={() => downloadVerifiedCertificate({ type: 'venue', entity: venue })}
                             className="flex items-center gap-1 px-2.5 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-lg text-xs font-semibold transition-colors shadow-xs"
-                            title={`Download Trusted Certificate for ${venue.businessName}`}
+                            title={`Download Verified Certificate for ${venue.businessName}`}
                           >
                             <Award className="w-3.5 h-3.5 text-amber-700" /> Cert
                           </button>

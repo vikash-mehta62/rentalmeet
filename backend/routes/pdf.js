@@ -51,6 +51,67 @@ router.get('/venue/:id', protect, async (req, res) => {
   }
 });
 
+// 2A. Verified Venue Certificate PDF (No subscription plan required once Verified)
+router.get('/certificate/venue/:venueId', protect, async (req, res) => {
+  try {
+    const venue = await Venue.findById(req.params.venueId).populate('owner', 'name email phone').lean();
+    if (!venue) return res.status(404).json({ success: false, message: 'Venue not found' });
+    const isAdmin = ['admin', 'subadmin'].includes(req.user.role);
+    const ownerId = String(venue.owner?._id || venue.owner || '');
+    const isOwner = ownerId === String(req.user._id) || (req.user.staffOwner && ownerId === String(req.user.staffOwner));
+    if (!isAdmin && !isOwner) return res.status(403).json({ success: false, message: 'Not authorized' });
+
+    const verified = Boolean(venue.isVerified || Venue.calculateProfileCompletion?.(venue)?.isVerified);
+    if (!verified) {
+      return res.status(403).json({
+        success: false,
+        message: 'Venue must achieve Verified status (70%+ completion with photos & pricing) before generating certificate.'
+      });
+    }
+
+    const buf = await generatePartnerCertificatePdf({ entityType: 'venue', owner: venue.owner, venue, venues: [venue] });
+    logAudit(req, { category: 'VENUE', action: 'CERTIFICATE_PDF_DOWNLOADED', targetType: 'Venue', targetId: venue._id, targetName: venue.businessName });
+    return sendPdf(res, buf, `RentalMeet-Verified-Certificate-${venue.sku || venue._id}.pdf`);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// 2B. Verified Vendor Service Certificate PDF (No subscription plan required once Verified)
+router.get('/certificate/service/:serviceId', protect, async (req, res) => {
+  try {
+    const svc = await VendorService.findById(req.params.serviceId).populate('vendor', 'name email phone companyName').lean();
+    if (!svc) return res.status(404).json({ success: false, message: 'Service not found' });
+    const isAdmin = ['admin', 'subadmin'].includes(req.user.role);
+    const vendorId = String(svc.vendor?._id || svc.vendor || '');
+    const isVendor = vendorId === String(req.user._id) || (req.user.staffOwner && vendorId === String(req.user.staffOwner));
+    if (!isAdmin && !isVendor) return res.status(403).json({ success: false, message: 'Not authorized' });
+
+    const verified = Boolean(svc.isVerified || VendorService.calculateProfileCompletion?.(svc)?.isVerified);
+    if (!verified) {
+      return res.status(403).json({
+        success: false,
+        message: 'Service must achieve Verified status (70%+ completion with photos & pricing) before generating certificate.'
+      });
+    }
+
+    const mapped = {
+      _id: svc._id,
+      businessName: svc.title || svc.companyName || 'Vendor Service',
+      sku: svc.slug || String(svc._id),
+      venueId: svc.slug || String(svc._id).slice(-8).toUpperCase(),
+      location: { city: svc.city || '', state: svc.state || '' },
+      venueType: [svc.category || 'Vendor Service'],
+      createdAt: svc.createdAt
+    };
+    const buf = await generatePartnerCertificatePdf({ entityType: 'service', owner: svc.vendor, venue: mapped, venues: [mapped] });
+    logAudit(req, { category: 'VENUE', action: 'CERTIFICATE_PDF_DOWNLOADED', targetType: 'VendorService', targetId: svc._id, targetName: svc.title });
+    return sendPdf(res, buf, `RentalMeet-Verified-Certificate-${svc.slug || svc._id}.pdf`);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // 2. Partner Certificate PDF (Ornate A4 Landscape Certificate)
 router.get('/certificate/:subscriptionId', protect, async (req, res) => {
   try {

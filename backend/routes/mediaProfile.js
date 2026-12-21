@@ -29,7 +29,8 @@ const {
   toggleFollowService,
   getOwnerMediaAnalytics,
   reportMediaPost,
-  streamMediaPost
+  streamMediaPost,
+  getCommonReelsFeed
 } = require('../controllers/mediaProfileController');
 
 const checkMediaPerm = (req, res, next) => {
@@ -47,6 +48,7 @@ const resolveMediaScope = (req, res, next) => {
 };
 
 // Public / Semi-public (with optional auth for like/save status)
+router.get('/reels', optionalAuth, getCommonReelsFeed);
 router.get('/posts/:postId/stream', streamMediaPost);
 router.get('/venue/:idOrSku', optionalAuth, getVenueMediaProfile);
 router.get('/venue/:idOrSku/posts', optionalAuth, getVenuePosts);

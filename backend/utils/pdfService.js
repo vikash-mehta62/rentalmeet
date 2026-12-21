@@ -1,8 +1,6 @@
 const {
-  generateExactPartnerCertificatePdf
-} = require('./exactJsPdfTemplates');
-const {
   generateMmtVenueDossierPdf,
+  generateMmtPartnerCertificatePdf,
   generateMmtSubscriptionInvoicePdf,
   generateMmtBookingInvoicePdf,
   generateMmtVenueQuotationPdf,
@@ -16,7 +14,7 @@ const {
 
 module.exports = {
   generateVenueDossierPdf: generateMmtVenueDossierPdf,
-  generatePartnerCertificatePdf: generateExactPartnerCertificatePdf,
+  generatePartnerCertificatePdf: generateMmtPartnerCertificatePdf,
   generateSubscriptionInvoicePdf: generateMmtSubscriptionInvoicePdf,
   generateBookingInvoicePdf: generateMmtBookingInvoicePdf,
   generateVenueQuotationPdf: generateMmtVenueQuotationPdf,

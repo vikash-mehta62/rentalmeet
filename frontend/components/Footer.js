@@ -22,9 +22,7 @@ const SOCIAL_DEFS = [
 ];
 
 const quickLinks = [
-  // { name: 'Home',               href: '/'               },
-  // { name: 'Browse Venues',      href: '/venues'         },
-  // { name: 'Premium Services',   href: '/other-services' },
+  { name: 'Reels',              href: '/reels'          },
   { name: 'How to Use',         href: '/how-to-use'     },
   { name: 'About Us',           href: '/about'          },
   { name: 'FAQs',               href: '/faqs'           },

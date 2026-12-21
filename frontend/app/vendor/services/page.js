@@ -8,11 +8,12 @@ import ListFilterBar from '@/components/common/ListFilterBar';
 import { buildStateFilterOptions, buildCityFilterOptions } from '@/components/common/StateCityFilter';
 import VenueLimitUpgradeModal from '@/components/owner/VenueLimitUpgradeModal';
 import { downloadCsv, matchesDateRange } from '@/lib/csvExport';
+import { downloadVerifiedCertificate } from '@/lib/partnerCertificate';
 import toast from 'react-hot-toast';
 import {
   Plus, Edit, Trash2, CheckCircle2, Clock, XCircle,
   AlertCircle, Briefcase, MapPin, IndianRupee, Search,
-  Power, PowerOff, CalendarX, X, ChevronDown, ChevronUp
+  Power, PowerOff, CalendarX, X, ChevronDown, ChevronUp, Award, ShieldCheck
 } from 'lucide-react';
 
 const STATUS = {
@@ -364,7 +365,12 @@ export default function VendorServices() {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-4 mt-2 text-xs text-gray-400">
+                    <div className="flex items-center gap-3 mt-2 text-xs text-gray-400 flex-wrap">
+                      {svc.isVerified && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px]">
+                          <ShieldCheck className="w-3 h-3" /> Verified
+                        </span>
+                      )}
                       {svc.city && <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{svc.city}</span>}
                       {svc.startingPrice && <span className="flex items-center gap-1 text-primary-600 font-semibold"><IndianRupee className="w-3 h-3" />₹{svc.startingPrice.toLocaleString()}+</span>}
                     </div>
@@ -443,6 +449,16 @@ export default function VendorServices() {
                             )}
                           </button>
                         </>
+                      )}
+                      {svc.isVerified && (
+                        <button
+                          type="button"
+                          onClick={() => downloadVerifiedCertificate({ type: 'service', entity: svc })}
+                          className="flex items-center gap-1 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg text-xs font-bold transition-colors"
+                          title={`Download Verified Certificate for ${svc.title}`}
+                        >
+                          <Award className="w-3.5 h-3.5 text-amber-600" /> Download Certificate (A4)
+                        </button>
                       )}
                       {svc.status !== 'approved' && svc.status !== 'resubmitted' && (
                         <button onClick={() => handleDelete(svc._id)}

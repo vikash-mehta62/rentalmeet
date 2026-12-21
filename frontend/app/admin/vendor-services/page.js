@@ -7,10 +7,11 @@ import AdminLayout from '@/components/admin/AdminLayout';
 import PermissionGuard from '@/components/admin/PermissionGuard';
 import toast from 'react-hot-toast';
 import {
-  Search, Eye, X, CheckCircle, XCircle, Package, Plus, UserCheck,
+  Search, Eye, X, CheckCircle, XCircle, Package, Plus, UserCheck, Award,
   ChevronDown, ChevronUp, ExternalLink, CreditCard, MapPin, Calendar, Download,
   ChevronLeft, ChevronRight, Edit3, PauseCircle, Info
 } from 'lucide-react';
+import { downloadVerifiedCertificate } from '@/lib/partnerCertificate';
 import AdminVendorServiceQuickEditModal from '@/components/vendor/AdminVendorServiceQuickEditModal';
 import StateCityFilter from '@/components/common/StateCityFilter';
 import { matchesDateRange } from '@/lib/csvExport';
@@ -409,6 +410,15 @@ export default function AdminVendorServices() {
                         >
                           <Edit3 className="w-3.5 h-3.5" /> Edit
                         </button>
+                        {svc.isVerified && (
+                          <button
+                            onClick={() => downloadVerifiedCertificate({ type: 'service', entity: svc })}
+                            className="flex items-center gap-1 px-2.5 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-lg text-xs font-semibold transition-colors shadow-xs"
+                            title={`Download Verified Certificate for ${svc.title}`}
+                          >
+                            <Award className="w-3.5 h-3.5 text-amber-700" /> Cert
+                          </button>
+                        )}
                         {(svc.status === 'pending' || svc.status === 'resubmitted') && (
                           <>
                             <button onClick={() => handleAction(svc._id, 'approve')} disabled={actionLoading}

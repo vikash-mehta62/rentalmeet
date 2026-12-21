@@ -77,7 +77,7 @@ export default function HeroSection() {
 
   if (loading) {
     return (
-      <section className="relative min-h-[calc(100vh-102px)] w-full overflow-hidden mt-[102px] bg-gray-900 flex items-center justify-center">
+      <section className="relative min-h-[340px] h-[calc(100vh-235px)] max-h-[480px] w-full overflow-hidden mt-[98px] bg-gray-900 flex items-center justify-center">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-500"></div>
       </section>
     );
@@ -88,7 +88,7 @@ export default function HeroSection() {
   const resolvedImage = (isMobile && slide.mobileImage) ? slide.mobileImage : (slide.image || '/her-img2.jpg');
 
   return (
-    <section className="relative min-h-[calc(100vh-102px)] min-h-[calc(100dvh-102px)] w-full overflow-hidden mt-[102px] flex flex-col justify-center items-center">
+    <section className="relative min-h-[320px] sm:min-h-[340px] h-[calc(100dvh-235px)] max-h-[480px] w-full overflow-hidden mt-[98px] flex flex-col justify-center items-center">
       {/* Background Media */}
       <div className="absolute inset-0 bg-gray-950 overflow-hidden">
         {slide.mediaType === 'video' && resolvedVideo ? (
@@ -122,7 +122,7 @@ export default function HeroSection() {
       </div>
 
       {/* Hero Content */}
-      <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 text-center pt-8 pb-32 sm:pb-36 md:pb-40 flex flex-col items-center">
+      <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 text-center pt-4 pb-20 sm:pb-24 md:pb-28 flex flex-col items-center">
         {(slide.title || slide.subtitle) && (
           <h1
             className="font-serif text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold text-white mb-3 sm:mb-4 leading-tight drop-shadow-lg"
