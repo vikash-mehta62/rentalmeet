@@ -25,7 +25,7 @@ const quotationDownloadSchema = new mongoose.Schema({
     city: String,
     state: String,
     address: String,
-    capacity: Number
+    capacity: mongoose.Schema.Types.Mixed
   },
 
   // Customer details snapshot
