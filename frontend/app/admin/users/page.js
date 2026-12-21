@@ -178,6 +178,8 @@ export default function AdminUsers() {
     setVendorLoading(true);
     setVendorServices([]);
     setExpandedService(null);
+    setNewPassword('');
+    setShowNewPassword(false);
     try {
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/vendors/${vendor._id}/services`, {
         headers: { 'Authorization': `Bearer ${token}` }
@@ -356,11 +358,12 @@ export default function AdminUsers() {
     setExpandedUserService(null);
   };
 
-  const handleResetPassword = async () => {
+  const handleResetPassword = async (targetUser = selectedUser) => {
+    if (!targetUser?._id) return;
     if (!newPassword || newPassword.length < 6) return toast.error('Min 6 characters required');
     setPwdLoading(true);
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/users/${selectedUser._id}/reset-password`, {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/users/${targetUser._id}/reset-password`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ newPassword })
@@ -370,6 +373,37 @@ export default function AdminUsers() {
       else toast.error(data.message || 'Failed');
     } catch { toast.error('Something went wrong'); }
     finally { setPwdLoading(false); }
+  };
+
+  const renderResetPasswordBox = (targetUser) => {
+    if (!targetUser || targetUser.role === 'admin') return null;
+    return (
+      <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
+        <h3 className="text-sm font-bold text-gray-800 mb-3 flex items-center gap-2">
+          <Lock className="w-4 h-4 text-gray-600" />
+          Reset Password
+        </h3>
+        <div className="flex gap-2">
+          <div className="relative flex-1">
+            <input
+              type={showNewPassword ? 'text' : 'password'}
+              value={newPassword}
+              onChange={e => setNewPassword(e.target.value)}
+              placeholder="Enter new password (min 6 chars)"
+              className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500"
+            />
+            <button type="button" onClick={() => setShowNewPassword(p => !p)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+              {showNewPassword ? <EyeOff className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
+            </button>
+          </div>
+          <button onClick={() => handleResetPassword(targetUser)} disabled={pwdLoading || !newPassword}
+            className="px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50 transition-colors whitespace-nowrap">
+            {pwdLoading ? 'Saving...' : 'Update'}
+          </button>
+        </div>
+      </div>
+    );
   };
 
   const getRoleBadge = (role) => {
@@ -1377,33 +1411,7 @@ export default function AdminUsers() {
               )}
 
               {/* Reset Password */}
-              {selectedUser.role !== 'admin' && (
-                <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
-                  <h3 className="text-sm font-bold text-gray-800 mb-3 flex items-center gap-2">
-                    <Lock className="w-4 h-4 text-gray-600" />
-                    Reset Password
-                  </h3>
-                  <div className="flex gap-2">
-                    <div className="relative flex-1">
-                      <input
-                        type={showNewPassword ? 'text' : 'password'}
-                        value={newPassword}
-                        onChange={e => setNewPassword(e.target.value)}
-                        placeholder="Enter new password (min 6 chars)"
-                        className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500"
-                      />
-                      <button type="button" onClick={() => setShowNewPassword(p => !p)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
-                        {showNewPassword ? <EyeOff className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
-                      </button>
-                    </div>
-                    <button onClick={handleResetPassword} disabled={pwdLoading || !newPassword}
-                      className="px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50 transition-colors whitespace-nowrap">
-                      {pwdLoading ? 'Saving...' : 'Update'}
-                    </button>
-                  </div>
-                </div>
-              )}
+              {renderResetPasswordBox(selectedUser)}
 
               {/* Action Buttons */}
               {selectedUser.role !== 'admin' && (
@@ -1443,7 +1451,7 @@ export default function AdminUsers() {
                 <h2 className="text-xl font-bold text-dark-800">{selectedVendor.name}</h2>
                 <p className="text-sm text-gray-500">{selectedVendor.email} · {selectedVendor.vendorCategory || 'Vendor'}</p>
               </div>
-              <button onClick={() => setVendorModalOpen(false)} className="p-2 hover:bg-gray-100 rounded-lg">
+              <button onClick={() => { setVendorModalOpen(false); setNewPassword(''); setShowNewPassword(false); }} className="p-2 hover:bg-gray-100 rounded-lg">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1462,6 +1470,9 @@ export default function AdminUsers() {
                 <div><p className="text-xs text-gray-500">Pending Review</p><p className="font-bold text-orange-500">{selectedVendor.pendingCount || 0}</p></div>
                 <div><p className="text-xs text-gray-500">City / State</p><p className="font-semibold">{selectedVendor.city || '—'} {selectedVendor.state ? `/ ${selectedVendor.state}` : ''}</p></div>
               </div>
+
+              {/* Reset Password */}
+              {renderResetPasswordBox(selectedVendor)}
 
               {/* Services */}
               <div>

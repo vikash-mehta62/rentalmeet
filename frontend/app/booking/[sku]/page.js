@@ -8,7 +8,7 @@ import {
   CheckCircle2, Coffee, Utensils, Wifi, X, Plus, Minus, IndianRupee
 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
-import QuotationView from '@/components/booking/QuotationView';
+import { downloadDirectVenueQuotationPdf } from '@/lib/venueQuotationPdf';
 import { useAuthStore } from '@/lib/store';
 import toast from 'react-hot-toast';
 import { calculatePlatformFee, formatPlatformFeeLabel, getVenueDurationBasePrice, getVenuePricingMeta, isWeekendDate, roundMoney, calculateSelectedAmenitiesTotal, buildSelectedAmenitiesPayload, calculateVenueTaxesAndFees } from '@/lib/venuePricing';
@@ -39,7 +39,7 @@ export default function BookingPage() {
   const [submitting, setSubmitting] = useState(false);
   const [bookingData, setBookingData] = useState(null);
   const [termsConditions, setTermsConditions] = useState(null);
-  const [showQuotation, setShowQuotation] = useState(false);
+  const [generatingQuotation, setGeneratingQuotation] = useState(false);
   const [platformSettings, setPlatformSettings] = useState(null);
 
   // Amenities state - editable on this page
@@ -320,12 +320,32 @@ export default function BookingPage() {
     return `${String(Math.floor(totalMins / 60) % 24).padStart(2, '0')}:${String(totalMins % 60).padStart(2, '0')}`;
   };
 
-  const handleGenerateQuotation = (e) => {
+  const handleGenerateQuotation = async (e) => {
     e.preventDefault();
     if (!formData.acceptTerms) return toast.error('Please accept terms and conditions');
     if (!formData.eventType || !formData.guestCount) return toast.error('Please fill all required fields');
     if (!validateGuestCount()) return;
-    setShowQuotation(true);
+    setGeneratingQuotation(true);
+    try {
+      await downloadDirectVenueQuotationPdf({
+        venue,
+        formData: {
+          ...bookingData,
+          isWeekend: isWeekendDate(bookingData?.date),
+          customerName: formData.customerName,
+          customerEmail: formData.customerEmail,
+          customerPhone: formData.customerPhone,
+          eventType: formData.eventType,
+          guestCount: formData.guestCount,
+          specialRequirements: formData.specialRequirements
+        },
+        pricing,
+        platformSettings,
+        token
+      });
+    } finally {
+      setGeneratingQuotation(false);
+    }
   };
 
   if (loading) return (
@@ -633,8 +653,8 @@ export default function BookingPage() {
                 <Link href={`/venues/${params.sku}`} className="flex-1 px-4 py-3 border-2 border-gray-300 text-gray-700 rounded-lg font-semibold hover:bg-gray-50 transition-colors text-center">
                   Cancel
                 </Link>
-                <button type="button" onClick={handleGenerateQuotation} className="flex-1 px-4 py-3 border-2 border-primary-500 text-primary-500 rounded-lg font-semibold hover:bg-primary-50 transition-colors">
-                  Get Quotation
+                <button type="button" onClick={handleGenerateQuotation} disabled={generatingQuotation} className="flex-1 px-4 py-3 border-2 border-primary-500 text-primary-500 rounded-lg font-semibold hover:bg-primary-50 transition-colors disabled:opacity-60">
+                  {generatingQuotation ? 'Generating PDF...' : 'Get Quotation'}
                 </button>
                 <button type="submit" disabled={submitting} className="flex-1 px-4 py-3 bg-primary-500 hover:bg-primary-600 text-white rounded-lg font-semibold shadow-lg transition-all disabled:opacity-60">
                   {submitting ? 'Booking...' : 'Confirm Booking'}
@@ -699,28 +719,6 @@ export default function BookingPage() {
           </div>
         </div>
       </div>
-
-      {/* Quotation Modal */}
-      {showQuotation && (
-        <QuotationView
-          venue={venue}
-          bookingData={{
-            ...bookingData,
-            isWeekend: isWeekendDate(bookingData?.date),
-            customerName: formData.customerName,
-            customerEmail: formData.customerEmail,
-            customerPhone: formData.customerPhone,
-            eventType: formData.eventType,
-            guestCount: formData.guestCount,
-            specialRequirements: formData.specialRequirements
-          }}
-          pricing={pricing}
-          selectedAmenities={selectedAmenities}
-          quantities={quantities}
-          onClose={() => setShowQuotation(false)}
-          token={token}
-        />
-      )}
     </div>
   );
 }

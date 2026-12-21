@@ -10,7 +10,7 @@ import {
   Clock, IndianRupee, X, CheckCircle, Send
 } from 'lucide-react';
 import Image from 'next/image';
-import QuotationView from './QuotationView';
+import { downloadDirectVenueQuotationPdf } from '@/lib/venueQuotationPdf';
 import { trackCustomEvent } from '@/lib/analytics';
 import { calculatePlatformFee, formatPlatformFeeLabel, getVenuePricingMeta, isWeekendDate, numberOr, roundMoney, getMinAdvanceBookingDate, isOnlineBookingOpen, formatTime12Hour, getVenueDurationBasePrice, getVenueMultiDayBasePrice, getMaxSelectableEndDate, getBookingDateList, calculateSelectedAmenitiesTotal, buildSelectedAmenitiesPayload, calculateVenueTaxesAndFees } from '@/lib/venuePricing';
 
@@ -34,7 +34,7 @@ export default function BookingForm({
   const { user, token } = useAuthStore();
   const capacityLimit = getCapacityLimit(venue?.capacity);
   const [submitting, setSubmitting] = useState(false);
-  const [showQuotation, setShowQuotation] = useState(false);
+  const [generatingQuotation, setGeneratingQuotation] = useState(false);
   const [bookingSuccess, setBookingSuccess] = useState(null); // { bookingNumber, bookingId }
   const [enquirySuccess, setEnquirySuccess] = useState(null); // { enquiryNumber, id }
   const [offHoursModalOpen, setOffHoursModalOpen] = useState(false);
@@ -993,20 +993,33 @@ export default function BookingForm({
     );
   }
 
-  if (showQuotation) {
-    return (
-      <QuotationView
-        venue={venue}
-        formData={formData}
-        selectedAmenities={selectedAmenities}
-        quantities={quantities}
-        calculatedPrice={calculatedPrice}
-        onClose={() => setShowQuotation(false)}
-        onConfirm={handleSubmit}
-        token={token}
-      />
-    );
-  }
+  const handleGenerateQuotation = async () => {
+    if (!formData.bookingType || !formData.bookingDate || !formData.startTime || !formData.endTime || !formData.guestCount || !formData.acceptTerms) {
+      toast.error('Please fill all required fields and accept terms');
+      return;
+    }
+    const guestCount = Number(formData.guestCount);
+    if (!Number.isFinite(guestCount) || guestCount < 1) {
+      toast.error('Please enter a valid guest count');
+      return;
+    }
+    if (capacityLimit && guestCount > capacityLimit) {
+      toast.error(`Guest count cannot exceed ${capacityLimit}`);
+      return;
+    }
+    setGeneratingQuotation(true);
+    try {
+      await downloadDirectVenueQuotationPdf({
+        venue,
+        formData,
+        pricing: calculatedPrice,
+        platformSettings,
+        token
+      });
+    } finally {
+      setGeneratingQuotation(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-[150] bg-white dark:bg-slate-950 overflow-y-auto">
@@ -1027,7 +1040,7 @@ export default function BookingForm({
       </div>
 
       {/* Form Content - Scrollable */}
-      <form onSubmit={(e) => { e.preventDefault(); setShowQuotation(true); }} className="max-w-4xl mx-auto px-4 py-6 md:px-6 md:py-8">
+      <form onSubmit={(e) => { e.preventDefault(); handleGenerateQuotation(); }} className="max-w-4xl mx-auto px-4 py-6 md:px-6 md:py-8">
         <div className="space-y-6">
 
           {/* Off-hours banner */}
@@ -1622,31 +1635,25 @@ export default function BookingForm({
           </button>
           <button 
             type="button"
-            onClick={() => {
-              if (!formData.bookingType || !formData.bookingDate || !formData.startTime || !formData.endTime || !formData.guestCount || !formData.acceptTerms) {
-                toast.error('Please fill all required fields and accept terms');
-                return;
-              }
-              const guestCount = Number(formData.guestCount);
-              if (!Number.isFinite(guestCount) || guestCount < 1) {
-                toast.error('Please enter a valid guest count');
-                return;
-              }
-              if (capacityLimit && guestCount > capacityLimit) {
-                toast.error(`Guest count cannot exceed ${capacityLimit}`);
-                return;
-              }
-              setShowQuotation(true);
-            }}
-            disabled={!calculatedPrice.total}
+            onClick={handleGenerateQuotation}
+            disabled={!calculatedPrice.total || generatingQuotation}
             className={`flex-1 px-6 py-3 rounded-xl text-base font-semibold flex items-center justify-center gap-2 transition-all ${
-              !calculatedPrice.total 
+              !calculatedPrice.total || generatingQuotation
                 ? 'bg-gray-300 cursor-not-allowed' 
                 : 'bg-white dark:bg-slate-800 border-2 border-primary-500 text-primary-600 hover:bg-primary-50 dark:hover:bg-primary-900/20'
             }`}
           >
-            <CheckCircle className="w-5 h-5" />
-            Generate Quotation
+            {generatingQuotation ? (
+              <>
+                <div className="w-4 h-4 border-2 border-primary-500 border-t-transparent rounded-full animate-spin"></div>
+                Generating PDF...
+              </>
+            ) : (
+              <>
+                <CheckCircle className="w-5 h-5" />
+                Generate Quotation
+              </>
+            )}
           </button>
           <button 
             type="submit"
