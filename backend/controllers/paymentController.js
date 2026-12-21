@@ -11,7 +11,7 @@ const User = require('../models/User');
 const { calculateServiceConfirmationDeadline } = require('../utils/confirmationDeadline');
 const { handleRefundWebhook, verifyWebhookSignature } = require('../utils/refundHelper');
 const { checkVenueSlotAvailability, acquireVenueBookingHold, settleVenueBookingHold } = require('../utils/bookingAvailabilityHelper');
-const { computeAuthoritativeVenueCheckout } = require('../utils/venuePricing');
+const { computeAuthoritativeVenueCheckout, getCapacityLimit } = require('../utils/venuePricing');
 const { computeAuthoritativeServiceCheckout } = require('../utils/servicePricing');
 
 const getHeaderValue = (req, headerName) => {
@@ -75,6 +75,15 @@ exports.createOrder = async (req, res) => {
         return res.status(400).json({
           success: false,
           message: 'Online bookings are temporarily paused for this venue. Please contact support or try later.'
+        });
+      }
+      const incomingGuests = Number(bookingPayload.customerDetails?.guestCount ?? bookingPayload.guestCount ?? bookingPayload.guests);
+      const capacityLimit = getCapacityLimit(venueDoc.capacity);
+      if (capacityLimit && Number.isFinite(incomingGuests) && incomingGuests > capacityLimit) {
+        return res.status(400).json({
+          success: false,
+          code: 'CAPACITY_EXCEEDED',
+          message: `Guest count (${incomingGuests}) cannot exceed maximum venue capacity (${capacityLimit}).`
         });
       }
       const avail = await checkVenueSlotAvailability({

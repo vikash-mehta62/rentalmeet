@@ -246,8 +246,22 @@ router.get('/ambassador/:id', protect, authorize('admin', 'subadmin', 'ambassado
 // 11. Service Quotation PDF (Sheet 07 Service)
 router.post('/service-quotation', optionalAuth, async (req, res) => {
   try {
-    const buf = await generateServiceQuotationPdf(req.body || {});
-    return sendPdf(res, buf, `Service-Quotation-${req.body?.quotationNumber || 'RentalMeet'}.pdf`);
+    const payload = { ...(req.body || {}) };
+    if (payload.serviceId && (!payload.vendorCompany || !payload.serviceTitle || payload.serviceName === 'RentalMeet Event Service')) {
+      try {
+        const svc = await VendorService.findById(payload.serviceId).populate('vendor', 'name companyName').lean();
+        if (svc) {
+          payload.serviceTitle = payload.serviceTitle || svc.title;
+          payload.serviceName = svc.title || payload.serviceName;
+          payload.vendorCompany = payload.vendorCompany || svc.vendor?.companyName || svc.companyName || svc.vendor?.name || svc.title;
+          payload.vendorName = payload.vendorName || svc.vendor?.name || svc.companyName || '';
+          payload.serviceCategory = payload.serviceCategory || svc.category || '';
+          payload.city = payload.city || svc.city || '';
+        }
+      } catch (_) {}
+    }
+    const buf = await generateServiceQuotationPdf(payload);
+    return sendPdf(res, buf, `Service-Quotation-${payload.quotationNumber || 'RentalMeet'}.pdf`);
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }

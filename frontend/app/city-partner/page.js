@@ -15,7 +15,7 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 const KEY_ADVANTAGES = [
   { icon: Lock, title: 'Exclusive City Territory', desc: 'One authorised partner holds officially allocated territory rights per approved city or district.' },
   { icon: Users, title: 'Field Team & Ambassadors', desc: 'Recruit & manage local acquisition executives with isolated member-level tracking.' },
-  { icon: TrendingUp, title: 'Dual Revenue Share', desc: 'Earn 30% on Booking Platform Fees plus 20% on every Paid Subscription.' },
+  { icon: TrendingUp, title: 'Dual Revenue Share', desc: 'Earn revenue on Booking Platform Fees and Paid Subscription.' },
   { icon: ShieldCheck, title: 'Refundable Security Deposit', desc: 'Franchise security deposit remains refundable under the executed partner agreement.' }
 ];
 

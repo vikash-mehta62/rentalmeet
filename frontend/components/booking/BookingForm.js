@@ -7,7 +7,7 @@ import toast from 'react-hot-toast';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { 
-  Clock, IndianRupee, X, CheckCircle, Send, Car
+  Clock, IndianRupee, X, CheckCircle, Send
 } from 'lucide-react';
 import Image from 'next/image';
 import QuotationView from './QuotationView';
@@ -180,7 +180,11 @@ export default function BookingForm({
     customerEmail: initialEnquiryData?.customerDetails?.email || user?.email || '',
     customerPhone: initialEnquiryData?.customerDetails?.phone || user?.phone || '',
     eventType: initialEnquiryData?.customerDetails?.eventType || '',
-    guestCount: initialData?.guestCount || initialEnquiryData?.customerDetails?.guestCount || '',
+    guestCount: (() => {
+      const raw = initialData?.guestCount || initialEnquiryData?.customerDetails?.guestCount || '';
+      if (!raw || !capacityLimit) return raw;
+      return Math.min(Number(raw), capacityLimit) || raw;
+    })(),
     specialRequirements: initialEnquiryData?.customerDetails?.specialRequirements || initialEnquiryData?.notes || '',
     pricingModel: initialData?.pricingModel || venue?.pricing?.selectedPricingModels?.[0] || 'Rent with Amenities',
     perPaxPackage: initialData?.perPaxPackage || 'withoutFood',
@@ -191,8 +195,6 @@ export default function BookingForm({
         ? venue.pricing.customPricing.packages[0]
         : null
     ),
-    parkingCars: initialData?.parkingCars || 0,
-    parkingTwoWheelers: initialData?.parkingTwoWheelers || 0,
     acceptTerms: false
   });
 
@@ -263,9 +265,7 @@ export default function BookingForm({
         isWeekend: isWeekendDate(initialData.date),
         pricingModel: initialData.pricingModel || prev.pricingModel,
         perPaxPackage: initialData.perPaxPackage || prev.perPaxPackage,
-        selectedSpace: initialData.selectedSpace !== undefined ? initialData.selectedSpace : prev.selectedSpace,
-        parkingCars: initialData.parkingCars || prev.parkingCars,
-        parkingTwoWheelers: initialData.parkingTwoWheelers || prev.parkingTwoWheelers
+        selectedSpace: initialData.selectedSpace !== undefined ? initialData.selectedSpace : prev.selectedSpace
       }));
     }
   }, [initialEnquiryData, initialData]);
@@ -316,22 +316,6 @@ export default function BookingForm({
     });
   };
 
-  // Calculate parking charges
-  const calculateParkingCharges = () => {
-    const pd = venue?.location?.parkingDetails;
-    if (!pd || pd.type === 'None') return 0;
-    let charges = 0;
-    const cars = Number(formData.parkingCars || 0);
-    const twoWheelers = Number(formData.parkingTwoWheelers || 0);
-    if (cars > 0 && (pd.type === 'Paid' || Number(pd.carCharges || 0) > 0)) {
-      charges += cars * Number(pd.carCharges || 0);
-    }
-    if (twoWheelers > 0 && (pd.type === 'Paid' || Number(pd.twoWheelerCharges || 0) > 0)) {
-      charges += twoWheelers * Number(pd.twoWheelerCharges || 0);
-    }
-    return charges;
-  };
-
   // Calculate amenities total using shared helper (supports all categories & key formats)
   const calculateAmenitiesTotal = () => calculateSelectedAmenitiesTotal(selectedAmenities, quantities);
 
@@ -339,7 +323,6 @@ export default function BookingForm({
   useEffect(() => {
     if (formData.bookingType || formData.pricingModel === 'Per Pax') {
       const basePrice = calculateBasePrice(formData.bookingType, formData.isWeekend, formData.duration);
-      const parkingCharges = calculateParkingCharges();
       const amenitiesTotal = calculateAmenitiesTotal();
       const subtotal = basePrice + amenitiesTotal;
       const {
@@ -393,7 +376,6 @@ export default function BookingForm({
       setCalculatedPrice({
         basePrice,
         amenitiesTotal,
-        parkingCharges,
         subtotal,
         durationHours: Math.max(1, parseInt(formData.duration) || 1),
         netSubtotal,
@@ -434,7 +416,7 @@ export default function BookingForm({
         total: couponDiscount > 0 ? Math.max(1, roundMoney(total - couponDiscount)) : total
       });
     }
-  }, [formData.bookingType, formData.duration, formData.isWeekend, formData.bookingDate, formData.endDate, formData.pricingModel, formData.perPaxPackage, formData.selectedSpace, formData.guestCount, formData.parkingCars, formData.parkingTwoWheelers, selectedAmenities, quantities, platformSettings, venue, appliedCoupon]);
+  }, [formData.bookingType, formData.duration, formData.isWeekend, formData.bookingDate, formData.endDate, formData.pricingModel, formData.perPaxPackage, formData.selectedSpace, formData.guestCount, selectedAmenities, quantities, platformSettings, venue, appliedCoupon]);
 
   const checkIfWeekend = (dateString) => {
     return isWeekendDate(dateString);
@@ -442,7 +424,23 @@ export default function BookingForm({
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
-    
+
+    if (name === 'guestCount') {
+      if (value === '') {
+        setFormData(prev => ({ ...prev, guestCount: '' }));
+        return;
+      }
+      const parsed = parseInt(value, 10);
+      if (Number.isNaN(parsed) || parsed < 0) return;
+      if (capacityLimit && parsed > capacityLimit) {
+        toast.error(`Maximum venue capacity is ${capacityLimit} guests`, { id: 'guest-capacity-limit' });
+        setFormData(prev => ({ ...prev, guestCount: capacityLimit }));
+        return;
+      }
+      setFormData(prev => ({ ...prev, guestCount: parsed }));
+      return;
+    }
+
     // If start time changes, recalculate end time based on duration
     if (name === 'startTime' && formData.duration) {
       const newEndTime = calculateEndTime(value, formData.duration);
@@ -726,11 +724,7 @@ export default function BookingForm({
 
     try {
       // Prepare amenities with quantities and prices using shared builder
-      const amenitiesWithDetails = buildSelectedAmenitiesPayload(selectedAmenities, quantities, {
-        cars: Number(formData.parkingCars || 0),
-        twoWheelers: Number(formData.parkingTwoWheelers || 0),
-        charges: calculatedPrice.parkingCharges || 0
-      });
+      const amenitiesWithDetails = buildSelectedAmenitiesPayload(selectedAmenities, quantities);
 
       const isMultiDayFullDay = formData.bookingType === 'fullday' && formData.pricingModel !== 'Per Pax';
       const resolvedEndDate = isMultiDayFullDay && formData.endDate ? formData.endDate : formData.bookingDate;
@@ -754,7 +748,6 @@ export default function BookingForm({
         selectedAmenities: amenitiesWithDetails,
         priceBreakdown: {
           ...calculatedPrice,
-          parkingCharges: calculatedPrice.parkingCharges || 0,
           pricingModel: formData.pricingModel,
           perPaxPackage: formData.perPaxPackage,
           selectedSpace: formData.selectedSpace || null,
@@ -810,7 +803,6 @@ export default function BookingForm({
         estimatedAmount: calculatedPrice.total,
         priceBreakdown: {
           ...calculatedPrice,
-          parkingCharges: calculatedPrice.parkingCharges || 0,
           pricingModel: formData.pricingModel,
           perPaxPackage: formData.perPaxPackage,
           guestCount: Number(formData.guestCount),
@@ -1402,70 +1394,6 @@ export default function BookingForm({
             );
           })()}
 
-          {/* Parking Requirements (if venue offers parking) */}
-          {venue.location?.parkingDetails && venue.location.parkingDetails.type && venue.location.parkingDetails.type !== 'None' && (() => {
-            const pd = venue.location.parkingDetails;
-            const isPaid = pd.type === 'Paid';
-            return (
-              <div className="bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <Car className="w-5 h-5 text-primary-500" />
-                    <h4 className="font-semibold text-sm text-dark-800 dark:text-slate-100">
-                      Vehicle Parking ({pd.type})
-                    </h4>
-                  </div>
-                  {isPaid ? (
-                    <span className="text-xs bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 px-2.5 py-0.5 rounded-full font-medium">Chargeable Parking</span>
-                  ) : (
-                    <span className="text-xs bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300 px-2.5 py-0.5 rounded-full font-medium">{pd.type} Parking</span>
-                  )}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Cars {isPaid || Number(pd.carCharges || 0) > 0 ? `(₹${pd.carCharges || 0} / vehicle)` : '(Free)'}
-                      {pd.carsCapacity > 0 && <span className="text-slate-400 ml-1">Capacity: {pd.carsCapacity}</span>}
-                    </label>
-                    <input
-                      type="number"
-                      name="parkingCars"
-                      min="0"
-                      max={pd.carsCapacity || undefined}
-                      value={formData.parkingCars || 0}
-                      onChange={handleChange}
-                      className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                      placeholder="Number of cars"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Two-Wheelers {isPaid || Number(pd.twoWheelerCharges || 0) > 0 ? `(₹${pd.twoWheelerCharges || 0} / vehicle)` : '(Free)'}
-                      {pd.twoWheelerCapacity > 0 && <span className="text-slate-400 ml-1">Capacity: {pd.twoWheelerCapacity}</span>}
-                    </label>
-                    <input
-                      type="number"
-                      name="parkingTwoWheelers"
-                      min="0"
-                      max={pd.twoWheelerCapacity || undefined}
-                      value={formData.parkingTwoWheelers || 0}
-                      onChange={handleChange}
-                      className="w-full px-3 py-2 text-sm border border-gray-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                      placeholder="Number of two-wheelers"
-                    />
-                  </div>
-                </div>
-
-                {isPaid && (
-                  <div className="mt-3 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
-                    <span>ℹ️</span>
-                    <span><strong>Parking charges are payable directly at the venue:</strong> Parking fee will be paid on-spot to the venue management during your event and is <u>not charged online</u> in this booking.</span>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
           {/* Customer Details */}
           <div className="border-t pt-6 border-gray-200 dark:border-slate-800">
             <h3 className="text-lg font-bold mb-4 text-dark-800 dark:text-slate-100">Your Details</h3>
@@ -1492,9 +1420,23 @@ export default function BookingForm({
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-semibold mb-2 dark:text-slate-200">Guest Count *</label>
-                <input type="number" name="guestCount" value={formData.guestCount} onChange={handleChange} min="1" max={capacityLimit || undefined} className="w-full px-4 py-3 text-sm border rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 border-gray-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" required />
-                <p className="text-xs text-gray-500 dark:text-slate-400 mt-1">Capacity: {venue.capacity}</p>
+                <label className="block text-sm font-semibold mb-2 dark:text-slate-200">
+                  Guest Count * {capacityLimit ? <span className="text-xs font-normal text-amber-600 dark:text-amber-400">(Max: {capacityLimit} guests)</span> : null}
+                </label>
+                <input
+                  type="number"
+                  name="guestCount"
+                  value={formData.guestCount}
+                  onChange={handleChange}
+                  min="1"
+                  max={capacityLimit || undefined}
+                  placeholder={capacityLimit ? `1 - ${capacityLimit}` : 'Enter guest count'}
+                  className="w-full px-4 py-3 text-sm border rounded-lg focus:ring-2 focus:ring-primary-500 bg-white dark:bg-slate-800 border-gray-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  required
+                />
+                <p className="text-xs text-gray-500 dark:text-slate-400 mt-1">
+                  Capacity: {venue.capacity}{capacityLimit ? ` • Cannot exceed ${capacityLimit} guests` : ''}
+                </p>
               </div>
               <div>
                 <label className="block text-sm font-semibold mb-2 dark:text-slate-200">Special Requirements</label>
@@ -1521,12 +1463,6 @@ export default function BookingForm({
                 <div className="flex justify-between">
                   <span>Amenities & Services:</span>
                   <span className="font-semibold">₹{calculatedPrice.amenitiesTotal.toLocaleString()}</span>
-                </div>
-              )}
-              {calculatedPrice.parkingCharges > 0 && (
-                <div className="flex justify-between items-center text-xs p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                  <span>Estimated Parking Fee <span className="text-[10px] block text-amber-700 dark:text-amber-400">(Payable directly at venue)</span>:</span>
-                  <span className="font-semibold">₹{calculatedPrice.parkingCharges.toLocaleString()} <span className="font-normal text-[10px]">(On-Spot)</span></span>
                 </div>
               )}
               <div className="flex justify-between border-t pt-2">
@@ -1641,16 +1577,21 @@ export default function BookingForm({
 
           {/* Terms & Conditions */}
           {terms && (
-            <div className="bg-gray-50 dark:bg-slate-800/40 rounded-xl p-6 border border-gray-200 dark:border-slate-700">
-              <h3 className="text-base font-bold text-gray-900 dark:text-slate-100 mb-4">Terms & Conditions:</h3>
-              <ul className="space-y-2 text-sm text-gray-700 dark:text-slate-300">
-                {terms.bookingTerms?.map((term, index) => (
-                  <li key={index} className="flex gap-2">
-                    <span className="text-primary-500 font-bold flex-shrink-0">•</span>
-                    <span>{term.point}</span>
-                  </li>
-                ))}
-              </ul>
+            <div className="bg-gray-50 dark:bg-slate-800/40 rounded-xl p-5 border border-gray-200 dark:border-slate-700">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-base font-bold text-gray-900 dark:text-slate-100">Terms & Conditions:</h3>
+                <span className="text-[11px] text-gray-400 font-medium">Scroll to read</span>
+              </div>
+              <div className="max-h-44 overflow-y-auto pr-2">
+                <ul className="space-y-2 text-sm text-gray-700 dark:text-slate-300">
+                  {terms.bookingTerms?.map((term, index) => (
+                    <li key={index} className="flex gap-2">
+                      <span className="text-primary-500 font-bold flex-shrink-0">•</span>
+                      <span>{term.point}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
           )}
 

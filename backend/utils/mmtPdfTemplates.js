@@ -712,11 +712,17 @@ async function generateMmtQuotationPdf(q = {}, isService = false) {
           </div>
         </div>
         <div class="info-card">
-          <div class="label">${isService ? 'Quoted Service' : 'Quoted Venue'}</div>
+          <div class="label">${isService ? 'Quoted Service & Vendor' : 'Quoted Venue'}</div>
           <div class="kv-list">
-            <div class="kv-row"><span>Name</span><span>${esc(q.venueName || q.serviceName || q.venue?.businessName || 'RentalMeet Partner')}</span></div>
+            ${isService ? `
+              <div class="kv-row"><span>Service</span><span>${esc(q.serviceTitle || q.serviceName || q.venueName || 'Vendor Service')}</span></div>
+              <div class="kv-row"><span>Vendor / Company</span><span>${esc(q.vendorCompany || q.companyName || q.vendorName || q.serviceName || 'RentalMeet Vendor')}</span></div>
+              ${q.serviceCategory ? `<div class="kv-row"><span>Category</span><span>${esc(q.serviceCategory)}</span></div>` : ''}
+            ` : `
+              <div class="kv-row"><span>Name</span><span>${esc(q.venueName || q.serviceName || q.venue?.businessName || 'RentalMeet Partner')}</span></div>
+            `}
             <div class="kv-row"><span>Proposed Date</span><span>${esc(fmtDateIST(q.eventDate || q.bookingDate))}</span></div>
-            <div class="kv-row"><span>Slot / City</span><span>${esc(q.slotLabel || q.city || 'India')}</span></div>
+            <div class="kv-row"><span>${isService ? 'Location' : 'Slot / City'}</span><span>${esc(q.slotLabel || q.city || 'India')}</span></div>
           </div>
         </div>
       </div>

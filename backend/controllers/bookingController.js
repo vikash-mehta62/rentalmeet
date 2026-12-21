@@ -6,7 +6,7 @@ const Coupon = require('../models/Coupon');
 const PlatformSettings = require('../models/PlatformSettings');
 const { getCityCode, getStateCode } = require('../utils/cityCodes');
 const { calculateVenueConfirmationDeadline } = require('../utils/confirmationDeadline');
-const { calculateVenueBookingPrice, computeAuthoritativeVenueCheckout, calculateVenueOwnerPayout, numberOr, isOnlineBookingOpen, formatTime12Hour, buildBookingDateSequence, toDateKey } = require('../utils/venuePricing');
+const { calculateVenueBookingPrice, computeAuthoritativeVenueCheckout, calculateVenueOwnerPayout, getCapacityLimit, numberOr, isOnlineBookingOpen, formatTime12Hour, buildBookingDateSequence, toDateKey } = require('../utils/venuePricing');
 const { checkVenueSlotAvailability, settleVenueBookingHold } = require('../utils/bookingAvailabilityHelper');
 const { normalizeRefundAttempt } = require('../utils/refundHelper');
 const { sendBookingNotifications } = require('../utils/bookingNotificationHelper');
@@ -45,13 +45,6 @@ const generateBookingNumber = async (venue) => {
   const bookingNumber = `${stateCode}${cityCode}${year}${venueTypeCode}${sequenceStr}`;
   
   return bookingNumber;
-};
-
-const getCapacityLimit = (capacity) => {
-  const text = String(capacity || '').trim();
-  if (!text || text.toLowerCase().includes('more than')) return null;
-  const values = text.match(/\d+/g)?.map(Number).filter(Number.isFinite) || [];
-  return values.length ? Math.max(...values) : null;
 };
 
 const getSnapshotPlatformFeeConfig = (priceBreakdown = {}) => {

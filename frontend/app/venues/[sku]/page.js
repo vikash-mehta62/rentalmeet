@@ -242,6 +242,7 @@ function VenueDetailContent() {
   
   const capacityLimit = (() => {
     const text = String(venue?.capacity || '').trim();
+    if (!text || text.toLowerCase().includes('more than')) return null;
     const values = text.match(/\d+/g)?.map(Number).filter(Number.isFinite) || [];
     return values.length ? Math.max(...values) : null;
   })();
@@ -2956,48 +2957,67 @@ function VenueDetailContent() {
                           const activeCfg = resolvePerPaxPackageConfig(quickBooking.perPaxPackage);
                           return (
                             <>
-                              <div className="flex justify-between items-center mb-1">
-                                <label className="block text-xs font-semibold text-gray-700 dark:text-slate-200">
-                                  Number of Guests (Pax)
-                                </label>
-                                <span className="text-[10px] text-slate-500 font-medium">Min: {activeCfg.minPax} pax</span>
-                              </div>
-                              <div className="flex items-center">
-                                <button
-                                  type="button"
-                                  onClick={() => setQuickBooking(prev => ({
-                                    ...prev,
-                                    guestCount: Math.max(activeCfg.minPax, (parseInt(prev.guestCount) || activeCfg.minPax) - 5)
-                                  }))}
-                                  className="px-3 py-1.5 border border-gray-300 dark:border-slate-700 rounded-l-lg bg-gray-50 dark:bg-slate-800 text-gray-700 dark:text-slate-300 hover:bg-gray-100 font-bold text-xs"
-                                >
-                                  -5
-                                </button>
-                                <input
-                                  type="number"
-                                  min={activeCfg.minPax}
-                                  max={capacityLimit || 5000}
-                                  value={quickBooking.guestCount || activeCfg.minPax}
-                                  onChange={(e) => {
-                                    const val = parseInt(e.target.value);
-                                    setQuickBooking(prev => ({
+                                <div className="flex justify-between items-center mb-1">
+                                  <label className="block text-xs font-semibold text-gray-700 dark:text-slate-200">
+                                    Number of Guests (Pax)
+                                  </label>
+                                  <span className="text-[10px] text-slate-500 font-medium">
+                                    Min: {activeCfg.minPax}{capacityLimit ? ` • Max: ${capacityLimit}` : ''} pax
+                                  </span>
+                                </div>
+                                <div className="flex items-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => setQuickBooking(prev => ({
                                       ...prev,
-                                      guestCount: isNaN(val) ? '' : Math.max(1, val)
-                                    }));
-                                  }}
-                                  className="w-full text-center py-1.5 border-y border-gray-300 dark:border-slate-700 text-xs font-bold text-gray-900 dark:text-slate-100 bg-white dark:bg-slate-800"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => setQuickBooking(prev => ({
-                                    ...prev,
-                                    guestCount: (parseInt(prev.guestCount) || activeCfg.minPax) + 5
-                                  }))}
-                                  className="px-3 py-1.5 border border-gray-300 dark:border-slate-700 rounded-r-lg bg-gray-50 dark:bg-slate-800 text-gray-700 dark:text-slate-300 hover:bg-gray-100 font-bold text-xs"
-                                >
-                                  +5
-                                </button>
-                              </div>
+                                      guestCount: Math.max(activeCfg.minPax, (parseInt(prev.guestCount) || activeCfg.minPax) - 5)
+                                    }))}
+                                    className="px-3 py-1.5 border border-gray-300 dark:border-slate-700 rounded-l-lg bg-gray-50 dark:bg-slate-800 text-gray-700 dark:text-slate-300 hover:bg-gray-100 font-bold text-xs"
+                                  >
+                                    -5
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min={activeCfg.minPax}
+                                    max={capacityLimit || 5000}
+                                    value={quickBooking.guestCount === '' ? '' : (quickBooking.guestCount || activeCfg.minPax)}
+                                    onChange={(e) => {
+                                      if (e.target.value === '') {
+                                        setQuickBooking(prev => ({ ...prev, guestCount: '' }));
+                                        return;
+                                      }
+                                      const val = parseInt(e.target.value, 10);
+                                      if (Number.isNaN(val)) return;
+                                      if (capacityLimit && val > capacityLimit) {
+                                        toast.error(`Maximum venue capacity is ${capacityLimit} guests`, { id: 'quick-capacity-limit' });
+                                        setQuickBooking(prev => ({ ...prev, guestCount: capacityLimit }));
+                                        return;
+                                      }
+                                      setQuickBooking(prev => ({
+                                        ...prev,
+                                        guestCount: Math.max(1, val)
+                                      }));
+                                    }}
+                                    className="w-full text-center py-1.5 border-y border-gray-300 dark:border-slate-700 text-xs font-bold text-gray-900 dark:text-slate-100 bg-white dark:bg-slate-800"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(capacityLimit && (parseInt(quickBooking.guestCount) || activeCfg.minPax) >= capacityLimit)}
+                                    onClick={() => setQuickBooking(prev => {
+                                      const next = (parseInt(prev.guestCount) || activeCfg.minPax) + 5;
+                                      if (capacityLimit && next > capacityLimit) {
+                                        toast.error(`Maximum venue capacity is ${capacityLimit} guests`, { id: 'quick-capacity-limit' });
+                                      }
+                                      return {
+                                        ...prev,
+                                        guestCount: capacityLimit ? Math.min(capacityLimit, next) : next
+                                      };
+                                    })}
+                                    className="px-3 py-1.5 border border-gray-300 dark:border-slate-700 rounded-r-lg bg-gray-50 dark:bg-slate-800 text-gray-700 dark:text-slate-300 hover:bg-gray-100 font-bold text-xs disabled:opacity-40 disabled:cursor-not-allowed"
+                                  >
+                                    +5
+                                  </button>
+                                </div>
                             </>
                           );
                         })()}

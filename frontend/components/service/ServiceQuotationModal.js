@@ -28,7 +28,9 @@ export default function ServiceQuotationModal({ booking, svc, form, selectedDate
   const markDownloaded = (b, action = 'download') => {
     if (b?._id) {
       fetch(`${process.env.NEXT_PUBLIC_API_URL}/service-bookings/${b._id}/downloaded`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action })
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, callerEmail: form?.email || b?.customerInfo?.email || '' })
       }).catch(() => {});
     }
   };
@@ -191,6 +193,10 @@ export default function ServiceQuotationModal({ booking, svc, form, selectedDate
       if (platformFee > 0) {
         items.push({ label: `Platform Fee (${platformFeePct}%)`, detail: 'Facilitation + GST', base: platformFee, gst: platformFeeGst, amount: platformTotal });
       }
+      const resolvedServiceTitle = svc?.title || svc?.serviceName || svc?.name || 'Vendor Service';
+      const resolvedVendorCompany = svc?.vendor?.companyName || svc?.companyName || svc?.vendor?.name || resolvedServiceTitle;
+      const resolvedVendorName = svc?.vendor?.name || svc?.companyName || resolvedVendorCompany;
+
       await downloadBackendPdf({
         endpoint: '/service-quotation',
         method: 'POST',
@@ -200,9 +206,15 @@ export default function ServiceQuotationModal({ booking, svc, form, selectedDate
           customerPhone: form?.phone || 'N/A',
           customerEmail: form?.email || 'N/A',
           guestCount: form?.guestCount || 'N/A',
-          serviceName: svc?.serviceName || svc?.name || 'RentalMeet Event Service',
+          serviceId: svc?._id || currentBooking?.service || '',
+          serviceName: resolvedServiceTitle,
+          serviceTitle: resolvedServiceTitle,
+          serviceCategory: svc?.category || '',
+          vendorCompany: resolvedVendorCompany,
+          vendorName: resolvedVendorName,
+          eventType: form?.eventName || '',
           eventDate: selectedDate,
-          slotLabel: svc?.city || svc?.location?.city || 'India',
+          slotLabel: [svc?.city, svc?.state].filter(Boolean).join(', ') || 'India',
           city: svc?.city || svc?.location?.city || 'India',
           baseAmount: Number(subtotal || 0) + Number(platformFee || 0),
           gstAmount: Number(serviceCgst || 0) + Number(serviceSgst || 0) + Number(platformFeeGst || 0),

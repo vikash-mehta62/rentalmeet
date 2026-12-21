@@ -568,9 +568,35 @@ export default function BookingPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1">Number of Guests *</label>
-                  <input type="number" required min="1" max={capacityLimit || undefined} value={formData.guestCount} onChange={e => setFormData({...formData, guestCount: e.target.value})} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500" />
-                  <p className="text-xs text-gray-500 mt-1">Capacity: {venue.capacity}</p>
+                  <label className="block text-sm font-semibold text-gray-700 mb-1">
+                    Number of Guests * {capacityLimit ? <span className="text-xs font-normal text-amber-600">(Max: {capacityLimit} guests)</span> : null}
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    max={capacityLimit || undefined}
+                    value={formData.guestCount}
+                    onChange={e => {
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setFormData({ ...formData, guestCount: '' });
+                        return;
+                      }
+                      const parsed = parseInt(raw, 10);
+                      if (Number.isNaN(parsed) || parsed < 0) return;
+                      if (capacityLimit && parsed > capacityLimit) {
+                        toast.error(`Maximum venue capacity is ${capacityLimit} guests`, { id: 'page-capacity-limit' });
+                        setFormData({ ...formData, guestCount: capacityLimit });
+                        return;
+                      }
+                      setFormData({ ...formData, guestCount: parsed });
+                    }}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">
+                    Capacity: {venue.capacity}{capacityLimit ? ` • Cannot exceed ${capacityLimit} guests` : ''}
+                  </p>
                 </div>
               </div>
               <div className="mb-4">

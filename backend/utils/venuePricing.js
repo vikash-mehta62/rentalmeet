@@ -952,6 +952,13 @@ const calculateVenueOwnerPayout = (booking) => {
   return Math.round(Math.max(0, grossOwnerShare - ownerPlatformFeeTotal));
 };
 
+const getCapacityLimit = (capacity) => {
+  const text = String(capacity || '').trim();
+  if (!text || text.toLowerCase().includes('more than')) return null;
+  const values = text.match(/\d+/g)?.map(Number).filter(Number.isFinite) || [];
+  return values.length ? Math.max(...values) : null;
+};
+
 const isOnlineBookingOpen = (availability) => {
   if (!availability) return true;
 
@@ -1006,6 +1013,7 @@ module.exports = {
   computeAuthoritativeVenueCheckout,
   calculateAmenitiesTotal,
   calculateVenueOwnerPayout,
+  getCapacityLimit,
   isOnlineBookingOpen,
   formatTime12Hour
 };
