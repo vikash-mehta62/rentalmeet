@@ -72,20 +72,14 @@ exports.applyAmbassador = async (req, res) => {
     const applicantEmail = (email || personalInfo?.email || '').toLowerCase().trim();
     const applicantPhone = (phone || personalInfo?.mobileNumber || '').trim();
     const applicantName = (name || personalInfo?.fullName || '').trim();
-    const applicantGender = personalInfo?.gender;
+    const rawGender = String(personalInfo?.gender || 'Male').trim().toLowerCase();
+    const applicantGender = rawGender === 'female' ? 'Female' : rawGender === 'other' ? 'Other' : 'Male';
     const applicantAadhaar = personalInfo?.aadhaarNumber;
 
     if (!applicantName || !applicantEmail || !applicantPhone || !password) {
       return res.status(400).json({
         success: false,
         message: 'Full Name, Email, Phone, and Password are required'
-      });
-    }
-
-    if (!applicantGender) {
-      return res.status(400).json({
-        success: false,
-        message: 'Gender is required'
       });
     }
 
@@ -145,6 +139,7 @@ exports.applyAmbassador = async (req, res) => {
     }
 
     let user = existingAmbassadorUser;
+    const isNewlyCreatedUser = !user;
     if (!user) {
       // Generate unique User ID
       let userId;
@@ -184,15 +179,62 @@ exports.applyAmbassador = async (req, res) => {
       processedBankDetails.accountNumber = encrypt(processedBankDetails.accountNumber);
     }
 
-    // Create or update Ambassador Profile
-    let profile = await AmbassadorProfile.findOne({ user: user._id });
-    if (!profile) {
-      profile = new AmbassadorProfile({
-        user: user._id,
-        ambassadorId: generatedAmbId,
-        assignedLevel: 'LV.1',
-        badge: 'Bronze Explorer',
-        personalInfo: {
+    // Create or update Ambassador Profile (roll back new User if profile validation fails)
+    try {
+      let profile = await AmbassadorProfile.findOne({ user: user._id });
+      if (!profile) {
+        profile = new AmbassadorProfile({
+          user: user._id,
+          ambassadorId: generatedAmbId,
+          assignedLevel: 'LV.1',
+          badge: 'Bronze Explorer',
+          personalInfo: {
+            fullName: applicantName,
+            parentName: personalInfo?.parentName || '',
+            dateOfBirth: personalInfo?.dateOfBirth || '',
+            gender: applicantGender || 'Male',
+            mobileNumber: applicantPhone,
+            whatsAppNumber: applicantPhone,
+            email: applicantEmail,
+            aadhaarNumber: applicantAadhaar,
+            panNumber: personalInfo?.panNumber || ''
+          },
+          addressDetails: {
+            currentAddress: addressDetails?.currentAddress || '',
+            city: addressDetails?.city || '',
+            district: addressDetails?.district || '',
+            state: addressDetails?.state || '',
+            pincode: addressDetails?.pincode || '',
+            areaCoverage: addressDetails?.areaCoverage || addressDetails?.city || ''
+          },
+          professionalDetails: professionalDetails || {},
+          profileType: String(profileType || '').trim() || 'Venue Explorer (Part-Time)',
+          preferredWorkingArea: preferredWorkingArea || {},
+          venueNetwork: venueNetwork || {},
+          expectedPerformance: expectedPerformance || {},
+          bankDetails: processedBankDetails || {},
+          referralInfo: {
+            referredByAmbassadorId: referralCode || '',
+            referralCode: generatedAmbId
+          },
+          documents: {
+            passportPhoto: documents?.passportPhoto || '',
+            aadhaarFront: documents?.aadhaarFront || documents?.identityProof || '',
+            aadhaarBack: documents?.aadhaarBack || documents?.identityProofBack || '',
+            panCard: documents?.panCard || '',
+            identityProof: documents?.aadhaarFront || documents?.identityProof || '',
+            identityProofBack: documents?.aadhaarBack || documents?.identityProofBack || '',
+            identityProofType: 'Aadhaar',
+            bankProof: documents?.bankProof || '',
+            addressProof: documents?.addressProof || ''
+          },
+          declaration: declaration || { agreed: true, applicantSignatureName: applicantName, date: new Date() },
+          applicationStatus: 'pending' // Must be reviewed and approved by Admin before login!
+        });
+        await profile.save();
+      } else {
+        profile.ambassadorId = generatedAmbId;
+        profile.personalInfo = {
           fullName: applicantName,
           parentName: personalInfo?.parentName || '',
           dateOfBirth: personalInfo?.dateOfBirth || '',
@@ -202,77 +244,37 @@ exports.applyAmbassador = async (req, res) => {
           email: applicantEmail,
           aadhaarNumber: applicantAadhaar,
           panNumber: personalInfo?.panNumber || ''
-        },
-        addressDetails: {
-          currentAddress: addressDetails?.currentAddress || '',
-          city: addressDetails?.city || '',
-          district: addressDetails?.district || '',
-          state: addressDetails?.state || '',
-          pincode: addressDetails?.pincode || '',
-          areaCoverage: addressDetails?.areaCoverage || addressDetails?.city || ''
-        },
-        professionalDetails: professionalDetails || {},
-        profileType: profileType || 'Venue Explorer (Part-Time)',
-        preferredWorkingArea: preferredWorkingArea || {},
-        venueNetwork: venueNetwork || {},
-        expectedPerformance: expectedPerformance || {},
-        bankDetails: processedBankDetails || {},
-        referralInfo: {
-          referredByAmbassadorId: referralCode || '',
-          referralCode: generatedAmbId
-        },
-        documents: {
-          passportPhoto: documents?.passportPhoto || '',
-          aadhaarFront: documents?.aadhaarFront || documents?.identityProof || '',
-          aadhaarBack: documents?.aadhaarBack || documents?.identityProofBack || '',
-          panCard: documents?.panCard || '',
-          identityProof: documents?.aadhaarFront || documents?.identityProof || '',
-          identityProofBack: documents?.aadhaarBack || documents?.identityProofBack || '',
+        };
+        profile.addressDetails = { ...profile.addressDetails, ...addressDetails };
+        profile.professionalDetails = { ...profile.professionalDetails, ...professionalDetails };
+        profile.profileType = String(profileType || '').trim() || profile.profileType;
+        profile.preferredWorkingArea = { ...profile.preferredWorkingArea, ...preferredWorkingArea };
+        profile.venueNetwork = { ...profile.venueNetwork, ...venueNetwork };
+        profile.expectedPerformance = { ...profile.expectedPerformance, ...expectedPerformance };
+        if (processedBankDetails?.accountNumber) profile.bankDetails = processedBankDetails;
+        profile.documents = {
+          passportPhoto: documents?.passportPhoto || profile.documents?.passportPhoto || '',
+          aadhaarFront: documents?.aadhaarFront || documents?.identityProof || profile.documents?.aadhaarFront || '',
+          aadhaarBack: documents?.aadhaarBack || documents?.identityProofBack || profile.documents?.aadhaarBack || '',
+          panCard: documents?.panCard || profile.documents?.panCard || '',
+          identityProof: documents?.aadhaarFront || documents?.identityProof || profile.documents?.identityProof || '',
+          identityProofBack: documents?.aadhaarBack || documents?.identityProofBack || profile.documents?.identityProofBack || '',
           identityProofType: 'Aadhaar',
-          bankProof: documents?.bankProof || '',
-          addressProof: documents?.addressProof || ''
-        },
-        declaration: declaration || { agreed: true, applicantSignatureName: applicantName, date: new Date() },
-        applicationStatus: 'pending' // Must be reviewed and approved by Admin before login!
-      });
-      await profile.save();
-    } else {
-      profile.ambassadorId = generatedAmbId;
-      profile.personalInfo = {
-        fullName: applicantName,
-        parentName: personalInfo?.parentName || '',
-        dateOfBirth: personalInfo?.dateOfBirth || '',
-        gender: applicantGender || 'Male',
-        mobileNumber: applicantPhone,
-        whatsAppNumber: applicantPhone,
-        email: applicantEmail,
-        aadhaarNumber: applicantAadhaar,
-        panNumber: personalInfo?.panNumber || ''
-      };
-      profile.addressDetails = { ...profile.addressDetails, ...addressDetails };
-      profile.professionalDetails = { ...profile.professionalDetails, ...professionalDetails };
-      profile.profileType = profileType || profile.profileType;
-      profile.preferredWorkingArea = { ...profile.preferredWorkingArea, ...preferredWorkingArea };
-      profile.venueNetwork = { ...profile.venueNetwork, ...venueNetwork };
-      profile.expectedPerformance = { ...profile.expectedPerformance, ...expectedPerformance };
-      if (processedBankDetails?.accountNumber) profile.bankDetails = processedBankDetails;
-      profile.documents = {
-        passportPhoto: documents?.passportPhoto || profile.documents?.passportPhoto || '',
-        aadhaarFront: documents?.aadhaarFront || documents?.identityProof || profile.documents?.aadhaarFront || '',
-        aadhaarBack: documents?.aadhaarBack || documents?.identityProofBack || profile.documents?.aadhaarBack || '',
-        panCard: documents?.panCard || profile.documents?.panCard || '',
-        identityProof: documents?.aadhaarFront || documents?.identityProof || profile.documents?.identityProof || '',
-        identityProofBack: documents?.aadhaarBack || documents?.identityProofBack || profile.documents?.identityProofBack || '',
-        identityProofType: 'Aadhaar',
-        bankProof: documents?.bankProof || profile.documents?.bankProof || '',
-        addressProof: documents?.addressProof || profile.documents?.addressProof || ''
-      };
-      profile.applicationStatus = 'pending';
-      profile.referralInfo = {
-        referredByAmbassadorId: referralCode || profile.referralInfo?.referredByAmbassadorId || '',
-        referralCode: generatedAmbId
-      };
-      await profile.save();
+          bankProof: documents?.bankProof || profile.documents?.bankProof || '',
+          addressProof: documents?.addressProof || profile.documents?.addressProof || ''
+        };
+        profile.applicationStatus = 'pending';
+        profile.referralInfo = {
+          referredByAmbassadorId: referralCode || profile.referralInfo?.referredByAmbassadorId || '',
+          referralCode: generatedAmbId
+        };
+        await profile.save();
+      }
+    } catch (profileErr) {
+      if (isNewlyCreatedUser && user?._id) {
+        await User.deleteOne({ _id: user._id }).catch(() => {});
+      }
+      throw profileErr;
     }
 
     res.status(201).json({
@@ -283,7 +285,8 @@ exports.applyAmbassador = async (req, res) => {
     });
   } catch (error) {
     console.error('Ambassador Application error:', error);
-    res.status(500).json({
+    const statusCode = error?.name === 'ValidationError' ? 400 : 500;
+    res.status(statusCode).json({
       success: false,
       message: error.message || 'Error submitting Ambassador application'
     });

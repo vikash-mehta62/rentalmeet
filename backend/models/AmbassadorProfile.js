@@ -68,12 +68,7 @@ const ambassadorProfileSchema = new mongoose.Schema({
   // PART D: Ambassador Profile
   profileType: {
     type: String,
-    enum: [
-      'Venue Explorer (Part-Time)',
-      'Venue Champion',
-      'City Venue Partner',
-      'Full-Time Venue Acquisition Partner'
-    ],
+    trim: true,
     default: 'Venue Explorer (Part-Time)'
   },
   preferredWorkingArea: {
