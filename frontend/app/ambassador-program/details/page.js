@@ -75,19 +75,6 @@ const WORKFLOW_STEPS = [
   }
 ];
 
-const VENUE_CATEGORIES = [
-  'Banquet Halls',
-  'Hotels & Resorts',
-  'Conference Halls',
-  'Meeting Rooms',
-  'Training Centres',
-  'Co-Working Spaces',
-  'Marriage Gardens',
-  'Farm Houses',
-  'Auditoriums',
-  'Guest Houses & Party Lawns'
-];
-
 const FAQS = [
   {
     q: 'Is there any joining fee or security deposit to become a Venue Ambassador?',
@@ -110,7 +97,7 @@ const FAQS = [
 function AmbassadorDetailsInner() {
   const searchParams = useSearchParams();
   const [openFaq, setOpenFaq] = useState(0);
-  const { names: dynamicCategories } = useVenueTypes();
+  const { names: dynamicCategories, loading: categoriesLoading } = useVenueTypes();
 
   const forwardQuery = () => {
     const params = new URLSearchParams();
@@ -264,14 +251,23 @@ function AmbassadorDetailsInner() {
               Ambassadors can discover and onboard verified properties across any of RentalMeet&apos;s venue categories (not limited to hotels):
             </p>
             <div className="flex flex-wrap gap-2">
-              {(dynamicCategories.length > 0 ? dynamicCategories : VENUE_CATEGORIES).map((c) => (
-                <span
-                  key={c}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200"
-                >
-                  {c}
-                </span>
-              ))}
+              {categoriesLoading && dynamicCategories.length === 0 ? (
+                Array.from({ length: 12 }).map((_, idx) => (
+                  <span
+                    key={idx}
+                    className="h-7 w-24 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse"
+                  />
+                ))
+              ) : (
+                dynamicCategories.map((c) => (
+                  <span
+                    key={c}
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200"
+                  >
+                    {c}
+                  </span>
+                ))
+              )}
             </div>
           </div>
 

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { State, City } from 'country-state-city';
 import Navbar from '@/components/Navbar';
 import { useAuthStore } from '@/lib/store';
+import { useVenueTypes } from '@/lib/venueCategories';
 import {
   User,
   Mail,
@@ -29,22 +30,10 @@ import {
   Clock
 } from 'lucide-react';
 
-const VENUE_NETWORK_OPTIONS = [
-  { id: 'hotels', label: 'Hotels' },
-  { id: 'meetingRooms', label: 'Meeting Rooms' },
-  { id: 'conferenceHalls', label: 'Conference Halls' },
-  { id: 'trainingCentres', label: 'Training Centres' },
-  { id: 'coachingInstitutes', label: 'Coaching Institutes' },
-  { id: 'banquetHalls', label: 'Banquet Halls' },
-  { id: 'marriageGardens', label: 'Marriage Gardens' },
-  { id: 'farmHouses', label: 'Farm Houses' },
-  { id: 'coworkingSpaces', label: 'Coworking Spaces' },
-  { id: 'schoolsColleges', label: 'Schools / Colleges' }
-];
-
 export default function RegisterAmbassadorPage() {
   const router = useRouter();
   const { setAuth } = useAuthStore();
+  const { names: venueTypeNames, loading: venueTypesLoading } = useVenueTypes();
 
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -106,18 +95,7 @@ export default function RegisterAmbassadorPage() {
     stateCoverage: '',
 
     // Step 4: Venue Network & Performance
-    venueNetwork: {
-      hotels: false,
-      meetingRooms: false,
-      conferenceHalls: false,
-      trainingCentres: false,
-      coachingInstitutes: false,
-      banquetHalls: false,
-      marriageGardens: false,
-      farmHouses: false,
-      coworkingSpaces: false,
-      schoolsColleges: false
-    },
+    venueNetwork: {},
     venuesPerDay: '2-3 Venues',
     venuesPerMonth: '50-100 Venues',
     preferredWorkingTime: 'Flexible / Part-Time',
@@ -1050,21 +1028,34 @@ export default function RegisterAmbassadorPage() {
               <p className="text-xs text-slate-500">Do you have existing contacts with any of these venue types?</p>
               
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {VENUE_NETWORK_OPTIONS.map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => handleNetworkToggle(v.id)}
-                    className={`p-3 rounded-xl border text-xs font-semibold text-left transition-all flex items-center justify-between ${
-                      formData.venueNetwork[v.id]
-                        ? 'bg-primary-50 dark:bg-primary-950/40 border-primary-500 text-primary-700 dark:text-primary-300'
-                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <span>{v.label}</span>
-                    {formData.venueNetwork[v.id] ? <CheckCircle2 className="w-4 h-4 text-primary-600" /> : <div className="w-4 h-4 rounded-full border border-slate-300" />}
-                  </button>
-                ))}
+                {venueTypesLoading && venueTypeNames.length === 0 ? (
+                  Array.from({ length: 12 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 animate-pulse"
+                    />
+                  ))
+                ) : venueTypeNames.length > 0 ? (
+                  venueTypeNames.map((catName) => (
+                    <button
+                      key={catName}
+                      type="button"
+                      onClick={() => handleNetworkToggle(catName)}
+                      className={`p-3 rounded-xl border text-xs font-semibold text-left transition-all flex items-center justify-between ${
+                        formData.venueNetwork[catName]
+                          ? 'bg-primary-50 dark:bg-primary-950/40 border-primary-500 text-primary-700 dark:text-primary-300'
+                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <span>{catName}</span>
+                      {formData.venueNetwork[catName] ? <CheckCircle2 className="w-4 h-4 text-primary-600 shrink-0" /> : <div className="w-4 h-4 rounded-full border border-slate-300 shrink-0" />}
+                    </button>
+                  ))
+                ) : (
+                  <p className="col-span-full text-xs text-slate-500 py-2">
+                    No venue categories available at the moment.
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4">

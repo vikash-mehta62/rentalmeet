@@ -249,7 +249,8 @@ exports.applyAmbassador = async (req, res) => {
         profile.professionalDetails = { ...profile.professionalDetails, ...professionalDetails };
         profile.profileType = String(profileType || '').trim() || profile.profileType;
         profile.preferredWorkingArea = { ...profile.preferredWorkingArea, ...preferredWorkingArea };
-        profile.venueNetwork = { ...profile.venueNetwork, ...venueNetwork };
+        profile.venueNetwork = (venueNetwork && typeof venueNetwork === 'object') ? venueNetwork : {};
+        profile.markModified('venueNetwork');
         profile.expectedPerformance = { ...profile.expectedPerformance, ...expectedPerformance };
         if (processedBankDetails?.accountNumber) profile.bankDetails = processedBankDetails;
         profile.documents = {
@@ -839,8 +840,9 @@ exports.updateAmbassadorProfile = async (req, res) => {
     if (profileType) {
       profile.profileType = profileType;
     }
-    if (venueNetwork) {
-      profile.venueNetwork = { ...profile.venueNetwork, ...venueNetwork };
+    if (venueNetwork && typeof venueNetwork === 'object') {
+      profile.venueNetwork = { ...(profile.venueNetwork || {}), ...venueNetwork };
+      profile.markModified('venueNetwork');
     }
     if (bankDetails) {
       const processedBank = { ...bankDetails };

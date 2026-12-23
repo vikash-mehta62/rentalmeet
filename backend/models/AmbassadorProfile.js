@@ -77,18 +77,10 @@ const ambassadorProfileSchema = new mongoose.Schema({
     stateCoverage: { type: String }
   },
 
-  // PART E: Venue Network Information (contacts with)
+  // PART E: Venue Network Information (contacts with — dynamic venue categories)
   venueNetwork: {
-    hotels: { type: Boolean, default: false },
-    meetingRooms: { type: Boolean, default: false },
-    conferenceHalls: { type: Boolean, default: false },
-    trainingCentres: { type: Boolean, default: false },
-    coachingInstitutes: { type: Boolean, default: false },
-    banquetHalls: { type: Boolean, default: false },
-    marriageGardens: { type: Boolean, default: false },
-    farmHouses: { type: Boolean, default: false },
-    coworkingSpaces: { type: Boolean, default: false },
-    schoolsColleges: { type: Boolean, default: false }
+    type: mongoose.Schema.Types.Mixed,
+    default: {}
   },
 
   // PART F: Expected Performance
