@@ -15,6 +15,10 @@ const auditLogSchema = new mongoose.Schema({
       'BOOKING',
       'PAYMENT',
       'COUPON',
+      'SUBSCRIPTION',
+      'FINANCE',
+      'DISPUTE',
+      'RECONCILIATION',
       'SETTINGS',
       'SUBMISSION_ATTEMPT',
       'SYSTEM'

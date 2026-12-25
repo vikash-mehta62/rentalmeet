@@ -167,7 +167,9 @@ export default function AdminCityPartnersPage() {
 
   const [selectedApp, setSelectedApp] = useState(null);
   const [activateModal, setActivateModal] = useState(null);
-  const [activateForm, setActivateForm] = useState({ paymentReference: '', notes: '', depositReceived: true, partnerFeeReceived: true });
+  const [activateForm, setActivateForm] = useState({ paymentReference: '', notes: '', depositReceived: true, partnerFeeReceived: true, partnerFeeIncludeInRevenue: true, bondYears: 3, bondStartDate: new Date().toISOString().slice(0, 10) });
+  const [commercialModal, setCommercialModal] = useState(null);
+  const [commercialForm, setCommercialForm] = useState({ bondYears: 3, bondStartDate: '', bondEndDate: '', depositAmount: 0, depositStatus: 'received', depositRefundRef: '', depositRefundNote: '', partnerFeeAmount: 0, partnerFeeStatus: 'received', partnerFeeIncludeInRevenue: true, paymentReference: '' });
   const [activatedCreds, setActivatedCreds] = useState(null);
   const [acting, setActing] = useState(false);
 
@@ -252,6 +254,35 @@ export default function AdminCityPartnersPage() {
       }
     } catch {
       setFeedback({ error: 'Error updating status', success: '' });
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const handleUpdateCommercials = async (e) => {
+    e.preventDefault();
+    if (!commercialModal) return;
+    setActing(true);
+    setFeedback({ error: '', success: '' });
+    try {
+      const res = await fetch(`${API}/cvp/admin/partners/${commercialModal._id}/commercials`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(commercialForm)
+      });
+      const data = await res.json();
+      if (data.success) {
+        setFeedback({ success: data.message, error: '' });
+        setCommercialModal(null);
+        fetchAll();
+        if (detailData?.partner?._id === commercialModal._id) {
+          openPartnerDetail(commercialModal);
+        }
+      } else {
+        setFeedback({ error: data.message || 'Update failed', success: '' });
+      }
+    } catch {
+      setFeedback({ error: 'Error updating commercials', success: '' });
     } finally {
       setActing(false);
     }
@@ -1009,13 +1040,40 @@ export default function AdminCityPartnersPage() {
                         {/* Commercials & Targets */}
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-200">
                           <div><span className="text-slate-500 block">Organization / Type</span><strong>{detailData.partner.organizationName || detailData.partner.applicantType || '—'}</strong></div>
-                          <div><span className="text-slate-500 block">Franchise Deposit</span><strong>₹{(detailData.partner.depositAmount || 0).toLocaleString('en-IN')} ({detailData.partner.depositStatus})</strong></div>
-                          <div><span className="text-slate-500 block">Partner Activation Fee</span><strong>₹{(detailData.partner.partnerFeeAmount || 0).toLocaleString('en-IN')} ({detailData.partner.partnerFeeStatus})</strong></div>
+                          <div><span className="text-slate-500 block">3-Year Bond Tenure</span><strong>{detailData.partner.bondYears || 3} Years ({detailData.partner.bondStartDate ? new Date(detailData.partner.bondStartDate).toLocaleDateString('en-IN') : new Date(detailData.partner.activatedAt || detailData.partner.createdAt).toLocaleDateString('en-IN')} → {detailData.partner.bondEndDate ? new Date(detailData.partner.bondEndDate).toLocaleDateString('en-IN') : 'Auto +3Y'})</strong></div>
+                          <div><span className="text-slate-500 block">Refundable Security Deposit</span><strong>₹{(detailData.partner.depositAmount || 0).toLocaleString('en-IN')} ({detailData.partner.depositStatus})</strong></div>
+                          <div><span className="text-slate-500 block">Non-Refundable Partner Fee</span><strong>₹{(detailData.partner.partnerFeeAmount || 0).toLocaleString('en-IN')} ({detailData.partner.partnerFeeStatus}) • {detailData.partner.partnerFeeIncludeInRevenue !== false ? 'In Revenue' : 'Excluded'}</strong></div>
                           <div><span className="text-slate-500 block">Fee / Payment Ref</span><strong className="font-mono">{detailData.partner.paymentReference || '—'}</strong></div>
-                          <div><span className="text-slate-500 block">Revenue Share</span><strong>{detailData.partner.bookingSharePercent || 30}% Booking • {detailData.partner.subscriptionSharePercent || 20}% Sub</strong></div>
+                          <div><span className="text-slate-500 block">Commission Policy</span><strong>{detailData.partner.bookingSharePercent || 30}% Booking Fee Only • ₹0 Listing Fee</strong></div>
                           <div><span className="text-slate-500 block">Exclusive Territory</span><strong>{detailData.partner.isExclusive !== false ? 'Yes (Exclusive)' : 'Non-Exclusive'}</strong></div>
-                          <div><span className="text-slate-500 block">Assigned PIN Codes</span><strong>{detailData.partner.assignedPincodes?.length ? detailData.partner.assignedPincodes.join(', ') : 'All City PINs'}</strong></div>
                           <div><span className="text-slate-500 block">Monthly Targets</span><strong>{detailData.partner.monthlyTargets?.verifiedVenues || 0}V / {detailData.partner.monthlyTargets?.verifiedVendors || 0}S • {detailData.partner.monthlyTargets?.venueSubscriptions || 0}+{detailData.partner.monthlyTargets?.vendorSubscriptions || 0} Subs</strong></div>
+                        </div>
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const p = detailData.partner;
+                              const bStart = (p.bondStartDate || p.activatedAt || p.createdAt) ? new Date(p.bondStartDate || p.activatedAt || p.createdAt).toISOString().slice(0, 10) : '';
+                              const bEnd = p.bondEndDate ? new Date(p.bondEndDate).toISOString().slice(0, 10) : '';
+                              setCommercialModal(p);
+                              setCommercialForm({
+                                bondYears: p.bondYears || 3,
+                                bondStartDate: bStart,
+                                bondEndDate: bEnd,
+                                depositAmount: p.depositAmount || 0,
+                                depositStatus: p.depositStatus || 'pending',
+                                depositRefundRef: p.depositRefundRef || '',
+                                depositRefundNote: p.depositRefundNote || '',
+                                partnerFeeAmount: p.partnerFeeAmount || 0,
+                                partnerFeeStatus: p.partnerFeeStatus || 'pending',
+                                partnerFeeIncludeInRevenue: p.partnerFeeIncludeInRevenue !== false,
+                                paymentReference: p.paymentReference || ''
+                              });
+                            }}
+                            className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"
+                          >
+                            Edit 3-Year Bond, Deposit Refund &amp; Partner Fee
+                          </button>
                         </div>
 
                         {/* Checklist Badges */}
@@ -1158,12 +1216,28 @@ export default function AdminCityPartnersPage() {
                 <p className="text-xs text-slate-500">Territory: <strong>{activateModal.preferredCity}, {activateModal.preferredState}</strong> ({activateModal.tier})</p>
                 <label className="flex items-center gap-2 text-xs font-bold text-slate-700">
                   <input type="checkbox" checked={activateForm.depositReceived} onChange={(e) => setActivateForm({ ...activateForm, depositReceived: e.target.checked })} />
-                  Refundable Franchise Deposit Received
+                  Refundable Security Deposit Received (Liability)
                 </label>
                 <label className="flex items-center gap-2 text-xs font-bold text-slate-700">
-                  <input type="checkbox" checked={activateForm.partnerFeeReceived} onChange={(e) => setActivateForm({ ...activateForm, partnerFeeReceived: e.target.checked })} />
-                  One-Time Partner Fee Received
+                  <input type="checkbox" checked={activateForm.partnerFeeReceived} onChange={(e) => setActivateForm({ ...activateForm, partnerFeeReceived: e.target.checked, partnerFeeIncludeInRevenue: e.target.checked })} />
+                  Non-Refundable Partner Fee Received
                 </label>
+                {activateForm.partnerFeeReceived && (
+                  <label className="flex items-center gap-2 text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-xl border border-amber-200">
+                    <input type="checkbox" checked={activateForm.partnerFeeIncludeInRevenue} onChange={(e) => setActivateForm({ ...activateForm, partnerFeeIncludeInRevenue: e.target.checked })} />
+                    Add Non-Refundable Partner Fee to Finance Revenue
+                  </label>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-600 block mb-1">Bond Start Date</label>
+                    <input type="date" className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" value={activateForm.bondStartDate} onChange={(e) => setActivateForm({ ...activateForm, bondStartDate: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-600 block mb-1">Bond Years (Default 3)</label>
+                    <input type="number" min={1} max={10} className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" value={activateForm.bondYears} onChange={(e) => setActivateForm({ ...activateForm, bondYears: Number(e.target.value) })} />
+                  </div>
+                </div>
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">Payment / UTR Reference</label>
                   <input className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" value={activateForm.paymentReference} onChange={(e) => setActivateForm({ ...activateForm, paymentReference: e.target.value })} placeholder="UTR / Razorpay / Cheque ref" />
@@ -1172,6 +1246,75 @@ export default function AdminCityPartnersPage() {
                   <button type="button" onClick={() => setActivateModal(null)} className="px-4 py-2 text-xs font-bold text-slate-600">Cancel</button>
                   <button type="submit" disabled={acting} className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
                     {acting ? 'Activating...' : 'Approve & Create Partner ID'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Commercial & Bond Edit Modal */}
+          {commercialModal && (
+            <div className="fixed inset-0 z-[135] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+              <form onSubmit={handleUpdateCommercials} className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-3 shadow-2xl">
+                <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+                  <h3 className="text-base font-black text-slate-900">CVP 3-Year Bond &amp; Commercials — {commercialModal.partnerId}</h3>
+                  <button type="button" onClick={() => setCommercialModal(null)} className="p-1 text-slate-400"><X className="w-4 h-4" /></button>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">Bond Years</label>
+                    <input type="number" min={1} className="w-full px-2.5 py-2 rounded-xl border border-slate-300" value={commercialForm.bondYears} onChange={(e) => setCommercialForm({ ...commercialForm, bondYears: Number(e.target.value) })} />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">Bond Start Date</label>
+                    <input type="date" className="w-full px-2.5 py-2 rounded-xl border border-slate-300" value={commercialForm.bondStartDate} onChange={(e) => setCommercialForm({ ...commercialForm, bondStartDate: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">Bond End Date</label>
+                    <input type="date" className="w-full px-2.5 py-2 rounded-xl border border-slate-300" value={commercialForm.bondEndDate} onChange={(e) => setCommercialForm({ ...commercialForm, bondEndDate: e.target.value })} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">Refundable Deposit (₹)</label>
+                    <input type="number" className="w-full px-2.5 py-2 rounded-xl border border-slate-300" value={commercialForm.depositAmount} onChange={(e) => setCommercialForm({ ...commercialForm, depositAmount: Number(e.target.value) })} />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">Deposit Status</label>
+                    <select className="w-full px-2.5 py-2 rounded-xl border border-slate-300" value={commercialForm.depositStatus} onChange={(e) => setCommercialForm({ ...commercialForm, depositStatus: e.target.value })}>
+                      <option value="pending">Pending</option>
+                      <option value="received">Received (Held Liability)</option>
+                      <option value="refunded">Refunded to Partner</option>
+                    </select>
+                  </div>
+                </div>
+                {commercialForm.depositStatus === 'refunded' && (
+                  <div className="grid grid-cols-2 gap-2 text-xs bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
+                    <input placeholder="Refund UTR Reference *" className="px-2.5 py-2 rounded-lg border border-emerald-300 bg-white" value={commercialForm.depositRefundRef} onChange={(e) => setCommercialForm({ ...commercialForm, depositRefundRef: e.target.value })} />
+                    <input placeholder="Refund Note" className="px-2.5 py-2 rounded-lg border border-emerald-300 bg-white" value={commercialForm.depositRefundNote} onChange={(e) => setCommercialForm({ ...commercialForm, depositRefundNote: e.target.value })} />
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">Partner Fee (Non-Refundable ₹)</label>
+                    <input type="number" className="w-full px-2.5 py-2 rounded-xl border border-slate-300" value={commercialForm.partnerFeeAmount} onChange={(e) => setCommercialForm({ ...commercialForm, partnerFeeAmount: Number(e.target.value) })} />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">Partner Fee Status</label>
+                    <select className="w-full px-2.5 py-2 rounded-xl border border-slate-300" value={commercialForm.partnerFeeStatus} onChange={(e) => setCommercialForm({ ...commercialForm, partnerFeeStatus: e.target.value })}>
+                      <option value="pending">Pending</option>
+                      <option value="received">Received (Non-Refundable)</option>
+                    </select>
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-xs font-bold text-amber-800 bg-amber-50 p-2.5 rounded-xl border border-amber-200">
+                  <input type="checkbox" checked={commercialForm.partnerFeeIncludeInRevenue} onChange={(e) => setCommercialForm({ ...commercialForm, partnerFeeIncludeInRevenue: e.target.checked })} />
+                  Include Non-Refundable Partner Fee in Finance Revenue (Yes / No)
+                </label>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button type="button" onClick={() => setCommercialModal(null)} className="px-4 py-2 text-xs font-bold text-slate-600">Cancel</button>
+                  <button type="submit" disabled={acting} className="px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">
+                    {acting ? 'Saving...' : 'Save Commercials'}
                   </button>
                 </div>
               </form>

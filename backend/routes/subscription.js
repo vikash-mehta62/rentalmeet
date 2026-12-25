@@ -16,7 +16,8 @@ const {
   verifySubscriptionPayment,
   createAutopaySubscription,
   verifyAutopaySubscription,
-  cancelAutopaySubscription
+  cancelAutopaySubscription,
+  validateSubscriptionCoupon
 } = require('../controllers/subscriptionController');
 
 const resolveSubscriberScope = (req, res, next) => {
@@ -39,6 +40,7 @@ router.get('/plans', getPlans);
 // Private (Owner/owner_staff OR Vendor/vendor_staff)
 router.get('/my-status', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), resolveSubscriberScope, getOwnerSubscriptionStatus);
 router.get('/my-history', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, getOwnerSubscriptionHistory);
+router.post('/validate-coupon', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, validateSubscriptionCoupon);
 router.post('/create-order', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, createSubscriptionOrder);
 router.post('/verify', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, verifySubscriptionPayment);
 router.post('/verify-payment', protect, authorize('owner', 'owner_staff', 'vendor', 'vendor_staff'), checkSubscriberPermission, resolveSubscriberScope, verifySubscriptionPayment);

@@ -57,18 +57,28 @@ const cityPartnerSchema = new mongoose.Schema({
   organizationName: { type: String, trim: true, default: '' },
   applicantType: { type: String, trim: true, default: 'Individual' },
 
-  // Revenue Sharing Percentages
+  // Revenue Sharing Percentages (CVP earns 30% booking platform fee share within 3-Year Bond; Rs 0 listing payout)
   bookingSharePercent: { type: Number, default: 30 },
   subscriptionSharePercent: { type: Number, default: 20 },
+  listingPayoutEnabled: { type: Boolean, default: false },
 
-  // Commercial Deposit & Partner Fee
+  // 3-Year Bond Tenure (starts from partner start/activation date)
+  bondYears: { type: Number, default: 3, min: 1 },
+  bondStartDate: { type: Date, default: null },
+  bondEndDate: { type: Date, default: null },
+
+  // Commercial Deposit (Refundable Liability) & Partner Fee (Non-Refundable Revenue)
   depositAmount: { type: Number, default: 100000 },
   partnerFeeAmount: { type: Number, default: 25000 },
+  partnerFeeIncludeInRevenue: { type: Boolean, default: true },
   depositStatus: {
     type: String,
     enum: ['pending', 'received', 'refunded'],
     default: 'pending'
   },
+  depositRefundedAt: { type: Date, default: null },
+  depositRefundRef: { type: String, trim: true, default: '' },
+  depositRefundNote: { type: String, trim: true, default: '' },
   partnerFeeStatus: {
     type: String,
     enum: ['pending', 'received'],

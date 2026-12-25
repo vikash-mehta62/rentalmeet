@@ -200,6 +200,7 @@ const userSchema = new mongoose.Schema({
     employees:            { type: Boolean, default: false },
     subadmins:            { type: Boolean, default: false },
     expenses:             { type: Boolean, default: false },
+    finance:              { type: Boolean, default: false },
     revenue:              { type: Boolean, default: false },
     reports:              { type: Boolean, default: false },
     reviews:              { type: Boolean, default: false },
@@ -214,6 +215,11 @@ const userSchema = new mongoose.Schema({
     authImages:           { type: Boolean, default: false },
     ambassadors:          { type: Boolean, default: false },
     cityPartners:         { type: Boolean, default: false },
+  },
+  financeRole: {
+    type: String,
+    enum: ['', 'super_admin', 'finance_compliance', 'operations_support'],
+    default: ''
   },
   // Referral System
   referralCode: {

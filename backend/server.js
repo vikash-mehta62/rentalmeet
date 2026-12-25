@@ -188,6 +188,7 @@ app.use('/api/owner', require('./routes/owner'));
 app.use('/api/vendor', require('./routes/vendor'));
 app.use('/api/ambassador', require('./routes/ambassador'));
 app.use('/api/admin/email-marketing', require('./routes/emailMarketing'));
+app.use('/api/admin/finance', require('./routes/finance'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/analytics', require('./routes/analytics'));
 app.use('/api/subscription', require('./routes/subscription'));

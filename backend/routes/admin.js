@@ -1586,21 +1586,38 @@ router.get('/coupons', protect, authorize('admin'), async (req, res) => {
   }
 });
 
-// Admin: Create global coupon
-router.post('/coupons', protect, authorize('admin'), async (req, res) => {
+// Admin: Create global or subscription coupon
+router.post('/coupons', protect, authorize('admin', 'subadmin'), checkPermission(['coupons', 'finance', 'subscriptions']), async (req, res) => {
   try {
     const Coupon = require('../models/Coupon');
-    const { code, discountType, discountValue, maxDiscount, minBookingAmount, maxUses, expiryDate } = req.body;
+    const {
+      code,
+      discountType,
+      discountValue,
+      appliesTo,
+      couponFor,
+      subscriptionTarget,
+      applicablePlans,
+      maxDiscount,
+      minBookingAmount,
+      maxUses,
+      expiryDate
+    } = req.body;
     if (!code || !discountType || !discountValue) {
       return res.status(400).json({ success: false, message: 'code, discountType and discountValue are required' });
     }
     const existing = await Coupon.findOne({ code: code.toUpperCase().trim() });
     if (existing) return res.status(400).json({ success: false, message: 'Coupon code already exists' });
 
+    const isSub = couponFor === 'subscription' || appliesTo === 'subscription';
     const coupon = await Coupon.create({
       code: code.toUpperCase().trim(),
       venue: null,
       owner: null,
+      couponFor: isSub ? 'subscription' : (couponFor || 'venue_booking'),
+      appliesTo: isSub ? 'subscription' : (appliesTo || 'total'),
+      subscriptionTarget: isSub ? (subscriptionTarget || 'all') : 'all',
+      applicablePlans: isSub && Array.isArray(applicablePlans) ? applicablePlans : [],
       discountType,
       discountValue: Number(discountValue),
       maxDiscount: maxDiscount ? Number(maxDiscount) : null,
@@ -3353,7 +3370,7 @@ router.get('/subscriptions/revenue-summary', protect, authorize('admin', 'subadm
   try {
     const Subscription = require('../models/Subscription');
     const { dateFilter, fyYear, from, to } = req.query;
-    const query = { paymentStatus: 'paid' };
+    const query = { paymentStatus: 'paid', includeInRevenue: { $ne: false } };
 
     if (dateFilter === 'fy' && fyYear) {
       const y = parseInt(fyYear, 10);
@@ -3734,6 +3751,8 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
       plan: rawPlan,
       durationDays,
       paymentStatus = 'paid',
+      includeInRevenue,
+      manualGrantReason = '',
       adminNote = ''
     } = req.body;
 
@@ -3811,7 +3830,10 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
     const totalAmount = baseAmount + taxAmount;
     const subId = `SUB-ADMIN-${Date.now()}`;
     const resolvedPayStatus = plan === 'free' ? 'free' : paymentStatus;
-    const hasPaidRef = plan !== 'free' && resolvedPayStatus !== 'free';
+    const resolvedIncludeInRevenue = (plan === 'free' || resolvedPayStatus === 'free')
+      ? false
+      : (includeInRevenue !== undefined ? Boolean(includeInRevenue) : true);
+    const hasPaidRef = plan !== 'free' && resolvedPayStatus !== 'free' && resolvedIncludeInRevenue;
 
     const subscription = await Subscription.create({
       owner: ownerId,
@@ -3836,6 +3858,8 @@ router.post('/subscriptions/assign', protect, authorize('admin', 'subadmin'), ch
           }
         : undefined,
       paymentStatus: resolvedPayStatus,
+      includeInRevenue: resolvedIncludeInRevenue,
+      manualGrantReason: String(manualGrantReason || '').trim(),
       source: 'admin',
       assignedByAdmin: req.user._id,
       adminNote: String(adminNote || '').trim()

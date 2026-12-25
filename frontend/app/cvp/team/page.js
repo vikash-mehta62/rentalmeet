@@ -23,8 +23,7 @@ const ROLE_OPTIONS = [
   { value: 'marketing_executive', label: 'Marketing Executive', badge: 'bg-rose-50 text-rose-700 border-rose-200/80' },
   { value: 'venue_executive', label: 'Venue Executive', badge: 'bg-cyan-50 text-cyan-700 border-cyan-200/80' },
   { value: 'vendor_executive', label: 'Vendor Executive', badge: 'bg-violet-50 text-violet-700 border-violet-200/80' },
-  { value: 'coordinator', label: 'Coordinator', badge: 'bg-teal-50 text-teal-700 border-teal-200/80' },
-  { value: 'ambassador', label: 'City Ambassador', badge: 'bg-orange-50 text-orange-700 border-orange-200/80' }
+  { value: 'coordinator', label: 'Coordinator', badge: 'bg-teal-50 text-teal-700 border-teal-200/80' }
 ];
 
 function getRoleMeta(role = '') {
@@ -83,7 +82,7 @@ export default function CvpTeamPage() {
     email: '',
     phone: '',
     password: '',
-    cvpTeamRole: 'team_lead',
+    cvpTeamRole: 'venue_executive',
     city: '',
     cvpStatus: 'active',
     joiningDate: new Date().toISOString().slice(0, 10)

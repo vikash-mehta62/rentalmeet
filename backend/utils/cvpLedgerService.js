@@ -22,6 +22,23 @@ const getIstMonthBounds = (refDate = new Date()) => {
 };
 
 /**
+ * Checks if a CityPartner is within their active 3-year bond period (starting from bondStartDate / activatedAt).
+ */
+function isCvpBondActive(partner, referenceDate = new Date()) {
+  if (!partner) return false;
+  const startRaw = partner.bondStartDate || partner.activatedAt || partner.createdAt;
+  let endDate = partner.bondEndDate ? new Date(partner.bondEndDate) : null;
+  if (!endDate && startRaw) {
+    const start = new Date(startRaw);
+    const years = Math.max(1, Number(partner.bondYears || 3));
+    endDate = new Date(start);
+    endDate.setFullYear(endDate.getFullYear() + years);
+  }
+  if (!endDate || Number.isNaN(endDate.getTime())) return true;
+  return new Date(referenceDate) <= endDate;
+}
+
+/**
  * Resolve CityPartner attribution when a listing (Venue or VendorService) is created.
  * Only attributes to a CityPartner if the acting user IS a CityPartner principal,
  * a CVP Executive (`assignedCityPartner`), or a CVP-linked Ambassador (`assignedCityPartner`).
@@ -70,9 +87,13 @@ async function creditCvpBookingShare({ booking, bookingType = 'venue' }) {
     if (!entity || !entity.cityPartner) return null;
 
     const partner = await CityPartner.findOne({ _id: entity.cityPartner, status: 'active' })
-      .select('_id user bookingSharePercent city partnerId')
+      .select('_id user bookingSharePercent city partnerId bondYears bondStartDate bondEndDate activatedAt createdAt')
       .lean();
     if (!partner) return null;
+    if (!isCvpBondActive(partner)) {
+      console.log(`[CVP_LEDGER] Skipping booking share: 3-year bond expired for ${partner.partnerId}`);
+      return null;
+    }
 
     const platformFeeBase = Number(
       booking.platformFee ??
@@ -123,6 +144,7 @@ async function creditCvpSubscriptionShare({ subscription }) {
   try {
     if (!subscription || !subscription._id) return null;
     if (subscription.plan === 'free' || subscription.paymentStatus !== 'paid') return null;
+    if (subscription.includeInRevenue === false) return null;
 
     const baseSubAmount = Number(subscription.amount || 0);
     if (!Number.isFinite(baseSubAmount) || baseSubAmount <= 0) return null;
@@ -139,9 +161,13 @@ async function creditCvpSubscriptionShare({ subscription }) {
     if (!entity || !entity.cityPartner) return null;
 
     const partner = await CityPartner.findOne({ _id: entity.cityPartner, status: 'active' })
-      .select('_id user subscriptionSharePercent city partnerId')
+      .select('_id user subscriptionSharePercent city partnerId bondYears bondStartDate bondEndDate activatedAt createdAt')
       .lean();
     if (!partner) return null;
+    if (!isCvpBondActive(partner)) {
+      console.log(`[CVP_LEDGER] Skipping subscription share: 3-year bond expired for ${partner.partnerId}`);
+      return null;
+    }
 
     const sharePercent = Number(partner.subscriptionSharePercent ?? 20);
     const partnerEarning = Math.round(baseSubAmount * (sharePercent / 100));
@@ -177,6 +203,7 @@ async function creditCvpSubscriptionShare({ subscription }) {
 module.exports = {
   getIstMonthKey,
   getIstMonthBounds,
+  isCvpBondActive,
   resolveListingCvpAttribution,
   creditCvpBookingShare,
   creditCvpSubscriptionShare

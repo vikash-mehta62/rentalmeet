@@ -190,6 +190,13 @@ const ambassadorProfileSchema = new mongoose.Schema({
 
   // Calendar months ('YYYY-MM' IST) in which 100+ Royalty Commission Plan venues were approved
   unlockedProgram1Months: [{ type: String }],
+  targetOverrideMonths: [{
+    monthKey: { type: String },
+    reasonCode: { type: String, default: 'MANUAL_TARGET_OVERRIDE' },
+    note: { type: String, default: '' },
+    overriddenBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    overriddenAt: { type: Date, default: Date.now }
+  }],
 
   // Current calendar month unlock status (100 Program-1 Venues within calendar month 1st - end)
   profitShareUnlocked: { type: Boolean, default: false },

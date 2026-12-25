@@ -3,6 +3,7 @@ const Razorpay = require('razorpay');
 const Subscription = require('../models/Subscription');
 const SubscriptionPlan = require('../models/SubscriptionPlan');
 const PaymentAttempt = require('../models/PaymentAttempt');
+const Coupon = require('../models/Coupon');
 const Venue = require('../models/Venue');
 const VendorService = require('../models/VendorService');
 const Booking = require('../models/Booking');
@@ -573,6 +574,105 @@ const computePlanPriceAndConfig = async (rawPlanKey, role = 'owner') => {
   return { planKey, planConfig, basePrice, taxAmount, totalAmount, durationDays };
 };
 
+const resolveAndApplySubscriptionCoupon = async (rawCode, originalBasePrice, role = 'owner', planKey = '') => {
+  const code = String(rawCode || '').toUpperCase().trim();
+  if (!code) {
+    return { applied: false, originalBasePrice, discountAmount: 0, finalBasePrice: originalBasePrice, coupon: null };
+  }
+
+  const coupon = await Coupon.findOne({ code });
+  if (!coupon) {
+    return { error: 'Invalid subscription coupon code.' };
+  }
+  const isSubCoupon = coupon.couponFor === 'subscription' || coupon.appliesTo === 'subscription';
+  if (!isSubCoupon) {
+    return { error: 'This coupon code is not valid for subscription plans.' };
+  }
+  if (!coupon.isActive) {
+    return { error: 'This coupon code is currently inactive.' };
+  }
+  if (coupon.expiryDate && new Date(coupon.expiryDate) < new Date()) {
+    return { error: 'This coupon code has expired.' };
+  }
+  if (coupon.maxUses !== null && coupon.maxUses !== undefined && coupon.usedCount >= coupon.maxUses) {
+    return { error: 'Coupon usage limit has been reached.' };
+  }
+  const target = coupon.subscriptionTarget || 'all';
+  const normalizedRole = role === 'vendor' ? 'vendor' : 'owner';
+  if (target !== 'all' && target !== normalizedRole) {
+    return { error: `This coupon is only valid for ${target === 'vendor' ? 'Service Vendor' : 'Venue Owner'} subscriptions.` };
+  }
+  if (Array.isArray(coupon.applicablePlans) && coupon.applicablePlans.length > 0 && planKey && !coupon.applicablePlans.includes(planKey)) {
+    return { error: `This coupon is not applicable to the ${planKey} plan.` };
+  }
+  if (coupon.minBookingAmount && originalBasePrice < Number(coupon.minBookingAmount)) {
+    return { error: `Minimum plan amount of ₹${Number(coupon.minBookingAmount).toLocaleString('en-IN')} is required for this coupon.` };
+  }
+
+  let discountAmount = 0;
+  if (coupon.discountType === 'percentage') {
+    discountAmount = Math.round((originalBasePrice * Number(coupon.discountValue || 0)) / 100);
+    if (coupon.maxDiscount && discountAmount > Number(coupon.maxDiscount)) {
+      discountAmount = Number(coupon.maxDiscount);
+    }
+  } else {
+    discountAmount = Math.round(Number(coupon.discountValue || 0));
+  }
+  discountAmount = Math.max(0, Math.min(discountAmount, Math.max(0, originalBasePrice - 1)));
+  const finalBasePrice = Math.max(1, originalBasePrice - discountAmount);
+  const taxAmount = Math.round(finalBasePrice * 0.18);
+  const totalAmount = finalBasePrice + taxAmount;
+
+  return {
+    applied: true,
+    coupon,
+    code: coupon.code,
+    originalBasePrice,
+    discountAmount,
+    finalBasePrice,
+    taxAmount,
+    totalAmount
+  };
+};
+
+// @desc    Validate Subscription Coupon & Preview Discounted Pricing
+// @route   POST /api/subscription/validate-coupon
+// @access  Private (Owner, Vendor & permitted staff)
+exports.validateSubscriptionCoupon = async (req, res) => {
+  try {
+    const ctx = resolveSubscriberContext(req);
+    const { couponCode, plan } = req.body;
+    if (!couponCode || !String(couponCode).trim()) {
+      return res.status(400).json({ success: false, message: 'Please enter a coupon code.' });
+    }
+    if (!plan) {
+      return res.status(400).json({ success: false, message: 'Please select a subscription plan.' });
+    }
+    const pricing = await computePlanPriceAndConfig(plan, ctx.role);
+    if (pricing.error) {
+      return res.status(400).json({ success: false, message: pricing.error });
+    }
+    const couponRes = await resolveAndApplySubscriptionCoupon(couponCode, pricing.basePrice, ctx.role, pricing.planKey);
+    if (couponRes.error) {
+      return res.status(400).json({ success: false, message: couponRes.error });
+    }
+    res.json({
+      success: true,
+      code: couponRes.code,
+      plan: pricing.planKey,
+      planName: pricing.planConfig.name,
+      originalBasePrice: couponRes.originalBasePrice,
+      discountAmount: couponRes.discountAmount,
+      finalBasePrice: couponRes.finalBasePrice,
+      taxAmount: couponRes.taxAmount,
+      totalAmount: couponRes.totalAmount
+    });
+  } catch (error) {
+    console.error('Validate subscription coupon error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 const resolveAndValidateTargetEntity = async ({ ctx, venueId, serviceId, entityId }) => {
   const requested = ctx.role === 'vendor'
     ? (serviceId || entityId || null)
@@ -615,11 +715,33 @@ const resolveAndValidateTargetEntity = async ({ ctx, venueId, serviceId, entityI
 exports.createSubscriptionOrder = async (req, res) => {
   try {
     const ctx = resolveSubscriberContext(req);
-    const { plan, venueId, serviceId, entityId } = req.body;
+    const { plan, venueId, serviceId, entityId, couponCode } = req.body;
 
     const pricing = await computePlanPriceAndConfig(plan, ctx.role);
     if (pricing.error) {
       return res.status(400).json({ success: false, message: pricing.error });
+    }
+
+    let finalBasePrice = pricing.basePrice;
+    let finalTaxAmount = pricing.taxAmount;
+    let finalTotalAmount = pricing.totalAmount;
+    let couponInfo = null;
+    if (couponCode && String(couponCode).trim()) {
+      const couponRes = await resolveAndApplySubscriptionCoupon(couponCode, pricing.basePrice, ctx.role, pricing.planKey);
+      if (couponRes.error) {
+        return res.status(400).json({ success: false, message: couponRes.error });
+      }
+      if (couponRes.applied) {
+        finalBasePrice = couponRes.finalBasePrice;
+        finalTaxAmount = couponRes.taxAmount;
+        finalTotalAmount = couponRes.totalAmount;
+        couponInfo = {
+          couponId: String(couponRes.coupon._id),
+          code: couponRes.code,
+          discountAmount: couponRes.discountAmount,
+          originalAmount: pricing.basePrice
+        };
+      }
     }
 
     const target = await resolveAndValidateTargetEntity({ ctx, venueId, serviceId, entityId });
@@ -634,7 +756,7 @@ exports.createSubscriptionOrder = async (req, res) => {
 
     const receipt = `SUB_${Date.now().toString().slice(-8)}_${Math.floor(Math.random() * 1000)}`;
     const options = {
-      amount: Math.round(pricing.totalAmount * 100),
+      amount: Math.round(finalTotalAmount * 100),
       currency: 'INR',
       receipt,
       notes: {
@@ -648,9 +770,12 @@ exports.createSubscriptionOrder = async (req, res) => {
         billingCycle: pricing.planKey,
         ownerId: String(ctx.userId),
         ownerEmail: req.user.email || '',
-        basePrice: pricing.basePrice,
-        taxAmount: pricing.taxAmount,
-        totalAmount: pricing.totalAmount
+        originalBasePrice: pricing.basePrice,
+        couponCode: couponInfo?.code || '',
+        discountAmount: couponInfo?.discountAmount || 0,
+        basePrice: finalBasePrice,
+        taxAmount: finalTaxAmount,
+        totalAmount: finalTotalAmount
       }
     };
 
@@ -671,7 +796,7 @@ exports.createSubscriptionOrder = async (req, res) => {
         status: 'initiated',
         targetTitle: `${pricing.planConfig.name} — ${target.targetTitle}`,
         targetId: String(target.venueId || target.serviceId || pricing.planKey),
-        amount: Number(pricing.totalAmount) || 0,
+        amount: Number(finalTotalAmount) || 0,
         currency: 'INR',
         razorpayOrderId: order.id,
         bookingPayload: {
@@ -683,9 +808,10 @@ exports.createSubscriptionOrder = async (req, res) => {
           plan: pricing.planKey,
           planName: pricing.planConfig.name,
           billingCycle: pricing.planKey,
-          basePrice: pricing.basePrice,
-          taxAmount: pricing.taxAmount,
-          totalAmount: pricing.totalAmount
+          coupon: couponInfo,
+          basePrice: finalBasePrice,
+          taxAmount: finalTaxAmount,
+          totalAmount: finalTotalAmount
         }
       });
       attemptId = attempt._id;
@@ -700,6 +826,7 @@ exports.createSubscriptionOrder = async (req, res) => {
       amount: order.amount,
       currency: order.currency,
       key: process.env.RAZORPAY_KEY_ID,
+      coupon: couponInfo,
       target: {
         subscriberRole: ctx.role,
         targetType: target.targetType,
@@ -710,9 +837,11 @@ exports.createSubscriptionOrder = async (req, res) => {
       planDetails: {
         plan: pricing.planKey,
         billingCycle: pricing.planKey,
-        basePrice: pricing.basePrice,
-        taxAmount: pricing.taxAmount,
-        totalAmount: pricing.totalAmount,
+        originalBasePrice: pricing.basePrice,
+        discountAmount: couponInfo?.discountAmount || 0,
+        basePrice: finalBasePrice,
+        taxAmount: finalTaxAmount,
+        totalAmount: finalTotalAmount,
         planName: pricing.planConfig.name,
         durationDays: pricing.durationDays
       }
@@ -736,7 +865,8 @@ exports.verifySubscriptionPayment = async (req, res) => {
       plan,
       venueId,
       serviceId,
-      entityId
+      entityId,
+      couponCode
     } = req.body;
 
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
@@ -755,6 +885,34 @@ exports.verifySubscriptionPayment = async (req, res) => {
     const pricing = await computePlanPriceAndConfig(plan, ctx.role);
     if (pricing.error) {
       return res.status(400).json({ success: false, message: pricing.error });
+    }
+
+    let attemptCoupon = null;
+    if (!couponCode) {
+      const att = await PaymentAttempt.findOne({ razorpayOrderId: razorpay_order_id }).select('bookingPayload').lean().catch(() => null);
+      if (att?.bookingPayload?.coupon?.code) attemptCoupon = att.bookingPayload.coupon;
+    }
+
+    let finalBasePrice = pricing.basePrice;
+    let finalTaxAmount = pricing.taxAmount;
+    let finalTotalAmount = pricing.totalAmount;
+    let appliedCouponDoc = null;
+    let subCouponMeta = undefined;
+    const effectiveCode = String(couponCode || attemptCoupon?.code || '').trim();
+    if (effectiveCode) {
+      const couponRes = await resolveAndApplySubscriptionCoupon(effectiveCode, pricing.basePrice, ctx.role, pricing.planKey);
+      if (couponRes.applied) {
+        finalBasePrice = couponRes.finalBasePrice;
+        finalTaxAmount = couponRes.taxAmount;
+        finalTotalAmount = couponRes.totalAmount;
+        appliedCouponDoc = couponRes.coupon;
+        subCouponMeta = {
+          couponId: couponRes.coupon._id,
+          code: couponRes.code,
+          discountAmount: couponRes.discountAmount,
+          originalAmount: pricing.basePrice
+        };
+      }
     }
 
     const target = await resolveAndValidateTargetEntity({ ctx, venueId, serviceId, entityId });
@@ -789,9 +947,9 @@ exports.verifySubscriptionPayment = async (req, res) => {
       subscriptionId,
       plan: pricing.planKey,
       billingCycle: pricing.planKey,
-      amount: pricing.basePrice,
-      taxAmount: pricing.taxAmount,
-      totalAmount: pricing.totalAmount,
+      amount: finalBasePrice,
+      taxAmount: finalTaxAmount,
+      totalAmount: finalTotalAmount,
       status: 'active',
       startDate: now,
       expiryDate,
@@ -802,8 +960,27 @@ exports.verifySubscriptionPayment = async (req, res) => {
         paidAt: now
       },
       paymentStatus: 'paid',
-      source: 'razorpay'
+      source: 'razorpay',
+      includeInRevenue: true,
+      ...(subCouponMeta ? { coupon: subCouponMeta } : {})
     });
+
+    if (appliedCouponDoc && subCouponMeta) {
+      await Coupon.updateOne(
+        { _id: appliedCouponDoc._id },
+        {
+          $inc: { usedCount: 1 },
+          $push: {
+            usages: {
+              user: ctx.userId,
+              subscription: newSub._id,
+              discountAmount: subCouponMeta.discountAmount,
+              usedAt: now
+            }
+          }
+        }
+      ).catch(() => {});
+    }
 
     await PaymentAttempt.updateMany(
       { razorpayOrderId: razorpay_order_id },

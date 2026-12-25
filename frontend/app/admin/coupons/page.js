@@ -13,7 +13,10 @@ const API = process.env.NEXT_PUBLIC_API_URL;
 const EMPTY = {
   code: '', discountType: 'percentage', discountValue: '',
   maxDiscount: '', minBookingAmount: '', maxUses: '', expiryDate: '',
-  appliesTo: 'total'
+  appliesTo: 'total',
+  couponFor: 'venue_booking',
+  subscriptionTarget: 'all',
+  applicablePlans: []
 };
 
 export default function AdminCoupons() {
@@ -21,6 +24,7 @@ export default function AdminCoupons() {
   const [coupons, setCoupons] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [scopeTab, setScopeTab] = useState('all'); // 'all' | 'booking' | 'subscription'
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [showForm, setShowForm] = useState(false);
@@ -51,7 +55,10 @@ export default function AdminCoupons() {
           code: form.code,
           discountType: form.discountType,
           discountValue: Number(form.discountValue),
-          appliesTo: form.appliesTo,
+          couponFor: form.couponFor,
+          appliesTo: form.couponFor === 'subscription' ? 'subscription' : form.appliesTo,
+          subscriptionTarget: form.couponFor === 'subscription' ? form.subscriptionTarget : 'all',
+          applicablePlans: form.couponFor === 'subscription' ? form.applicablePlans : [],
           maxDiscount: form.maxDiscount ? Number(form.maxDiscount) : null,
           minBookingAmount: form.minBookingAmount ? Number(form.minBookingAmount) : 0,
           maxUses: form.maxUses ? Number(form.maxUses) : null,
@@ -95,10 +102,13 @@ export default function AdminCoupons() {
     } catch (e) { toast.error('Failed'); }
   };
 
-  const filtered = coupons.filter(c =>
-    (!search || c.code?.toLowerCase().includes(search.toLowerCase()) || c.venue?.businessName?.toLowerCase().includes(search.toLowerCase())) &&
-    matchesDateRange(c.expiryDate || c.createdAt, startDate, endDate)
-  );
+  const filtered = coupons.filter(c => {
+    const isSub = c.couponFor === 'subscription' || c.appliesTo === 'subscription';
+    if (scopeTab === 'subscription' && !isSub) return false;
+    if (scopeTab === 'booking' && isSub) return false;
+    return (!search || c.code?.toLowerCase().includes(search.toLowerCase()) || c.venue?.businessName?.toLowerCase().includes(search.toLowerCase())) &&
+      matchesDateRange(c.expiryDate || c.createdAt, startDate, endDate);
+  });
 
   const getStatusBadge = (c) => {
     const now = new Date();
@@ -114,10 +124,29 @@ export default function AdminCoupons() {
   const lbl = "block text-xs font-semibold text-gray-600 mb-1";
 
   return (
-    <AdminLayout title="Venue Coupons" subtitle="Global coupons — apply to all venues">
+    <AdminLayout title="Coupons & Promo Codes" subtitle="Manage Venue Booking coupons and Subscription plan coupons">
       <PermissionGuard permission="coupons">
 
         <>
+
+        <div className="flex flex-wrap gap-2 mb-4">
+          {[
+            { id: 'all', label: `All Coupons (${coupons.length})` },
+            { id: 'booking', label: `Booking Coupons (${coupons.filter(c => c.couponFor !== 'subscription' && c.appliesTo !== 'subscription').length})` },
+            { id: 'subscription', label: `Subscription Coupons (${coupons.filter(c => c.couponFor === 'subscription' || c.appliesTo === 'subscription').length})` }
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setScopeTab(t.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+                scopeTab === t.id ? 'bg-primary-600 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
 
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
@@ -184,14 +213,44 @@ export default function AdminCoupons() {
                   placeholder="e.g. SAVE20" required />
               </div>
               <div>
-                <label className={lbl}>Applies To *</label>
-                <select className={inp} value={form.appliesTo} onChange={e => setForm(p => ({ ...p, appliesTo: e.target.value }))}>
-                  <option value="total">Total (Venue + Amenities)</option>
-                  <option value="platformFee">Platform Fee Only</option>
-                  <option value="amenities">Amenities Only</option>
-                  <option value="baseAmount">Base Amount Only</option>
+                <label className={lbl}>Coupon Purpose *</label>
+                <select
+                  className={inp}
+                  value={form.couponFor}
+                  onChange={e => setForm(p => ({
+                    ...p,
+                    couponFor: e.target.value,
+                    appliesTo: e.target.value === 'subscription' ? 'subscription' : 'total'
+                  }))}
+                >
+                  <option value="venue_booking">Venue Booking Coupon</option>
+                  <option value="subscription">Subscription Plan Coupon</option>
                 </select>
               </div>
+              {form.couponFor === 'subscription' ? (
+                <div>
+                  <label className={lbl}>Subscription Target *</label>
+                  <select
+                    className={inp}
+                    value={form.subscriptionTarget}
+                    onChange={e => setForm(p => ({ ...p, subscriptionTarget: e.target.value }))}
+                  >
+                    <option value="all">Both (Venue &amp; Vendor Plans)</option>
+                    <option value="owner">Venue Owner Plans Only</option>
+                    <option value="vendor">Service Vendor Plans Only</option>
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className={lbl}>Applies To *</label>
+                  <select className={inp} value={form.appliesTo} onChange={e => setForm(p => ({ ...p, appliesTo: e.target.value }))}>
+                    <option value="total">Total (Venue + Amenities)</option>
+                    <option value="platformFee">Platform Fee Only</option>
+                    <option value="amenities">Amenities Only</option>
+                    <option value="baseAmount">Base Amount Only</option>
+                  </select>
+                </div>
+              )}
               <div>
                 <label className={lbl}>Discount Type *</label>
                 <select className={inp} value={form.discountType} onChange={e => setForm(p => ({ ...p, discountType: e.target.value }))}>
@@ -273,18 +332,22 @@ export default function AdminCoupons() {
                     </span>
                   </td>
                   <td className="px-4 py-3">
-                    {c.venue
-                      ? <><p className="font-semibold text-slate-800 text-xs">{c.venue.businessName}</p><p className="text-[10px] text-gray-400">{c.venue.location?.city}</p></>
-                      : <span className="text-xs text-indigo-600 font-semibold">🌐 All Venues</span>}
+                    {c.couponFor === 'subscription' || c.appliesTo === 'subscription'
+                      ? <span className="text-xs text-amber-700 font-bold">👑 Subscriptions ({c.subscriptionTarget === 'owner' ? 'Venue' : c.subscriptionTarget === 'vendor' ? 'Vendor' : 'All'})</span>
+                      : c.venue
+                        ? <><p className="font-semibold text-slate-800 text-xs">{c.venue.businessName}</p><p className="text-[10px] text-gray-400">{c.venue.location?.city}</p></>
+                        : <span className="text-xs text-indigo-600 font-semibold">🌐 All Venues</span>}
                   </td>
                   <td className="px-4 py-3">
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                      c.couponFor === 'subscription' || c.appliesTo === 'subscription' ? 'bg-amber-100 text-amber-800' :
                       c.appliesTo === 'platformFee' ? 'bg-blue-100 text-blue-700' :
                       c.appliesTo === 'amenities' ? 'bg-green-100 text-green-700' :
                       c.appliesTo === 'baseAmount' ? 'bg-orange-100 text-orange-700' :
                       'bg-gray-100 text-gray-600'
                     }`}>
-                      {c.appliesTo === 'platformFee' ? 'Platform Fee' :
+                      {c.couponFor === 'subscription' || c.appliesTo === 'subscription' ? 'Subscription' :
+                       c.appliesTo === 'platformFee' ? 'Platform Fee' :
                        c.appliesTo === 'amenities' ? 'Amenities' :
                        c.appliesTo === 'baseAmount' ? 'Base Amount' : 'Total'}
                     </span>

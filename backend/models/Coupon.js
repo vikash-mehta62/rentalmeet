@@ -42,11 +42,23 @@ const couponSchema = new mongoose.Schema({
     required: true,
     min: 0
   },
+  couponFor: {
+    type: String,
+    enum: ['venue_booking', 'service_booking', 'subscription'],
+    default: 'venue_booking',
+    index: true
+  },
+  subscriptionTarget: {
+    type: String,
+    enum: ['all', 'owner', 'vendor'],
+    default: 'all'
+  },
+  applicablePlans: [{ type: String }],
   appliesTo: {
     type: String,
-    enum: ['total', 'platformFee', 'amenities', 'baseAmount'],
+    enum: ['total', 'platformFee', 'amenities', 'baseAmount', 'subscription'],
     default: 'total',
-    description: 'total = venue+amenities, platformFee = only platform fee, amenities = only amenities, baseAmount = only venue base price'
+    description: 'total = venue+amenities, platformFee = only platform fee, amenities = only amenities, baseAmount = only venue base price, subscription = subscription plans'
   },
   maxDiscount: {
     type: Number,
@@ -84,6 +96,7 @@ const couponSchema = new mongoose.Schema({
     {
       user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
       booking: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking' },
+      subscription: { type: mongoose.Schema.Types.ObjectId, ref: 'Subscription' },
       discountAmount: { type: Number },
       usedAt: { type: Date, default: Date.now }
     }

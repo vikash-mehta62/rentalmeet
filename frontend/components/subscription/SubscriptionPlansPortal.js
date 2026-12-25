@@ -66,6 +66,10 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
   const [upgradingPlan, setUpgradingPlan] = useState(null);
   const [cancellingAutopay, setCancellingAutopay] = useState(false);
   const [feedback, setFeedback] = useState({ error: '', success: '' });
+  const [couponInput, setCouponInput] = useState('');
+  const [couponLoading, setCouponLoading] = useState(false);
+  const [appliedCoupon, setAppliedCoupon] = useState(null); // { code, discountsByPlan }
+  const [couponError, setCouponError] = useState('');
 
   const fetchAll = useCallback(async (entityOverride = '') => {
     if (!token) return;
@@ -121,6 +125,44 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
     if (token) fetchAll();
   }, [token]);
 
+  const handleApplyCoupon = async (e) => {
+    e?.preventDefault?.();
+    const code = couponInput.trim().toUpperCase();
+    if (!code) return;
+    setCouponLoading(true);
+    setCouponError('');
+    try {
+      const paidPlans = plans.filter((p) => (p.planId || p.id) !== 'free');
+      const discountsByPlan = {};
+      let firstError = '';
+      for (const pl of paidPlans) {
+        const pk = pl.planId || pl.id;
+        const res = await fetch(`${API_BASE}/subscription/validate-coupon`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ couponCode: code, plan: pk })
+        });
+        const d = await res.json();
+        if (d?.success) {
+          discountsByPlan[pk] = d;
+        } else if (!firstError) {
+          firstError = d?.message || 'Invalid coupon code';
+        }
+      }
+      if (Object.keys(discountsByPlan).length === 0) {
+        setAppliedCoupon(null);
+        setCouponError(firstError || 'Coupon is not valid for these plans.');
+      } else {
+        setAppliedCoupon({ code, discountsByPlan });
+        setUseAutopay(false);
+      }
+    } catch {
+      setCouponError('Unable to validate coupon right now.');
+    } finally {
+      setCouponLoading(false);
+    }
+  };
+
   const handleEntityChange = (newId) => {
     setSelectedEntityId(newId);
     fetchAll(newId);
@@ -147,9 +189,10 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
       const targetPayload = {
         plan: planKey,
         ...(isVendor ? { serviceId: selectedEntity?._id || null } : { venueId: selectedEntity?._id || null }),
+        ...(appliedCoupon?.code ? { couponCode: appliedCoupon.code } : {}),
       };
 
-      if (useAutopay) {
+      if (useAutopay && !appliedCoupon?.code) {
         const resAuto = await fetch(`${API_BASE}/subscription/create-autopay`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -553,24 +596,69 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
         </div>
       )}
 
-      {/* AutoPay Toggle */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+      {/* AutoPay Toggle + Subscription Coupon Box */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
         <div>
           <h2 className="text-sm font-black text-slate-900">Choose Your 50% OFF Launch Plan</h2>
           <p className="text-xs text-slate-500">All paid prices exclude 18% GST. Applied directly to the selected {entityNoun.toLowerCase()}.</p>
         </div>
-        <label className="inline-flex items-center gap-2.5 cursor-pointer select-none bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200">
-          <input
-            type="checkbox"
-            checked={useAutopay}
-            onChange={(e) => setUseAutopay(e.target.checked)}
-            className="w-4 h-4 accent-rose-600 rounded"
-          />
-          <span className="text-xs font-bold text-slate-700 flex items-center gap-1">
-            <RefreshCw className="w-3.5 h-3.5 text-rose-600" /> Enable AutoPay Renewal
-          </span>
-        </label>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <form onSubmit={handleApplyCoupon} className="flex items-center gap-2">
+            <div className="relative">
+              <Tag className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={couponInput}
+                onChange={(e) => { setCouponInput(e.target.value.toUpperCase()); setCouponError(''); }}
+                placeholder="Subscription coupon code"
+                className="pl-8 pr-3 py-2 text-xs font-bold uppercase tracking-wider border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-amber-400 w-48"
+              />
+            </div>
+            {appliedCoupon ? (
+              <button
+                type="button"
+                onClick={() => { setAppliedCoupon(null); setCouponInput(''); setCouponError(''); }}
+                className="px-3 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold hover:bg-rose-100"
+              >
+                Remove ({appliedCoupon.code})
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={couponLoading || !couponInput.trim()}
+                className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50"
+              >
+                {couponLoading ? 'Checking...' : 'Apply'}
+              </button>
+            )}
+          </form>
+
+          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200">
+            <input
+              type="checkbox"
+              disabled={Boolean(appliedCoupon?.code)}
+              checked={useAutopay && !appliedCoupon?.code}
+              onChange={(e) => setUseAutopay(e.target.checked)}
+              className="w-4 h-4 accent-rose-600 rounded"
+            />
+            <span className="text-xs font-bold text-slate-700 flex items-center gap-1">
+              <RefreshCw className="w-3.5 h-3.5 text-rose-600" /> Enable AutoPay Renewal
+            </span>
+          </label>
+        </div>
       </div>
+
+      {couponError && (
+        <div className="px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+          {couponError}
+        </div>
+      )}
+      {appliedCoupon && (
+        <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between">
+          <span>Coupon <strong>{appliedCoupon.code}</strong> applied! Discounted pricing &amp; recalculated 18% GST shown below.</span>
+        </div>
+      )}
 
       {/* 5-Tier Plan Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -578,10 +666,12 @@ export default function SubscriptionPlansPortal({ portalRole = 'owner' }) {
           const pId = plan.planId || plan.id;
           const isCurrent = currentPlanId === pId;
           const isFree = pId === 'free';
-          const offerPrice = Number(plan.offerPrice ?? plan.price ?? 0);
-          const regularPrice = Number(plan.regularMonthlyPrice ?? offerPrice);
+          const baseOffer = Number(plan.offerPrice ?? plan.price ?? 0);
+          const couponPreview = !isFree && appliedCoupon?.discountsByPlan?.[pId] ? appliedCoupon.discountsByPlan[pId] : null;
+          const offerPrice = couponPreview ? Number(couponPreview.finalBasePrice) : baseOffer;
+          const regularPrice = couponPreview ? baseOffer : Number(plan.regularMonthlyPrice ?? baseOffer);
           const highlighted = Boolean(plan.isHighlighted);
-          const gstAmt = Math.round(offerPrice * 0.18);
+          const gstAmt = couponPreview ? Number(couponPreview.taxAmount) : Math.round(offerPrice * 0.18);
 
           return (
             <div

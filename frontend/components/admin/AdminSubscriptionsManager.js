@@ -75,6 +75,8 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
     billingCycle: 'monthly',
     durationDays: 30,
     paymentStatus: 'paid',
+    includeInRevenue: true,
+    manualGrantReason: '',
     adminNote: ''
   });
   const [assigning, setAssigning] = useState(false);
@@ -381,6 +383,8 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
           billingCycle: 'monthly',
           durationDays: 30,
           paymentStatus: 'paid',
+          includeInRevenue: true,
+          manualGrantReason: '',
           adminNote: ''
         });
         fetchSubscriptions();
@@ -521,7 +525,9 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                   subscriberRole: portalRole,
                   ownerId: '',
                   venueId: '',
-                  serviceId: ''
+                  serviceId: '',
+                  includeInRevenue: true,
+                  manualGrantReason: ''
                 }));
                 setShowAssignModal(true);
               }}
@@ -916,8 +922,14 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                             }`}>
                               {sub.paymentStatus || 'free'}
                             </span>
+                            {sub.includeInRevenue === false && (
+                              <span className="ml-1 inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold uppercase">
+                                Non-Revenue
+                              </span>
+                            )}
                             <p className="text-[10px] text-slate-400 mt-0.5">
                               {sub.source === 'admin' ? 'Admin Assigned' : sub.paymentDetails?.razorpay_payment_id ? `RZP: ${sub.paymentDetails.razorpay_payment_id.slice(-8)}` : 'Standard'}
+                              {sub.coupon?.code ? ` • Coupon: ${sub.coupon.code}` : ''}
                             </p>
                           </td>
                           <td className="px-4 py-3.5 text-slate-600 dark:text-slate-400">
@@ -1771,12 +1783,49 @@ export default function AdminSubscriptionsManager({ portalRole = 'owner' }) {
                   <select
                     value={assignForm.paymentStatus}
                     disabled={assignForm.plan === 'free'}
-                    onChange={(e) => setAssignForm((p) => ({ ...p, paymentStatus: e.target.value }))}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAssignForm((p) => ({
+                        ...p,
+                        paymentStatus: val,
+                        includeInRevenue: val === 'paid'
+                      }));
+                    }}
                     className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary-500 font-semibold disabled:opacity-50"
                   >
                     <option value="paid">Paid (Offline / Received)</option>
                     <option value="free">Complimentary (Free VIP ₹0)</option>
                   </select>
+                </div>
+
+                <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 space-y-2">
+                  <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
+                    Include in Finance Revenue? *
+                  </label>
+                  <div className="flex gap-4 text-xs">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-emerald-700">
+                      <input
+                        type="radio"
+                        name="includeInRevenue"
+                        disabled={assignForm.plan === 'free' || assignForm.paymentStatus === 'free'}
+                        checked={assignForm.includeInRevenue === true && assignForm.plan !== 'free' && assignForm.paymentStatus !== 'free'}
+                        onChange={() => setAssignForm((p) => ({ ...p, includeInRevenue: true }))}
+                      />
+                      Yes (Add to Revenue)
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
+                      <input
+                        type="radio"
+                        name="includeInRevenue"
+                        checked={assignForm.includeInRevenue === false || assignForm.plan === 'free' || assignForm.paymentStatus === 'free'}
+                        onChange={() => setAssignForm((p) => ({ ...p, includeInRevenue: false }))}
+                      />
+                      No (Non-Revenue / Grant)
+                    </label>
+                  </div>
+                  <p className="text-[10px] text-slate-500">
+                    Choose &ldquo;No&rdquo; for complimentary/testing grants so it won&apos;t inflate Revenue or P&amp;L reports.
+                  </p>
                 </div>
 
                 <div>

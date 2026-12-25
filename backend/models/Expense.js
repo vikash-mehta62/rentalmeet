@@ -61,6 +61,39 @@ const expenseSchema = new mongoose.Schema(
       type: Date,
       default: Date.now
     },
+    attachmentUrl: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    approvalStatus: {
+      type: String,
+      enum: ['approved', 'pending', 'rejected'],
+      default: 'approved',
+      index: true
+    },
+    approvedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    approvedAt: {
+      type: Date,
+      default: null
+    },
+    isRecurring: {
+      type: Boolean,
+      default: false
+    },
+    recurringFrequency: {
+      type: String,
+      enum: ['', 'monthly', 'quarterly', 'yearly'],
+      default: ''
+    },
+    nextRunDate: {
+      type: Date,
+      default: null
+    },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

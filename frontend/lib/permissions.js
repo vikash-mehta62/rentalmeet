@@ -3,7 +3,8 @@ const PERMISSION_FALLBACKS = {
   addVendorService: 'vendorServices',
   offlineBookings: 'bookings',
   serviceSubscriptions: 'subscriptions',
-  emailMarketing: 'notifications'
+  emailMarketing: 'notifications',
+  finance: 'expenses'
 };
 
 // Check if user has permission to access a specific page

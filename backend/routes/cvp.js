@@ -594,6 +594,14 @@ router.get('/dashboard', protect, authorize('city_partner', 'cvp_executive'), re
         organizationName: partner.organizationName,
         bookingSharePercent: partner.bookingSharePercent,
         subscriptionSharePercent: partner.subscriptionSharePercent,
+        listingPayoutEnabled: Boolean(partner.listingPayoutEnabled),
+        bondYears: partner.bondYears || 3,
+        bondStartDate: partner.bondStartDate || partner.activatedAt || partner.createdAt,
+        bondEndDate: partner.bondEndDate || null,
+        depositAmount: partner.depositAmount || 0,
+        depositStatus: partner.depositStatus || 'pending',
+        partnerFeeAmount: partner.partnerFeeAmount || 0,
+        partnerFeeStatus: partner.partnerFeeStatus || 'pending',
         monthlyTargets: targets,
         status: partner.status
       },
@@ -1152,7 +1160,6 @@ const ALLOWED_CVP_TEAM_ROLES = [
   'venue_executive',
   'vendor_executive',
   'coordinator',
-  'ambassador',
   'team_lead',
   'operations_manager',
   'field_executive',
@@ -1162,7 +1169,7 @@ const ALLOWED_CVP_TEAM_ROLES = [
   'marketing_executive'
 ];
 
-// My Team Management (Principal only sees & manages their Executives & City Ambassadors)
+// My Team Management (Principal only sees & manages their Venue/Vendor Executives; CVPs cannot create Ambassadors)
 router.get('/team', protect, authorize('city_partner', 'cvp_executive'), resolveCvpScope, async (req, res) => {
   try {
     const partner = req.cvpPartner;
@@ -1180,7 +1187,7 @@ router.get('/team', protect, authorize('city_partner', 'cvp_executive'), resolve
 
     const allTeamUsers = await User.find({
       assignedCityPartner: partner._id,
-      role: { $in: ['cvp_executive', 'ambassador'] }
+      role: 'cvp_executive'
     })
       .select('name email phone role cvpTeamRole cvpStatus city state isActive joiningDate createdAt userId profilePicture')
       .sort('-createdAt')
@@ -1320,6 +1327,9 @@ router.post('/team', protect, authorize('city_partner'), resolveCvpScope, async 
       return res.status(400).json({ success: false, message: 'An account with this email or phone already exists' });
     }
 
+    if (String(cvpTeamRole || '').toLowerCase() === 'ambassador') {
+      return res.status(400).json({ success: false, message: 'CVPs cannot create Ambassadors. Please add a Venue/Vendor Executive role instead.' });
+    }
     const validTeamRole = ALLOWED_CVP_TEAM_ROLES.includes(cvpTeamRole) ? cvpTeamRole : 'venue_executive';
     const validStatus = ['active', 'on_leave', 'inactive'].includes(cvpStatus) ? cvpStatus : 'active';
 
@@ -1365,11 +1375,14 @@ router.put('/team/:memberId', protect, authorize('city_partner'), resolveCvpScop
     const member = await User.findOne({
       _id: req.params.memberId,
       assignedCityPartner: req.cvpPartner._id,
-      role: { $in: ['cvp_executive', 'ambassador'] }
+      role: 'cvp_executive'
     });
     if (!member) return res.status(404).json({ success: false, message: 'Team member not found in your territory' });
 
     const { name, phone, city, cvpTeamRole, cvpStatus, joiningDate } = req.body;
+    if (String(cvpTeamRole || '').toLowerCase() === 'ambassador') {
+      return res.status(400).json({ success: false, message: 'CVP team members cannot be assigned the Ambassador role.' });
+    }
     if (name !== undefined && String(name).trim()) member.name = String(name).trim();
     if (phone !== undefined && String(phone).trim()) member.phone = String(phone).trim();
     if (city !== undefined) member.city = String(city || req.cvpPartner.city || '').trim();
@@ -1955,6 +1968,15 @@ router.post('/admin/applications/:id/activate', protect, authorize('admin', 'sub
     const partnerId = await generatePartnerId();
     const depositReceived = req.body.depositReceived !== false;
     const partnerFeeReceived = req.body.partnerFeeReceived !== false;
+    const partnerFeeIncludeInRevenue = req.body.partnerFeeIncludeInRevenue !== undefined
+      ? Boolean(req.body.partnerFeeIncludeInRevenue)
+      : partnerFeeReceived;
+    const bondYears = Math.max(1, Number(req.body.bondYears || 3));
+    const bondStartDate = req.body.bondStartDate ? new Date(req.body.bondStartDate) : new Date();
+    const bondEndDate = req.body.bondEndDate ? new Date(req.body.bondEndDate) : new Date(bondStartDate);
+    if (!req.body.bondEndDate) {
+      bondEndDate.setFullYear(bondEndDate.getFullYear() + bondYears);
+    }
 
     const partner = await CityPartner.create({
       partnerId,
@@ -1971,8 +1993,13 @@ router.post('/admin/applications/:id/activate', protect, authorize('admin', 'sub
       applicantType: appDoc.applicantType,
       bookingSharePercent: Number(req.body.bookingSharePercent ?? tierCfg.bookingSharePercent),
       subscriptionSharePercent: Number(req.body.subscriptionSharePercent ?? tierCfg.subscriptionSharePercent),
+      listingPayoutEnabled: false,
+      bondYears,
+      bondStartDate,
+      bondEndDate,
       depositAmount: Number(req.body.depositAmount ?? tierCfg.refundableDeposit),
       partnerFeeAmount: Number(req.body.partnerFeeAmount ?? tierCfg.nonRefundableFee),
+      partnerFeeIncludeInRevenue,
       depositStatus: depositReceived ? 'received' : 'pending',
       partnerFeeStatus: partnerFeeReceived ? 'received' : 'pending',
       paymentReference: String(req.body.paymentReference || '').trim(),
@@ -2318,6 +2345,71 @@ router.put('/admin/partners/:id/status', protect, authorize('admin', 'subadmin')
     }
     await partner.save();
     res.json({ success: true, message: 'City Partner updated', partner });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/admin/partners/:id/commercials', protect, authorize('admin', 'subadmin'), checkPermission(['cityPartners', 'finance', 'expenses']), async (req, res) => {
+  try {
+    const partner = await CityPartner.findById(req.params.id);
+    if (!partner) return res.status(404).json({ success: false, message: 'City Partner not found' });
+
+    const {
+      bondYears,
+      bondStartDate,
+      bondEndDate,
+      depositAmount,
+      depositStatus,
+      depositRefundRef,
+      depositRefundNote,
+      partnerFeeAmount,
+      partnerFeeStatus,
+      partnerFeeIncludeInRevenue,
+      paymentReference
+    } = req.body;
+
+    if (bondYears !== undefined) partner.bondYears = Math.max(1, Number(bondYears || 3));
+    if (bondStartDate) {
+      partner.bondStartDate = new Date(bondStartDate);
+      if (!bondEndDate) {
+        const end = new Date(partner.bondStartDate);
+        end.setFullYear(end.getFullYear() + (partner.bondYears || 3));
+        partner.bondEndDate = end;
+      }
+    }
+    if (bondEndDate) partner.bondEndDate = new Date(bondEndDate);
+
+    if (depositAmount !== undefined) partner.depositAmount = Math.max(0, Number(depositAmount || 0));
+    if (depositStatus && ['pending', 'received', 'refunded'].includes(depositStatus)) {
+      partner.depositStatus = depositStatus;
+      if (depositStatus === 'refunded' && !partner.depositRefundedAt) {
+        partner.depositRefundedAt = new Date();
+      }
+      if (partner.checklist) {
+        partner.checklist.depositReceived = depositStatus === 'received' || depositStatus === 'refunded';
+      }
+    }
+    if (depositRefundRef !== undefined) partner.depositRefundRef = String(depositRefundRef || '').trim();
+    if (depositRefundNote !== undefined) partner.depositRefundNote = String(depositRefundNote || '').trim();
+
+    if (partnerFeeAmount !== undefined) partner.partnerFeeAmount = Math.max(0, Number(partnerFeeAmount || 0));
+    if (partnerFeeStatus && ['pending', 'received'].includes(partnerFeeStatus)) {
+      partner.partnerFeeStatus = partnerFeeStatus;
+      if (partner.checklist) {
+        partner.checklist.partnerFeeReceived = partnerFeeStatus === 'received';
+      }
+    }
+    if (partnerFeeIncludeInRevenue !== undefined) {
+      partner.partnerFeeIncludeInRevenue = Boolean(partnerFeeIncludeInRevenue);
+    }
+    if (paymentReference !== undefined) partner.paymentReference = String(paymentReference || '').trim();
+    if ((partner.depositStatus === 'received' || partner.partnerFeeStatus === 'received') && !partner.paymentReceivedAt) {
+      partner.paymentReceivedAt = new Date();
+    }
+
+    await partner.save();
+    res.json({ success: true, message: 'CVP bond & commercial terms updated', partner });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

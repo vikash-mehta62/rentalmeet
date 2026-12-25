@@ -93,6 +93,29 @@ const subscriptionSchema = new mongoose.Schema({
     enum: ['razorpay', 'admin', 'free'],
     default: 'razorpay'
   },
+  includeInRevenue: {
+    type: Boolean,
+    default: true,
+    index: true
+  },
+  coupon: {
+    couponId: { type: mongoose.Schema.Types.ObjectId, ref: 'Coupon', default: null },
+    code: { type: String, default: '' },
+    discountAmount: { type: Number, default: 0 },
+    originalAmount: { type: Number, default: 0 }
+  },
+  graceEndsAt: {
+    type: Date,
+    default: null
+  },
+  dunningAttempts: {
+    type: Number,
+    default: 0
+  },
+  manualGrantReason: {
+    type: String,
+    default: ''
+  },
   assignedByAdmin: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',

@@ -74,7 +74,19 @@ const cityPartnerLedgerSchema = new mongoose.Schema({
   },
   payoutTransactionRef: { type: String, default: '' },
   payoutPaidAt: { type: Date, default: null },
-  description: { type: String, default: '' }
+  description: { type: String, default: '' },
+  idempotencyKey: { type: String, default: '', index: true },
+  payoutWorkflowStatus: {
+    type: String,
+    enum: ['created', 'provider_pending', 'disbursed', 'failed', 'manual_review'],
+    default: 'created'
+  },
+  requiresSecondaryApproval: { type: Boolean, default: false },
+  secondaryApprovedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  secondaryApprovedAt: { type: Date, default: null },
+  isOnHold: { type: Boolean, default: false },
+  holdReason: { type: String, default: '' },
+  offsetAmount: { type: Number, default: 0, min: 0 }
 }, {
   timestamps: true
 });

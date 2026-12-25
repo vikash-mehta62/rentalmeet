@@ -71,7 +71,7 @@ export default function AdminLayout({ children, title, subtitle }) {
     { name: 'FAQ Management', href: '/admin/faqs', icon: HelpCircle, permission: 'faqs', section: 'System' },
     { name: 'Blog', href: '/admin/blogs', icon: FileText, permission: 'blogs', section: 'System' },
     { name: 'Chatbot Settings', href: '/admin/chatbot', icon: MessageSquare, permission: 'chatbot', section: 'System' },
-    { name: 'Finance', href: '/admin/expenses', icon: Wallet, permission: 'expenses', section: 'System' },
+    { name: 'Finance', href: '/admin/finance', icon: Wallet, permission: 'finance', section: 'System' },
     { name: 'Reports', href: '/admin/reports', icon: BarChart3, permission: 'reports', section: 'System' },
     { name: 'Reviews', href: '/admin/reviews', icon: MessageSquare, permission: 'reviews', section: 'System' },
     { name: 'Platform Fee', href: '/admin/platform-settings', icon: Settings, permission: 'platformSettings', section: 'System' },
