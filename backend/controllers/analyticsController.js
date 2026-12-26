@@ -480,7 +480,7 @@ exports.trackEvent = async (req, res) => {
     const visitorId = sanitizeString(rawVisitorId, 100);
     const eventName = sanitizeString(rawEventName, 100);
     const eventCategory = ['engagement', 'e-commerce', 'navigation', 'conversion'].includes(rawCategory) ? rawCategory : 'engagement';
-    const sourceEventId = rawSourceEventId ? sanitizeString(rawSourceEventId, 150) : null;
+    const sourceEventId = rawSourceEventId ? sanitizeString(rawSourceEventId, 150) : undefined;
 
     if (sourceEventId) {
       const existing = await AnalyticsEvent.findOne({ sourceEventId });
@@ -504,7 +504,7 @@ exports.trackEvent = async (req, res) => {
       eventName,
       eventCategory,
       eventSource: req.body.eventSource === 'server_webhook' ? 'server_webhook' : 'client',
-      sourceEventId,
+      ...(sourceEventId ? { sourceEventId } : {}),
       eventData: cleanEventData,
       path,
       isBot: botInfo.isBot

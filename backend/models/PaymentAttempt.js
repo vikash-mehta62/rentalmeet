@@ -23,9 +23,17 @@ const paymentAttemptSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['initiated', 'paid', 'failed', 'cancelled'],
+      enum: ['initiated', 'paid', 'failed', 'cancelled', 'refunded'],
       default: 'initiated',
       index: true
+    },
+    refundId: {
+      type: String,
+      default: ''
+    },
+    refundStatus: {
+      type: String,
+      default: ''
     },
     targetTitle: {
       type: String,

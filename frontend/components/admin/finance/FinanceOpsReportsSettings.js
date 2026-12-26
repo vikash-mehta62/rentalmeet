@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { ChevronDown, ChevronRight, Download, RefreshCw, Plus, X } from 'lucide-react';
+import { Fragment, useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight, Download, RefreshCw, Plus, X, Printer } from 'lucide-react';
 import { downloadCsv } from '@/lib/csvExport';
 
 const fmtRs = (n) => `₹${Math.round(Number(n || 0)).toLocaleString('en-IN')}`;
@@ -50,8 +50,8 @@ export function FinanceLedgerTab({ data, loading }) {
             {rows.slice(0, 100).map((r) => {
               const isOpen = Boolean(expanded[r._id]);
               return (
-                <>
-                  <tr key={r._id} onClick={() => setExpanded((p) => ({ ...p, [r._id]: !p[r._id] }))} className="cursor-pointer hover:bg-slate-50">
+                <Fragment key={r._id}>
+                  <tr onClick={() => setExpanded((p) => ({ ...p, [r._id]: !p[r._id] }))} className="cursor-pointer hover:bg-slate-50">
                     <td className="px-3 py-2.5 font-mono font-bold text-slate-900 flex items-center gap-1">
                       {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                       {r.referenceNumber}
@@ -78,7 +78,7 @@ export function FinanceLedgerTab({ data, loading }) {
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               );
             })}
           </tbody>
@@ -165,6 +165,13 @@ export function FinanceReconciliationTab({ data, loading, token, onRefresh }) {
             className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
           >
             Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1"
+          >
+            <Printer className="w-3.5 h-3.5" /> PDF / Print
           </button>
         </div>
       </div>
@@ -388,9 +395,19 @@ export function FinanceReportsTab({ data, loading }) {
 export function FinanceSettingsTab({ data, loading, token, onRefresh }) {
   const [cfg, setCfg] = useState(data?.ruleConfig || {});
   const [saving, setSaving] = useState(false);
+  const [editingSlabs, setEditingSlabs] = useState(false);
+  const [psDraft, setPsDraft] = useState(null);
+  const [slabNote, setSlabNote] = useState('');
+
+  useEffect(() => {
+    if (data?.ruleConfig) setCfg(data.ruleConfig);
+    if (data?.platformSettings && !editingSlabs) {
+      setPsDraft(JSON.parse(JSON.stringify(data.platformSettings)));
+    }
+  }, [data?.ruleConfig, data?.platformSettings, editingSlabs]);
 
   if (loading || !data) return <div className="p-8 text-center text-sm text-slate-400">Loading Finance Settings...</div>;
-  const { auditLogs = [], staffUsers = [] } = data;
+  const { auditLogs = [], staffUsers = [], subscriptionPlans = {}, platformSettings = {} } = data;
 
   const saveRules = async (e) => {
     e.preventDefault();
@@ -416,6 +433,51 @@ export function FinanceSettingsTab({ data, loading, token, onRefresh }) {
       body: JSON.stringify({ financeRole })
     });
     onRefresh?.();
+  };
+
+  const saveCommissionSlabs = async (e) => {
+    e.preventDefault();
+    if (!psDraft) return;
+    setSaving(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/finance/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          platformSettingsUpdate: {
+            venueCostSlabsEnabled: psDraft.venueCostSlabsEnabled !== false,
+            venueCostSlabs: psDraft.venueCostSlabs,
+            venueOwnerCostSlabsEnabled: psDraft.venueOwnerCostSlabsEnabled !== false,
+            venueOwnerCostSlabs: psDraft.venueOwnerCostSlabs,
+            serviceCostSlabsEnabled: psDraft.serviceCostSlabsEnabled !== false,
+            serviceCostSlabs: psDraft.serviceCostSlabs,
+            serviceVendorCostSlabsEnabled: psDraft.serviceVendorCostSlabsEnabled !== false,
+            serviceVendorCostSlabs: psDraft.serviceVendorCostSlabs
+          },
+          auditNote: slabNote.trim() || 'Updated Commission & Platform Fee Slabs via Finance Settings'
+        })
+      });
+      const json = await res.json();
+      if (json.success) {
+        setEditingSlabs(false);
+        setSlabNote('');
+        onRefresh?.();
+      } else {
+        alert(json.message);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updatePsSlab = (field, idx, key, val) => {
+    setPsDraft((prev) => {
+      const next = { ...(prev || {}) };
+      const arr = [...(next[field] || [])];
+      arr[idx] = { ...arr[idx], [key]: val };
+      next[field] = arr;
+      return next;
+    });
   };
 
   return (
@@ -445,6 +507,118 @@ export function FinanceSettingsTab({ data, loading, token, onRefresh }) {
           ))}
         </div>
       </form>
+
+      {/* 11.1 Commission & Fee Rule Configuration */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-sm font-black text-slate-900">11.1 Commission &amp; Platform Fee Slab Configuration (Venue &amp; Vendor Sides)</h4>
+            <p className="text-[11px] text-slate-500">Changes apply to new bookings &amp; record before/after diffs in Audit Log.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (!editingSlabs) setPsDraft(JSON.parse(JSON.stringify(platformSettings)));
+              setEditingSlabs((v) => !v);
+            }}
+            className="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold"
+          >
+            {editingSlabs ? 'Cancel Edit' : 'Edit Commission Slabs'}
+          </button>
+        </div>
+
+        {editingSlabs && psDraft ? (
+          <form onSubmit={saveCommissionSlabs} className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                { label: 'Venue Owner Settlement Commission Slabs', field: 'venueOwnerCostSlabs', flag: 'venueOwnerCostSlabsEnabled' },
+                { label: 'Vendor Settlement Commission Slabs', field: 'serviceVendorCostSlabs', flag: 'serviceVendorCostSlabsEnabled' },
+                { label: 'Venue Customer Platform Fee Slabs', field: 'venueCostSlabs', flag: 'venueCostSlabsEnabled' },
+                { label: 'Vendor Customer Platform Fee Slabs', field: 'serviceCostSlabs', flag: 'serviceCostSlabsEnabled' }
+              ].map((blk) => (
+                <div key={blk.field} className="p-3 rounded-xl bg-amber-50/40 border border-amber-200 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-slate-900">{blk.label}</span>
+                    <label className="inline-flex items-center gap-1 font-bold text-[10px]">
+                      <input type="checkbox" checked={psDraft[blk.flag] !== false} onChange={(e) => setPsDraft((p) => ({ ...p, [blk.flag]: e.target.checked }))} /> Enabled
+                    </label>
+                  </div>
+                  {(psDraft[blk.field] || []).map((r, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-1 items-center bg-white p-1 rounded border border-slate-200">
+                      <span className="col-span-6 truncate text-[11px]">{r.label}</span>
+                      <select className="col-span-3 border rounded px-1 py-0.5 text-[11px]" value={r.feeType || 'percentage'} onChange={(e) => updatePsSlab(blk.field, idx, 'feeType', e.target.value)}>
+                        <option value="percentage">%</option>
+                        <option value="fixed">₹</option>
+                      </select>
+                      <input type="number" step="0.1" min={0} className="col-span-3 border rounded px-1 py-0.5 text-[11px] font-bold" value={r.feeValue ?? 0} onChange={(e) => updatePsSlab(blk.field, idx, 'feeValue', Number(e.target.value))} />
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <input type="text" placeholder="Audit note (mandatory for governance)" value={slabNote} onChange={(e) => setSlabNote(e.target.value)} className="flex-1 border rounded-xl px-3 py-1.5" />
+              <button type="submit" disabled={saving} className="px-4 py-1.5 rounded-xl bg-emerald-600 text-white font-bold">{saving ? 'Saving...' : 'Save Slabs'}</button>
+            </div>
+          </form>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              { title: 'Venue Owner Comm.', rows: platformSettings.venueOwnerCostSlabs || [] },
+              { title: 'Vendor Comm.', rows: platformSettings.serviceVendorCostSlabs || [] },
+              { title: 'Venue Plat. Fee', rows: platformSettings.venueCostSlabs || [] },
+              { title: 'Vendor Plat. Fee', rows: platformSettings.serviceCostSlabs || [] }
+            ].map((blk) => (
+              <div key={blk.title} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="font-black text-slate-800 mb-1">{blk.title}</p>
+                {blk.rows.slice(0, 4).map((r, i) => (
+                  <div key={i} className="flex justify-between text-[10px] text-slate-600">
+                    <span className="truncate max-w-[110px]">{r.label}</span>
+                    <strong className="text-slate-900">{r.feeType === 'fixed' ? `₹${r.feeValue}` : `${r.feeValue}%`}</strong>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Subscription Plan Catalog */}
+      {(subscriptionPlans.venue?.length > 0 || subscriptionPlans.vendor?.length > 0) && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3 text-xs">
+          <h4 className="text-sm font-black text-slate-900">11.2 Subscription Plan Catalog (Venue Owners &amp; Service Vendors)</h4>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              { label: 'Venue Owner Plans', rows: subscriptionPlans.venue || [] },
+              { label: 'Service Vendor Plans', rows: subscriptionPlans.vendor || [] }
+            ].map((grp) => (
+              <div key={grp.label} className="border rounded-xl overflow-hidden">
+                <p className="bg-slate-50 px-3 py-2 font-black text-slate-800 border-b">{grp.label}</p>
+                <table className="w-full">
+                  <thead className="bg-slate-50/50 text-slate-500 uppercase border-b text-[10px]">
+                    <tr>
+                      <th className="text-left px-3 py-1.5">Plan</th>
+                      <th className="text-left px-3 py-1.5">Base (₹)</th>
+                      <th className="text-left px-3 py-1.5">Duration</th>
+                      <th className="text-left px-3 py-1.5">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {grp.rows.map((pl) => (
+                      <tr key={pl.planId}>
+                        <td className="px-3 py-1.5 font-bold">{pl.name}</td>
+                        <td className="px-3 py-1.5 font-semibold">{fmtRs(pl.offerPrice ?? pl.price)}</td>
+                        <td className="px-3 py-1.5">{pl.durationDays || 0} days</td>
+                        <td className="px-3 py-1.5 uppercase text-[10px] font-bold">{pl.isActive === false ? 'Inactive' : 'Active'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Role Permissions */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">

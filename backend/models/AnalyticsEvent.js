@@ -45,7 +45,7 @@ const analyticsEventSchema = new mongoose.Schema({
   },
   sourceEventId: {
     type: String,
-    default: null,
+    default: undefined,
     sparse: true,
     unique: true, // Idempotency key for payment/booking webhook retries
   },

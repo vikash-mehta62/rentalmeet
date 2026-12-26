@@ -53,6 +53,8 @@ export default function AdminFinanceHubPage() {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [sourceFilter, setSourceFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [stateFilter, setStateFilter] = useState('');
   const [cityFilter, setCityFilter] = useState('');
 
   const fyOptions = Array.from({ length: 6 }, (_, i) => {
@@ -73,6 +75,8 @@ export default function AdminFinanceHubPage() {
         if (toDate) qs.set('to', toDate);
       }
       if (sourceFilter !== 'all') qs.set('source', sourceFilter);
+      if (categoryFilter.trim()) qs.set('category', categoryFilter.trim());
+      if (stateFilter.trim()) qs.set('state', stateFilter.trim());
       if (cityFilter.trim()) qs.set('city', cityFilter.trim());
 
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/finance/${nav.endpoint}?${qs.toString()}`, {
@@ -87,7 +91,7 @@ export default function AdminFinanceHubPage() {
     } finally {
       setLoading(false);
     }
-  }, [token, activeTab, dateFilter, fyYear, fromDate, toDate, sourceFilter, cityFilter]);
+  }, [token, activeTab, dateFilter, fyYear, fromDate, toDate, sourceFilter, categoryFilter, stateFilter, cityFilter]);
 
   useEffect(() => {
     fetchActiveTab();
@@ -129,10 +133,37 @@ export default function AdminFinanceHubPage() {
 
               <input
                 type="text"
-                placeholder="City filter (e.g. Bhopal)"
+                list="finance-category-list"
+                placeholder="Category (All)"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="border border-slate-200 rounded-xl px-2.5 py-1.5 bg-slate-50 w-36"
+              />
+              <datalist id="finance-category-list">
+                <option value="Banquet Hall" />
+                <option value="Hotel" />
+                <option value="Resort" />
+                <option value="Conference Room" />
+                <option value="Catering" />
+                <option value="Photography" />
+                <option value="Decoration" />
+                <option value="CVP Partner" />
+              </datalist>
+
+              <input
+                type="text"
+                placeholder="State (e.g. Madhya Pradesh)"
+                value={stateFilter}
+                onChange={(e) => setStateFilter(e.target.value)}
+                className="border border-slate-200 rounded-xl px-2.5 py-1.5 bg-slate-50 w-40"
+              />
+
+              <input
+                type="text"
+                placeholder="City (e.g. Bhopal)"
                 value={cityFilter}
                 onChange={(e) => setCityFilter(e.target.value)}
-                className="border border-slate-200 rounded-xl px-2.5 py-1.5 bg-slate-50 w-40"
+                className="border border-slate-200 rounded-xl px-2.5 py-1.5 bg-slate-50 w-36"
               />
             </div>
 

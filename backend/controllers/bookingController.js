@@ -118,11 +118,13 @@ exports.createBooking = async (req, res) => {
       bookingType, 
       amount: clientAmount, 
       selectedAmenities,
+      selectedSpace,
       priceBreakdown,
       customerDetails,
       couponCode,
       paymentDetails
     } = req.body;
+    const incomingSelectedSpace = selectedSpace || priceBreakdown?.selectedSpace || null;
 
     if (!paymentDetails || !paymentDetails.razorpay_order_id || !paymentDetails.razorpay_payment_id || !paymentDetails.razorpay_signature) {
       return res.status(400).json({
@@ -184,6 +186,64 @@ exports.createBooking = async (req, res) => {
       console.warn(`[PAYMENT] ⚠️  Capture attempt: ${captureErr.error?.description || captureErr.message}`);
     }
 
+    const refundCapturedUnbookedPayment = async (reason) => {
+      const pId = paymentDetails?.razorpay_payment_id;
+      const oId = paymentDetails?.razorpay_order_id;
+      if (!pId && !oId) return { refunded: false };
+      try {
+        await settleVenueBookingHold(oId, 'released').catch(() => {});
+        const alreadyBooked = await Booking.exists({
+          $or: [
+            ...(pId ? [{ 'paymentDetails.razorpay_payment_id': pId }] : []),
+            ...(oId ? [{ 'paymentDetails.razorpay_order_id': oId }] : [])
+          ]
+        });
+        if (alreadyBooked) return { refunded: false, alreadyBooked: true };
+
+        let refundDoc = null;
+        let refundErrMsg = '';
+        const isPaymentCaptured = Boolean(fetchedPayment?.captured || fetchedPayment?.status === 'captured');
+        if (isPaymentCaptured && pId) {
+          try {
+            const Razorpay = require('razorpay');
+            const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
+            refundDoc = await razorpay.payments.refund(pId, {
+              amount: Math.round(Number(fetchedPayment.amount)),
+              speed: 'normal',
+              notes: { reason: String(reason || 'Booking failed after payment capture').slice(0, 200) }
+            });
+            console.log(`[AUTO-REFUND] ✅ Refunded ₹${Math.round(Number(fetchedPayment.amount) / 100)} (${refundDoc.id}) for ${pId}: ${reason}`);
+          } catch (rErr) {
+            refundErrMsg = rErr?.error?.description || rErr?.message || 'Refund failed';
+            console.error(`[AUTO-REFUND] ❌ Failed for ${pId}:`, refundErrMsg);
+          }
+        }
+        const PaymentAttempt = require('../models/PaymentAttempt');
+        if (oId) {
+          await PaymentAttempt.updateMany(
+            { razorpayOrderId: oId },
+            {
+              $set: {
+                razorpayPaymentId: pId || '',
+                status: refundDoc?.id ? 'refunded' : 'failed',
+                refundId: refundDoc?.id || '',
+                refundStatus: refundDoc?.id ? (refundDoc.status || 'processed') : (isPaymentCaptured ? 'failed' : ''),
+                failureReason: refundDoc?.id
+                  ? `${reason} (Auto-refunded: ${refundDoc.id})`
+                  : `${reason}${refundErrMsg ? ` | Auto-refund error: ${refundErrMsg}` : ''}`
+              }
+            }
+          ).catch(() => {});
+        }
+        return { refunded: Boolean(refundDoc?.id), refundId: refundDoc?.id || '' };
+      } catch (cleanupErr) {
+        console.error('[AUTO-REFUND] Cleanup error:', cleanupErr.message);
+        return { refunded: false };
+      }
+    };
+
+    try {
+
     if (process.env.NODE_ENV !== 'production') {
       console.log('=== BOOKING REQUEST DEBUG ===');
       console.log('Client Amount (Total):', clientAmount);
@@ -196,25 +256,29 @@ exports.createBooking = async (req, res) => {
     const venueDetails = await Venue.findById(venue).populate('owner');
     
     if (!venueDetails) {
+      const refRes = await refundCapturedUnbookedPayment('Venue not found during booking creation');
       return res.status(404).json({
         success: false,
-        message: 'Venue not found'
+        message: refRes.refunded ? 'Venue not found. Your payment has been automatically refunded.' : 'Venue not found'
       });
     }
 
     // Check if bookings have been stopped for this venue by Admin
     if (venueDetails.isBookingStopped) {
+      const refRes = await refundCapturedUnbookedPayment(venueDetails.stopBookingReason || 'Bookings paused for venue');
       return res.status(400).json({
         success: false,
-        message: venueDetails.stopBookingReason || 'Bookings are currently paused/stopped for this venue by administration.'
+        message: (venueDetails.stopBookingReason || 'Bookings are currently paused/stopped for this venue by administration.') +
+          (refRes.refunded ? ' Your payment has been automatically refunded.' : '')
       });
     }
 
     // Check if venue is active and approved
     if (venueDetails.status !== 'approved' || venueDetails.isActive === false) {
+      const refRes = await refundCapturedUnbookedPayment('Venue is not active/approved');
       return res.status(400).json({
         success: false,
-        message: 'This venue is currently not available for bookings.'
+        message: 'This venue is currently not available for bookings.' + (refRes.refunded ? ' Your payment has been automatically refunded.' : '')
       });
     }
 
@@ -223,26 +287,29 @@ exports.createBooking = async (req, res) => {
       const sched = venueDetails.availability?.onlineBookingSchedule || {};
       const openStr = sched.openingTime || venueDetails.availability?.openingTime || '06:00';
       const closeStr = sched.closingTime || venueDetails.availability?.closingTime || '02:00';
+      const refRes = await refundCapturedUnbookedPayment('Online booking window closed');
       return res.status(400).json({
         success: false,
         isOffHours: true,
-        message: `Online booking is closed right now for this venue (Booking hours: ${formatTime12Hour(openStr)} – ${formatTime12Hour(closeStr)}). You can send this request as an enquiry draft.`
+        message: `Online booking is closed right now for this venue (Booking hours: ${formatTime12Hour(openStr)} – ${formatTime12Hour(closeStr)}).${refRes.refunded ? ' Your payment has been automatically refunded.' : ' You can send this request as an enquiry draft.'}`
       });
     }
 
     const guestCount = Number(customerDetails?.guestCount);
     if (!Number.isFinite(guestCount) || guestCount < 1) {
+      const refRes = await refundCapturedUnbookedPayment('Invalid guest count');
       return res.status(400).json({
         success: false,
-        message: 'Valid guest count is required'
+        message: 'Valid guest count is required' + (refRes.refunded ? ' (Payment refunded)' : '')
       });
     }
 
     const capacityLimit = getCapacityLimit(venueDetails.capacity);
     if (capacityLimit && guestCount > capacityLimit) {
+      const refRes = await refundCapturedUnbookedPayment(`Guest count exceeds capacity (${capacityLimit})`);
       return res.status(400).json({
         success: false,
-        message: `Guest count cannot exceed venue capacity (${capacityLimit})`
+        message: `Guest count cannot exceed venue capacity (${capacityLimit})` + (refRes.refunded ? ' — Payment automatically refunded.' : '')
       });
     }
     
@@ -273,23 +340,10 @@ exports.createBooking = async (req, res) => {
       const paidPaise = Math.round(Number(fetchedPayment.amount));
       const expectedPaise = Math.round(Number(finalAmount) * 100);
       if (paidPaise + 100 < expectedPaise) {
-        try {
-          if (fetchedPayment.captured) {
-            const Razorpay = require('razorpay');
-            const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
-            await razorpay.payments.refund(paymentDetails.razorpay_payment_id, {
-              amount: paidPaise,
-              speed: 'normal',
-              notes: { reason: 'Payment amount mismatch on booking creation' }
-            });
-          }
-        } catch (refundErr) {
-          console.error('[PAYMENT] Refund failed after amount mismatch:', refundErr.message);
-        }
-        await settleVenueBookingHold(paymentDetails.razorpay_order_id, 'released');
+        await refundCapturedUnbookedPayment('Payment amount mismatch on booking creation');
         return res.status(400).json({
           success: false,
-          message: 'Payment amount verification failed: paid amount does not match booking total.'
+          message: 'Payment amount verification failed: paid amount does not match booking total. Your payment has been automatically refunded.'
         });
       }
     }
@@ -315,27 +369,11 @@ exports.createBooking = async (req, res) => {
       });
 
       if (!slotCheck.available) {
-        // Auto-refund
-        try {
-          const Razorpay = require('razorpay');
-          const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
-          await razorpay.payments.refund(paymentDetails.razorpay_payment_id, {
-            amount: Math.round(finalAmount * 100),
-            speed: 'normal',
-            notes: {
-              reason: slotCheck.reason || 'Auto-refund: venue already booked for selected date(s).'
-            }
-          });
-          console.log(`[AUTO-REFUND] ✅ Refunded ₹${finalAmount} for payment ${paymentDetails.razorpay_payment_id} (${slotCheck.code}).`);
-        } catch (refundErr) {
-          console.error('[AUTO-REFUND] ❌ Failed to auto-refund double booking payment:', refundErr.message);
-        }
-
-        await settleVenueBookingHold(paymentDetails.razorpay_order_id, 'released');
+        const refRes = await refundCapturedUnbookedPayment(slotCheck.reason || 'Auto-refund: venue already booked for selected date(s).');
         return res.status(409).json({
           success: false,
           code: slotCheck.code || 'SLOT_UNAVAILABLE',
-          message: `${slotCheck.reason || 'This venue is already booked or blocked for the selected date/slot.'} Your payment has been automatically refunded.`
+          message: `${slotCheck.reason || 'This venue is already booked or blocked for the selected date/slot.'}${refRes.refunded ? ' Your payment has been automatically refunded.' : ''}`
         });
       }
     }
@@ -478,6 +516,18 @@ exports.createBooking = async (req, res) => {
       message: 'Booking created successfully',
       booking
     });
+    } catch (innerErr) {
+      console.error('Booking creation error (post-capture):', innerErr);
+      const refRes = await refundCapturedUnbookedPayment(innerErr.message || 'Booking creation failed after payment capture');
+      return res.status(500).json({
+        success: false,
+        refunded: refRes.refunded,
+        refundId: refRes.refundId || undefined,
+        message: refRes.refunded
+          ? `Booking failed (${innerErr.message}), so your payment was automatically refunded (${refRes.refundId}).`
+          : innerErr.message
+      });
+    }
   } catch (error) {
     console.error('Booking creation error:', error);
     res.status(500).json({

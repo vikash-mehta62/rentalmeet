@@ -1077,6 +1077,19 @@ exports.updatePlatformSettings = async (req, res) => {
     
     const feeValue = platformFeeValue !== undefined ? platformFeeValue : platformFeePercentage;
     let settings = await PlatformSettings.findOne();
+    const pickSettingsSnapshot = (s) => (s ? {
+      venueCostSlabsEnabled: s.venueCostSlabsEnabled,
+      venueCostSlabs: s.venueCostSlabs,
+      venueOwnerCostSlabsEnabled: s.venueOwnerCostSlabsEnabled,
+      venueOwnerCostSlabs: s.venueOwnerCostSlabs,
+      serviceCostSlabsEnabled: s.serviceCostSlabsEnabled,
+      serviceCostSlabs: s.serviceCostSlabs,
+      serviceVendorCostSlabsEnabled: s.serviceVendorCostSlabsEnabled,
+      serviceVendorCostSlabs: s.serviceVendorCostSlabs,
+      platformFeeValue: s.platformFeeValue,
+      servicePlatformFee: s.servicePlatformFee
+    } : null);
+    const prevSnapshot = pickSettingsSnapshot(settings);
     
     if (settings) {
       settings.gstRate = gstRate !== undefined ? gstRate : settings.gstRate;
@@ -1158,6 +1171,31 @@ exports.updatePlatformSettings = async (req, res) => {
     }
 
     memoryCache.del('public:service-platform-settings');
+    try {
+      const AuditLog = require('../models/AuditLog');
+      await AuditLog.create({
+        category: 'SETTINGS',
+        action: 'PLATFORM_SETTINGS_UPDATED',
+        status: 'SUCCESS',
+        performedBy: {
+          userId: req.user?._id,
+          name: req.user?.name || 'Admin',
+          email: req.user?.email || '',
+          role: req.user?.role || 'admin'
+        },
+        targetType: 'PlatformSettings',
+        targetId: String(settings._id),
+        targetName: 'Platform Fee & Commission Slabs',
+        previousState: prevSnapshot,
+        newState: pickSettingsSnapshot(settings),
+        reason: String(req.body.auditNote || 'Updated Platform Fee / Commission Slabs via Platform Settings'),
+        ipAddress: req.ip || '',
+        requestPath: req.originalUrl || '',
+        requestMethod: req.method || ''
+      });
+    } catch (auditErr) {
+      console.warn('[PLATFORM_SETTINGS] Audit log write warning:', auditErr.message);
+    }
     res.json({ success: true, message: 'Platform settings updated successfully', settings });
   } catch (error) {
     console.error('Platform settings update error:', error);

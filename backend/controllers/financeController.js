@@ -22,6 +22,8 @@ const AuditLog = require('../models/AuditLog');
 const User = require('../models/User');
 const Venue = require('../models/Venue');
 const VendorService = require('../models/VendorService');
+const SubscriptionPlan = require('../models/SubscriptionPlan');
+const memoryCache = require('../utils/cache');
 const { isCvpBondActive } = require('../utils/cvpLedgerService');
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -197,13 +199,13 @@ async function loadFinanceSnapshot(query = {}) {
       .sort({ createdAt: -1 })
       .lean(),
     AmbassadorReward.find({ createdAt: dateRange })
-      .populate('ambassador', 'name email phone')
-      .populate('venue', 'businessName location')
+      .populate('ambassador', 'name email phone city state')
+      .populate('venue', 'businessName venueType location')
       .sort({ createdAt: -1 })
       .lean(),
     AmbassadorPayout.find({ createdAt: dateRange, status: { $ne: 'rejected' } })
-      .populate('ambassador', 'name email phone')
-      .populate('profile', 'ambassadorId')
+      .populate('ambassador', 'name email phone city state')
+      .populate('profile', 'ambassadorId addressDetails')
       .sort({ createdAt: -1 })
       .lean(),
     AmbassadorProfile.find({ applicationStatus: 'approved' })
@@ -231,8 +233,10 @@ async function loadFinanceSnapshot(query = {}) {
     PlatformSettings.getSettings()
   ]);
 
-  // Build CVP lookup by _id and cityPartner ledger maps
+  // Build CVP lookup by _id and Ambassador profile lookup by user _id
   const cvpById = new Map(cityPartners.map((p) => [String(p._id), p]));
+  const ambProfileByUser = new Map(ambProfiles.map((p) => [String(p.user?._id || p.user), p]));
+  const failedBookingRefunds = new Map();
 
   // Normalize transactions & streams
   let venueGmv = 0;
@@ -304,6 +308,9 @@ async function loadFinanceSnapshot(query = {}) {
 
     if (!isRefunded && b.settlementStatus !== 'settled' && b.status !== 'cancelled') {
       pendingVenuePayables += netVenuePayout;
+    }
+    if (b.status === 'cancelled' && b.paymentStatus === 'paid' && ['failed', 'pending'].includes(b.refundDetails?.refundStatus)) {
+      failedBookingRefunds.set(String(b._id), Number(b.refundDetails?.refundAmount || totalPaid));
     }
 
     const mk = getMonthKey(b.createdAt);
@@ -380,6 +387,9 @@ async function loadFinanceSnapshot(query = {}) {
 
     if (!isRefunded && sb.settlementStatus !== 'settled' && sb.status !== 'cancelled') {
       pendingVendorPayables += netVendorPayout;
+    }
+    if (sb.status === 'cancelled' && sb.paymentStatus === 'paid' && ['failed', 'pending'].includes(sb.refundDetails?.refundStatus)) {
+      failedBookingRefunds.set(String(sb._id), Number(sb.refundDetails?.refundAmount || totalPaid));
     }
 
     const mk = getMonthKey(sb.createdAt);
@@ -504,11 +514,14 @@ async function loadFinanceSnapshot(query = {}) {
     }
   }
 
-  // Partner Payouts (CVP credits + Ambassador Rewards)
+  // Partner Payouts (CVP credits + Ambassador Rewards), respecting common filters
   let cvpEarnedPeriod = 0;
   let cvpBookingSharePeriod = 0;
   let cvpSubSharePeriod = 0;
   for (const l of cvpLedgerEntries) {
+    const cp = cvpById.get(String(l.cityPartner?._id || l.cityPartner)) || l.cityPartner;
+    const meta = { category: 'CVP Partner', source: 'cvp', state: cp?.state || '', city: cp?.city || '' };
+    if (!matchesCommonFilters(meta, query)) continue;
     if (l.direction === 'credit' && l.status !== 'cancelled') {
       const amt = Number(l.amount || 0);
       cvpEarnedPeriod += amt;
@@ -522,6 +535,14 @@ async function loadFinanceSnapshot(query = {}) {
   let ambRewardPayoutsPeriod = 0;
   for (const r of ambRewards) {
     if (r.status === 'cancelled') continue;
+    const prof = ambProfileByUser.get(String(r.ambassador?._id || r.ambassador));
+    const meta = {
+      category: r.venue?.venueType || 'Venue',
+      source: 'ambassador',
+      state: r.venue?.location?.state || prof?.addressDetails?.state || r.ambassador?.state || '',
+      city: r.venue?.location?.city || prof?.addressDetails?.city || r.ambassador?.city || ''
+    };
+    if (!matchesCommonFilters(meta, query)) continue;
     const amt = Number(r.amount || 0);
     if (r.rewardType === 'listing_reward' || r.rewardType === 'reel_bonus') {
       ambListingFeesPeriod += amt;
@@ -560,15 +581,48 @@ async function loadFinanceSnapshot(query = {}) {
   const ebitda = round2(netRevenue - totalOperatingExpenses);
   const effectiveTakeRate = gmv > 0 ? round2((netRevenue / gmv) * 100) : 0;
 
-  // Pending Liabilities across all 7 standardized buckets (not restricted by dateFilter for unpaid balances, or filtered safely)
-  const pendingAmbassadorWallet = ambProfiles.reduce((s, p) => s + Number(p.walletBalance || 0), 0) +
-    ambPayouts.filter((p) => p.status !== 'completed').reduce((s, p) => s + Number(p.amount || 0), 0);
+  // Pending Liabilities across all 7 standardized buckets, respecting source/city/state/category filters
+  const filteredAmbProfiles = ambProfiles.filter((p) =>
+    matchesCommonFilters({
+      category: 'Venue',
+      source: 'ambassador',
+      state: p.addressDetails?.state || p.user?.state || '',
+      city: p.addressDetails?.city || p.user?.city || ''
+    }, query)
+  );
+  const filteredAmbPayouts = ambPayouts.filter((p) => {
+    if (p.status === 'completed') return false;
+    const prof = ambProfileByUser.get(String(p.ambassador?._id || p.ambassador)) || p.profile;
+    return matchesCommonFilters({
+      category: 'Venue',
+      source: 'ambassador',
+      state: prof?.addressDetails?.state || p.ambassador?.state || '',
+      city: prof?.addressDetails?.city || p.ambassador?.city || ''
+    }, query);
+  });
+  const pendingAmbassadorWallet = filteredAmbProfiles.reduce((s, p) => s + Number(p.walletBalance || 0), 0) +
+    filteredAmbPayouts.reduce((s, p) => s + Number(p.amount || 0), 0);
+
   const pendingCvpPayables = cvpLedgerEntries
-    .filter((l) => l.direction === 'debit' && l.sourceType === 'payout_debit' && l.status === 'requested')
+    .filter((l) => {
+      if (!(l.direction === 'debit' && l.sourceType === 'payout_debit' && l.status === 'requested')) return false;
+      const cp = cvpById.get(String(l.cityPartner?._id || l.cityPartner)) || l.cityPartner;
+      return matchesCommonFilters({ category: 'CVP Partner', source: 'cvp', state: cp?.state || '', city: cp?.city || '' }, query);
+    })
     .reduce((s, l) => s + Number(l.amount || 0), 0);
-  const pendingRefundPayables = disputes
+
+  const disputedBookingIds = new Set();
+  const disputeRefundPayables = disputes
     .filter((d) => ['open', 'under_review', 'resolved'].includes(d.status) && Number(d.resolvedRefundAmount || 0) > 0 && !d.razorpayRefundId)
-    .reduce((s, d) => s + Number(d.resolvedRefundAmount || 0), 0);
+    .reduce((s, d) => {
+      if (d.bookingId) disputedBookingIds.add(String(d.bookingId));
+      return s + Number(d.resolvedRefundAmount || 0);
+    }, 0);
+  let failedBookingRefundTotal = 0;
+  for (const [bId, amt] of failedBookingRefunds.entries()) {
+    if (!disputedBookingIds.has(bId)) failedBookingRefundTotal += amt;
+  }
+  const pendingRefundPayables = disputeRefundPayables + failedBookingRefundTotal;
   const manualPendingLiabilities = manualLiabilities.reduce((s, l) => s + Math.max(0, Number(l.totalAmount || 0) - Number(l.paidAmount || 0)), 0);
   const totalTdsDeducted = expenses.reduce((s, e) => s + Number(e.tdsDeducted || 0), 0);
 
@@ -716,18 +770,22 @@ exports.getRevenue = async (req, res) => {
       .limit(150)
       .lean();
 
-    const subCoupons = await Coupon.find({ $or: [{ couponFor: 'subscription' }, { appliesTo: 'subscription' }] })
-      .sort({ createdAt: -1 })
-      .lean();
+    const [subCoupons, venuePlans, vendorPlans] = await Promise.all([
+      Coupon.find({ $or: [{ couponFor: 'subscription' }, { appliesTo: 'subscription' }] }).sort({ createdAt: -1 }).lean(),
+      SubscriptionPlan.find({ subscriberRole: 'owner' }).sort('displayOrder').catch(() => []),
+      SubscriptionPlan.find({ subscriberRole: 'vendor' }).sort('displayOrder').catch(() => [])
+    ]);
 
     res.json({
       success: true,
       streams: snap.streams,
       kpis: snap.kpis,
       monthlySeries: snap.monthlySeries,
+      ledgerRows: snap.ledgerRows,
       subscriptionsInPeriod: subscriptions,
       activeSubscriptions: activeSubs,
       subscriptionCoupons: subCoupons,
+      subscriptionPlans: { venue: venuePlans, vendor: vendorPlans },
       slabRules: {
         venueCostSlabsEnabled: platformSettings.venueCostSlabsEnabled,
         venueCostSlabs: platformSettings.venueCostSlabs,
@@ -805,54 +863,70 @@ exports.getPartnerPayouts = async (req, res) => {
     const now = new Date();
     const currentMonthKey = getMonthKey(now);
 
-    const cvpRows = cityPartners.map((cp) => {
-      const start = cp.bondStartDate || cp.activatedAt || cp.createdAt;
-      let end = cp.bondEndDate ? new Date(cp.bondEndDate) : null;
-      if (!end && start) {
-        end = new Date(start);
-        end.setFullYear(end.getFullYear() + Number(cp.bondYears || 3));
-      }
-      const credits = cvpLedgerEntries
-        .filter((l) => String(l.cityPartner?._id || l.cityPartner) === String(cp._id) && l.direction === 'credit' && l.status !== 'cancelled')
-        .reduce((s, l) => s + Number(l.amount || 0), 0);
-      const debitsPaid = cvpLedgerEntries
-        .filter((l) => String(l.cityPartner?._id || l.cityPartner) === String(cp._id) && l.direction === 'debit' && l.status === 'paid')
-        .reduce((s, l) => s + Number(l.amount || 0), 0);
+    const cvpRows = cityPartners
+      .filter((cp) => matchesCommonFilters({ category: 'CVP Partner', source: 'cvp', state: cp.state || '', city: cp.city || '' }, req.query))
+      .map((cp) => {
+        const start = cp.bondStartDate || cp.activatedAt || cp.createdAt;
+        let end = cp.bondEndDate ? new Date(cp.bondEndDate) : null;
+        if (!end && start) {
+          end = new Date(start);
+          end.setFullYear(end.getFullYear() + Number(cp.bondYears || 3));
+        }
+        const credits = cvpLedgerEntries
+          .filter((l) => String(l.cityPartner?._id || l.cityPartner) === String(cp._id) && l.direction === 'credit' && l.status !== 'cancelled')
+          .reduce((s, l) => s + Number(l.amount || 0), 0);
+        const debitsPaid = cvpLedgerEntries
+          .filter((l) => String(l.cityPartner?._id || l.cityPartner) === String(cp._id) && l.direction === 'debit' && l.status === 'paid')
+          .reduce((s, l) => s + Number(l.amount || 0), 0);
 
-      return {
-        _id: cp._id,
-        partnerId: cp.partnerId,
-        name: cp.user?.name || cp.organizationName || cp.partnerId,
-        email: cp.user?.email || '',
-        city: cp.city,
-        state: cp.state,
-        tier: cp.tier,
-        status: cp.status,
-        listingPayoutEnabled: Boolean(cp.listingPayoutEnabled),
-        bondYears: cp.bondYears || 3,
-        bondStartDate: start,
-        bondEndDate: end,
-        bondActive: isCvpBondActive(cp, now),
-        bookingSharePercent: cp.bookingSharePercent ?? 30,
-        subscriptionSharePercent: cp.subscriptionSharePercent ?? 20,
-        depositAmount: cp.depositAmount || 0,
-        depositStatus: cp.depositStatus || 'pending',
-        partnerFeeAmount: cp.partnerFeeAmount || 0,
-        partnerFeeStatus: cp.partnerFeeStatus || 'pending',
-        partnerFeeIncludeInRevenue: cp.partnerFeeIncludeInRevenue !== false,
-        periodEarnings: round2(credits),
-        periodPaid: round2(debitsPaid)
-      };
-    });
+        return {
+          _id: cp._id,
+          partnerId: cp.partnerId,
+          name: cp.user?.name || cp.organizationName || cp.partnerId,
+          email: cp.user?.email || '',
+          city: cp.city,
+          state: cp.state,
+          tier: cp.tier,
+          status: cp.status,
+          listingPayoutEnabled: Boolean(cp.listingPayoutEnabled),
+          bondYears: cp.bondYears || 3,
+          bondStartDate: start,
+          bondEndDate: end,
+          bondActive: isCvpBondActive(cp, now),
+          bookingSharePercent: cp.bookingSharePercent ?? 30,
+          subscriptionSharePercent: cp.subscriptionSharePercent ?? 20,
+          depositAmount: cp.depositAmount || 0,
+          depositStatus: cp.depositStatus || 'pending',
+          partnerFeeAmount: cp.partnerFeeAmount || 0,
+          partnerFeeStatus: cp.partnerFeeStatus || 'pending',
+          partnerFeeIncludeInRevenue: cp.partnerFeeIncludeInRevenue !== false,
+          periodEarnings: round2(credits),
+          periodPaid: round2(debitsPaid)
+        };
+      });
 
-    const ambRows = await Promise.all(ambProfiles.map(async (ap) => {
+    const filteredAmbProfiles = ambProfiles.filter((ap) =>
+      matchesCommonFilters({
+        category: 'Venue',
+        source: 'ambassador',
+        state: ap.addressDetails?.state || ap.user?.state || '',
+        city: ap.addressDetails?.city || ap.user?.city || ''
+      }, req.query)
+    );
+    const monthStart = parseDateBounds({ monthKey: currentMonthKey }).start;
+    const ambUserIds = filteredAmbProfiles.map((ap) => ap.user?._id).filter(Boolean);
+    const monthlyVenueCountsAgg = ambUserIds.length
+      ? await Venue.aggregate([
+          { $match: { ambassador: { $in: ambUserIds }, status: 'approved', createdAt: { $gte: monthStart } } },
+          { $group: { _id: '$ambassador', count: { $sum: 1 } } }
+        ])
+      : [];
+    const monthlyCountMap = new Map(monthlyVenueCountsAgg.map((x) => [String(x._id), x.count]));
+
+    const ambRows = filteredAmbProfiles.map((ap) => {
       const uid = String(ap.user?._id || ap.user);
       const userRewards = ambRewards.filter((r) => String(r.ambassador?._id || r.ambassador) === uid && r.status !== 'cancelled');
-      const listingCountMonth = await Venue.countDocuments({
-        ambassador: ap.user?._id,
-        status: 'approved',
-        createdAt: { $gte: parseDateBounds({ monthKey: currentMonthKey }).start }
-      });
+      const listingCountMonth = monthlyCountMap.get(uid) || 0;
       const unlockedMonths = ap.unlockedProgram1Months || [];
       const targetMetThisMonth = listingCountMonth >= (ruleConfig.ambassadorMonthlyTarget || 100) || unlockedMonths.includes(currentMonthKey);
 
@@ -875,7 +949,7 @@ exports.getPartnerPayouts = async (req, res) => {
         rewardSharePeriod: round2(userRewards.filter((r) => r.rewardType === 'booking_revenue_share').reduce((s, r) => s + Number(r.amount || 0), 0)),
         walletBalance: round2(ap.walletBalance || 0)
       };
-    }));
+    });
 
     // Attribution Audit rows (recent venues + services showing onboarded_by)
     const [recentVenues, recentServices] = await Promise.all([
@@ -908,7 +982,9 @@ exports.getPartnerPayouts = async (req, res) => {
         onboardedAt: s.createdAt,
         payoutEligible: s.status === 'approved' && s.cityPartner ? 'Eligible' : (s.status === 'approved' ? 'Direct (No Payout)' : 'Pending Verification')
       }))
-    ].sort((a, b) => new Date(b.onboardedAt) - new Date(a.onboardedAt));
+    ]
+      .filter((a) => matchesCommonFilters({ category: a.category, source: a.sourceKey, state: a.state, city: a.city }, req.query))
+      .sort((a, b) => new Date(b.onboardedAt) - new Date(a.onboardedAt));
 
     res.json({
       success: true,
@@ -1317,7 +1393,8 @@ exports.getPnL = async (req, res) => {
   try {
     const snap = await loadFinanceSnapshot(req.query);
     const { ruleConfig } = snap.raw;
-    const txCount = Math.max(1, snap.raw.venueBookings.length + snap.raw.serviceBookings.length);
+    const bookingLedgerCount = snap.ledgerRows.filter((r) => r.recordType === 'venue_booking' || r.recordType === 'service_booking').length;
+    const txCount = bookingLedgerCount || snap.ledgerRows.length;
     res.json({
       success: true,
       waterfall: {
@@ -1344,9 +1421,9 @@ exports.getPnL = async (req, res) => {
       },
       unitEconomics: {
         totalTransactions: txCount,
-        avgBookingValue: round2(snap.kpis.gmv / txCount),
-        avgGrossRevenuePerTx: round2(snap.kpis.grossRevenue / txCount),
-        avgNetContributionPerTx: round2(snap.kpis.netRevenue / txCount),
+        avgBookingValue: txCount > 0 ? round2(snap.kpis.gmv / txCount) : 0,
+        avgGrossRevenuePerTx: txCount > 0 ? round2(snap.kpis.grossRevenue / txCount) : 0,
+        avgNetContributionPerTx: txCount > 0 ? round2(snap.kpis.netRevenue / txCount) : 0,
         effectiveTakeRate: snap.kpis.effectiveTakeRate
       }
     });
@@ -1523,7 +1600,9 @@ exports.createDispute = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Booking number and dispute reason are required.' });
     }
     const Model = bookingType === 'service' ? ServiceBooking : Booking;
-    const booking = await Model.findOne({ bookingNumber: String(bookingNumber).trim() }).lean();
+    let query = Model.findOne({ bookingNumber: String(bookingNumber).trim() });
+    if (bookingType !== 'service') query = query.populate('venue', 'owner');
+    const booking = await query.lean();
     if (!booking) return res.status(404).json({ success: false, message: `Booking ${bookingNumber} not found` });
 
     const doc = await FinanceDispute.create({
@@ -1531,7 +1610,7 @@ exports.createDispute = async (req, res) => {
       bookingId: booking._id,
       bookingNumber: booking.bookingNumber,
       customerUser: booking.customer || null,
-      partnerUser: booking.vendor || null,
+      partnerUser: bookingType === 'service' ? (booking.vendor || null) : (booking.venue?.owner || null),
       raisedByRole: 'admin',
       reason: String(reason).trim(),
       claimedAmount: Number(claimedAmount || booking.amount || 0),
@@ -1663,20 +1742,23 @@ exports.getFinanceReports = async (req, res) => {
 // 11. Settings, Role Permissions & Audit Log
 exports.getFinanceSettings = async (req, res) => {
   try {
-    const [ruleConfig, platformSettings, auditLogs, staffUsers] = await Promise.all([
+    const [ruleConfig, platformSettings, auditLogs, staffUsers, venuePlans, vendorPlans] = await Promise.all([
       FinanceRuleConfig.getConfig(),
       PlatformSettings.getSettings(),
       AuditLog.find({ category: { $in: ['FINANCE', 'DISPUTE', 'RECONCILIATION', 'SUBSCRIPTION', 'PAYMENT', 'SETTINGS'] } })
         .sort({ createdAt: -1 })
         .limit(100)
         .lean(),
-      User.find({ role: { $in: ['admin', 'subadmin'] } }).select('name email role financeRole permissions isActive').lean()
+      User.find({ role: { $in: ['admin', 'subadmin'] } }).select('name email role financeRole permissions isActive').lean(),
+      SubscriptionPlan.find({ subscriberRole: 'owner' }).sort('displayOrder').catch(() => []),
+      SubscriptionPlan.find({ subscriberRole: 'vendor' }).sort('displayOrder').catch(() => [])
     ]);
 
     res.json({
       success: true,
       ruleConfig,
       platformSettings,
+      subscriptionPlans: { venue: venuePlans, vendor: vendorPlans },
       auditLogs,
       staffUsers
     });
@@ -1695,24 +1777,85 @@ exports.updateFinanceSettings = async (req, res) => {
       'ambassadorListingFee', 'ambassadorReelBonus', 'ambassadorMonthlyTarget', 'ambassadorRoyaltyPct', 'ambassadorRoyaltyMonths',
       'partnerAttributionMode', 'projectedMonthlyRevenue', 'projectedMonthlyExpenses'
     ];
+    let hasRuleChanges = false;
     for (const k of allowed) {
-      if (req.body[k] !== undefined) cfg[k] = req.body[k];
+      if (req.body[k] !== undefined) {
+        cfg[k] = req.body[k];
+        hasRuleChanges = true;
+      }
     }
-    cfg.updatedBy = req.user._id;
-    await cfg.save();
+    if (hasRuleChanges) {
+      cfg.updatedBy = req.user._id;
+      await cfg.save();
+      await writeFinanceAudit({
+        req,
+        category: 'FINANCE',
+        action: 'FINANCE_RULES_UPDATED',
+        targetType: 'FinanceRuleConfig',
+        targetId: cfg._id,
+        previousState: prev,
+        newState: cfg.toObject(),
+        reason: String(req.body.auditNote || 'Updated Finance Governance Rules')
+      });
+    }
 
-    await writeFinanceAudit({
-      req,
-      category: 'FINANCE',
-      action: 'FINANCE_RULES_UPDATED',
-      targetType: 'FinanceRuleConfig',
-      targetId: cfg._id,
-      previousState: prev,
-      newState: cfg.toObject(),
-      reason: String(req.body.auditNote || 'Updated Finance Governance Rules')
+    // Optional direct update of Commission & Platform Fee Slabs from Finance UI
+    const slabUpdate = req.body.platformSettingsUpdate;
+    let updatedPlatformSettings = null;
+    if (slabUpdate && typeof slabUpdate === 'object') {
+      const ps = await PlatformSettings.getSettings();
+      const prevPs = {
+        venueCostSlabsEnabled: ps.venueCostSlabsEnabled,
+        venueCostSlabs: ps.venueCostSlabs,
+        venueOwnerCostSlabsEnabled: ps.venueOwnerCostSlabsEnabled,
+        venueOwnerCostSlabs: ps.venueOwnerCostSlabs,
+        serviceCostSlabsEnabled: ps.serviceCostSlabsEnabled,
+        serviceCostSlabs: ps.serviceCostSlabs,
+        serviceVendorCostSlabsEnabled: ps.serviceVendorCostSlabsEnabled,
+        serviceVendorCostSlabs: ps.serviceVendorCostSlabs
+      };
+      const slabFields = [
+        'venueCostSlabsEnabled', 'venueCostSlabs',
+        'venueOwnerCostSlabsEnabled', 'venueOwnerCostSlabs',
+        'serviceCostSlabsEnabled', 'serviceCostSlabs',
+        'serviceVendorCostSlabsEnabled', 'serviceVendorCostSlabs'
+      ];
+      for (const f of slabFields) {
+        if (slabUpdate[f] !== undefined) ps[f] = slabUpdate[f];
+      }
+      ps.updatedBy = req.user._id;
+      await ps.save();
+      memoryCache.del('public:service-platform-settings');
+      updatedPlatformSettings = ps;
+
+      await writeFinanceAudit({
+        req,
+        category: 'SETTINGS',
+        action: 'FINANCE_COMMISSION_RULES_UPDATED',
+        targetType: 'PlatformSettings',
+        targetId: ps._id,
+        targetName: 'Venue & Vendor Fee/Commission Slabs',
+        previousState: prevPs,
+        newState: {
+          venueCostSlabsEnabled: ps.venueCostSlabsEnabled,
+          venueCostSlabs: ps.venueCostSlabs,
+          venueOwnerCostSlabsEnabled: ps.venueOwnerCostSlabsEnabled,
+          venueOwnerCostSlabs: ps.venueOwnerCostSlabs,
+          serviceCostSlabsEnabled: ps.serviceCostSlabsEnabled,
+          serviceCostSlabs: ps.serviceCostSlabs,
+          serviceVendorCostSlabsEnabled: ps.serviceVendorCostSlabsEnabled,
+          serviceVendorCostSlabs: ps.serviceVendorCostSlabs
+        },
+        reason: String(req.body.auditNote || 'Updated Commission & Platform Fee Slabs via Finance')
+      });
+    }
+
+    res.json({
+      success: true,
+      message: 'Finance rules updated & logged',
+      ruleConfig: cfg,
+      ...(updatedPlatformSettings ? { platformSettings: updatedPlatformSettings } : {})
     });
-
-    res.json({ success: true, message: 'Finance rules updated & logged', ruleConfig: cfg });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
